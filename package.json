@@ -1,0 +1,49 @@
+{
+  "name": "family-photos",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "TZ=UTC vitest run",
+    "dev": "wrangler dev",
+    "deploy": "node scripts/deploy.mjs"
+  },
+  "dependencies": {
+    "exifr": "^7.1.3",
+    "postal-mime": "^4.2.1"
+  },
+  "devDependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@vladmandic/face-api": "^1.7.15",
+    "heic-to": "^1.6.7",
+    "leaflet": "^1.9.4",
+    "leaflet.markercluster": "^1.5.3",
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0",
+    "vitest": "^5.1.1",
+    "wrangler": "^4.164.0"
+  },
+  "private": true,
+  "type": "module",
+  "cloudflare": {
+    "bindings": {
+      "FAMILY_PASSWORD": {
+        "description": "The password everyone in the family types to see the photos. Pick something easy to say out loud but hard to guess, like `blue-pancake-garden`."
+      },
+      "ADMIN_PASSWORD": {
+        "description": "Your own password for setting up the site (faces, who can email photos in). **Keep this one to yourself** and make it different from the family password."
+      },
+      "DB": {
+        "description": "Where the site keeps captions, tags, names and dates."
+      },
+      "PHOTOS": {
+        "description": "Where the photos and videos themselves are stored."
+      },
+      "DEMO_DB": {
+        "description": "Only used by the optional demo area (off unless a `DEMO_PASSWORD` secret is added). Leave as it is."
+      },
+      "DEMO_PHOTOS": {
+        "description": "Only used by the optional demo area (off unless a `DEMO_PASSWORD` secret is added). Leave as it is."
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Suggested fixes · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <h1>Suggested fixes</h1>
+    <nav><a href="/admin">Admin</a> <a href="/trash">Trash</a> <a href="/">Back to photos</a></nav>
+  </header>
+  <main class="fixes-main">
+    <p class="muted">Family members suggested these changes. Approve applies the change for everyone; decline throws it away.</p>
+    <p class="row"><button type="button" id="approve-all" hidden>Approve all</button><span id="fix-count" class="muted"></span></p>
+    <div id="fixes" class="fixes"></div>
+    <p id="fixes-empty" class="empty" hidden>Nothing waiting. All caught up.</p>
+  </main>
+  <script src="/fixes.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+</body>
+</html>

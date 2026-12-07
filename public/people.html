@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>People · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <h1>Family &amp; tagged people</h1>
+    <nav><a href="/admin">Admin</a> <a href="/admin/review">Review photos</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <section class="panel">
+    <p class="muted">Everyone who can be tagged on photos. Choose how each person is recognized:</p>
+    <ul class="muted small-text">
+      <li><strong>Face recognition</strong>: family. Give them 3–5 clear photos of their face, ideally from different ages for the kids, and add new ones every so often as they grow. The site then suggests them on new photos.</li>
+      <li><strong>No face recognition</strong>: friends’ kids and anyone else you’d rather the site not learn the face of. Tag them by hand, with @names in emails, and find them in search like anyone else; the site keeps no face data on them and never suggests them from a face. People added while tagging a photo start this way.</li>
+      <li><strong>Pet</strong>: dogs and cats, recognized by how they look. Give them 5 or more photos from different angles. Pets that look alike (two black labs, say) will often be mixed up.</li>
+    </ul>
+    <p class="muted small-text">Add birthdays to show ages on photos and to search things like “Emma age 2”. Tick “Passed away” for someone (or a pet) who has died: their photos then make up an “In loving memory” album on the Albums page.</p>
+    <form id="add-person" class="row">
+      <input name="name" placeholder="Name, e.g. Emma" required>
+      <select name="how" aria-label="How they’re recognized">
+        <option value="face">Face recognition</option>
+        <option value="none">No face recognition</option>
+        <option value="pet">Pet</option>
+      </select>
+      <button type="submit">Add</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <input id="people-find" type="search" placeholder="Find a name">
+      <select id="people-show" aria-label="Show">
+        <option value="all">Everyone</option>
+        <option value="face">Face recognition</option>
+        <option value="none">No face recognition</option>
+        <option value="pet">Pets</option>
+      </select>
+    </div>
+    <p id="people-summary" class="muted small-text"></p>
+    <ul id="people" class="list"></ul>
+    <p id="people-none" class="muted" hidden>Nobody here yet.</p>
+  </section>
+
+  <dialog id="picker" class="picker">
+    <button type="button" class="close" id="pk-close" aria-label="Close">×</button>
+    <div class="pk-body">
+      <h2 id="pk-title"></h2>
+      <p class="muted" id="pk-help"></p>
+      <div id="pk-list">
+        <p class="muted small-text" id="pk-note"></p>
+        <section id="pk-tagged-sec" hidden>
+          <h3 class="pk-head" id="pk-tagged-head"></h3>
+          <div id="pk-tagged" class="r-grid"></div>
+          <button type="button" id="pk-tagged-more" class="link" hidden>Show more</button>
+        </section>
+        <section id="pk-others-sec" hidden>
+          <h3 class="pk-head" id="pk-others-head">Other photos with faces nobody has marked yet</h3>
+          <div id="pk-others" class="r-grid"></div>
+          <button type="button" id="pk-others-more" class="link" hidden>Show more</button>
+        </section>
+        <p class="muted small-text" id="pk-scan" aria-live="polite"></p>
+      </div>
+      <div id="pk-view" hidden>
+        <button type="button" class="link" id="pk-back">‹ Back to photos</button>
+        <p class="muted" id="pk-status" aria-live="polite"></p>
+        <div class="pk-photo"><div class="d-img"><img id="pk-img" alt=""><canvas id="pk-boxes" class="boxes"></canvas></div></div>
+      </div>
+    </div>
+  </dialog>
+  <script src="/people.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+</body>
+</html>

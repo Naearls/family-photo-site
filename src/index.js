@@ -1,0 +1,847 @@
+import { mergeDuplicate } from './duplicates.js';
+import { saveFingerprint, listMerges, splitMerge } from './near-dupes.js';
+import { parseQuery, buildWhere } from './search.js';
+import { ingestEmail, bareAddress, cleanTag, saveMedia, mediaType, originalKey, naive } from './ingest.js';
+import { EmailMessage } from 'cloudflare:email';
+import { confirmationText, buildReplyMime } from './reply.js';
+import { bulkEdit } from './bulk.js';
+import { moveToTrash, purgeTrash, trashRoutes, TRASH_DAYS } from './trash.js';
+import { saveFaces, addFaces, getFaces, assignFace, faceCandidates, unscanned, confirmSuggestedStatements, forgetPersonFacesStatements, setPetStatements, setNoFacesStatements, KINDS } from './photo-faces.js';
+import { editPhoto, viewerPhoto } from './photo-edit.js';
+import { datesAdminRoutes, uploadDates } from './dates.js';
+import { dateFromStored, redatePhotos } from './redate.js';
+import { NEEDS_DATE_SOURCES } from '../public/date-input.js';
+import { socialRoutes, socialAdminRoutes, sendDigest } from './social.js';
+import { saveJpegCopy, heicPending, MAX_JPEG_BYTES } from './heic.js';
+import { applyBirthdayTags } from './birthday-tags.js';
+import { familyMayUse, FAMILY_UNDO_MINUTES } from './family-access.js';
+import { roleForPassword, hasPassword, passwordRoutes } from './passwords.js';
+import { makeSessionCookie, clearSessionCookie, sessionRole, modeCookie } from './auth.js';
+import { demoAvailable, demoEnv, demoRoutes, nightlyDemoReset, DEMO_RESET_HOUR_UTC, DEMO_PAGE_SCRIPT } from './demo.js';
+import { runBackup, sendMonthlyReport, backupAdmin, HOURLY_CRON, MONTHLY_CRON } from './backup.js';
+import { weeklyRoutes, unsubscribe, sendWeekly, WEEKLY_CRON } from './weekly.js';
+import { bookRoutes } from './book.js';
+import { recapRoutes } from './recap.js';
+import { storyRoutes } from './stories.js';
+import { slideshowPhotos } from './slideshow.js';
+import { listAlbums, addAlbumFilter } from './albums.js';
+import { sharedRoutes, shareApiRoutes, removeEndedFiles, removeStrayFiles } from './share.js';
+import { withSettings, learnSiteUrl, noteEmail } from './settings.js';
+import { setupRoutes } from './setup.js';
+import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
+
+// Sent on every response so nothing is indexed, archived, or shown in image search.
+const NO_INDEX = 'noindex, nofollow, noarchive, nosnippet, noimageindex';
+const ROBOTS_TXT = 'User-agent: *\nDisallow: /\n';
+// Pages and files reachable without logging in.
+const PUBLIC_PATHS = new Set(['/login', '/login.html', '/style.css', '/robots.txt', '/favicon.svg']);
+const MAX_THUMB_BYTES = 2_000_000;
+// Admin-only pages and the asset each one is served from.
+const ADMIN_PAGES = new Map([
+  ['/admin', '/admin'], ['/admin.html', '/admin'],
+  ['/fixes', '/fixes'], ['/fixes.html', '/fixes'],
+  ['/trash', '/trash'], ['/trash.html', '/trash'],
+  ['/admin/people', '/people'], ['/people.html', '/people'],
+  ['/setup', '/setup'], ['/setup.html', '/setup'],
+]);
+// Pages everyone signed in can use, and the asset each one is served from.
+const FAMILY_PAGES = new Map([['/admin/review', '/review'], ['/review', '/review'], ['/review.html', '/review']]);
+const PENDING_LIMIT = 300;
+// Once a day: email the admin a summary of new suggested fixes (if there are any). Must match wrangler.jsonc.
+const DIGEST_CRON = '0 14 * * *';
+
+export default {
+  async fetch(request, rawEnv, ctx) {
+    // Site name, address, admin's name and login secret, from the Getting started page (src/settings.js).
+    const realEnv = await withSettings(rawEnv);
+    const learn = learnSiteUrl(rawEnv, new URL(request.url)).catch((err) => console.error('Site address not saved', err));
+    if (ctx?.waitUntil) ctx.waitUntil(learn); else await learn;
+    // A demo login (tester password) runs everything against the demo's own database and bucket
+    // (src/demo.js), so nothing below can reach the family's photos from it.
+    const env = await envFor(request, realEnv);
+    const res = await handle(request, env, ctx).catch((err) => {
+      console.error(err);
+      return json({ error: 'Something went wrong' }, 500);
+    });
+    // Something about photos or people changed: tag new birthday photos (cheap, one query when none).
+    const { pathname } = new URL(request.url);
+    if (request.method !== 'GET' && res.ok && /^\/api\/(admin\/|upload|photos\/)/.test(pathname)) {
+      const work = applyBirthdayTags(env.DB).catch((err) => console.error('Birthday tags failed', err));
+      if (ctx?.waitUntil) ctx.waitUntil(work); else await work;
+    }
+    let out = new Response(res.body, res);
+    if (env.DEMO && (out.headers.get('Content-Type') || '').startsWith('text/html') && typeof HTMLRewriter !== 'undefined') {
+      out = new HTMLRewriter().on('body', { element: (el) => el.append(DEMO_PAGE_SCRIPT, { html: true }) }).transform(out);
+    }
+    out.headers.set('X-Robots-Tag', NO_INDEX);
+    out.headers.set('Referrer-Policy', 'no-referrer');
+    out.headers.set('X-Content-Type-Options', 'nosniff');
+    out.headers.set('X-Frame-Options', 'DENY');
+    return out;
+  },
+
+  // Runs for each email that Cloudflare Email Routing sends to this Worker.
+  async email(message, rawEnv, ctx) {
+    const env = await withSettings(rawEnv);
+    const sender = bareAddress(message.from);
+    const allowed = await env.DB.prepare('SELECT name FROM senders WHERE email = ?').bind(sender).first();
+    // Shows the Getting started page that the photo address works, and who was turned away.
+    await noteEmail(env.DB, { to: bareAddress(message.to), from: sender, allowed: !!allowed });
+    if (!allowed) {
+      await message.raw.cancel().catch(() => {}); // we never read it; release the stream
+      message.setReject('This address only accepts photos from family members.');
+      return;
+    }
+    const raw = await new Response(message.raw).arrayBuffer();
+    const summary = await ingestEmail(raw, { sender, store: d1Store(env) });
+    console.log(`Saved ${summary.saved.length}, duplicates ${summary.duplicates.length}, from ${sender}`);
+    if (summary.saved.length) await applyBirthdayTags(env.DB).catch((err) => console.error('Birthday tags failed', err));
+
+    // Never answer automated mail, so two robots can't reply to each other forever.
+    const auto = message.headers.get('Auto-Submitted');
+    if ((auto && auto !== 'no') || message.headers.get('List-Id')) return;
+    try {
+      const siteUrl = env.SITE_URL || `https://${message.to.split('@')[1]}`;
+      const mime = buildReplyMime({
+        from: message.to, to: message.from, subject: summary.subject,
+        inReplyTo: message.headers.get('Message-ID') || summary.messageId,
+        text: confirmationText(summary, siteUrl),
+      });
+      await message.reply(new EmailMessage(message.to, message.from, mime));
+    } catch (err) {
+      console.error('Confirmation reply failed', err); // photos are saved either way
+    }
+  },
+
+  // Runs on the schedules in wrangler.jsonc ("triggers").
+  async scheduled(event, rawEnv, ctx) {
+    const env = await withSettings(rawEnv);
+    if (event.cron === DIGEST_CRON) {
+      ctx.waitUntil(sendDigest(env).catch((err) => console.error('Daily summary failed', err)));
+      // Photos in the Trash longer than TRASH_DAYS are removed for good, files and all.
+      ctx.waitUntil(purgeTrash(env.DB, env.PHOTOS, { olderThanDays: TRASH_DAYS })
+        .then((r) => r.count && console.log(`Trash: removed ${r.count} for good`))
+        .catch((err) => console.error('Trash clean-up failed', err)));
+      // Files shared from Upload without adding them to the site go once their link has ended.
+      ctx.waitUntil(removeEndedFiles(env).then(() => removeStrayFiles(env))
+        .catch((err) => console.error('Shared file clean-up failed', err)));
+    }
+    if (event.cron === WEEKLY_CRON) {
+      const r = await sendWeekly(env).catch((err) => ({ error: String(err) }));
+      console.log('Weekly email', JSON.stringify(r));
+    }
+    if (event.cron === HOURLY_CRON && new Date(event.scheduledTime || Date.now()).getUTCHours() === DEMO_RESET_HOUR_UTC) {
+      // The demo site starts over every night (src/demo.js). Touches only the demo's own database and bucket.
+      ctx.waitUntil(nightlyDemoReset(env).then((r) => r && console.log('Demo reset', JSON.stringify(r)))
+        .catch((err) => console.error('Demo reset failed', err)));
+    }
+    if (event.cron === HOURLY_CRON) {
+      // Also catches photos that came in by email or were tagged with someone since.
+      ctx.waitUntil(applyBirthdayTags(env.DB).then((n) => n && console.log(`Birthday tags: ${n}`))
+        .catch((err) => console.error('Birthday tags failed', err)));
+      const r = await runBackup(env);
+      console.log(`Backup: copied ${r.copied}, waiting ${r.waiting}${r.error ? `, problem: ${r.error}` : ''}`);
+    } else if (event.cron === MONTHLY_CRON) {
+      await sendMonthlyReport(env);
+    }
+  },
+};
+
+function d1Store(env) {
+  const tagStmts = (id, tags) => tags.map((t) => env.DB.prepare('INSERT OR IGNORE INTO tags (photo_id, tag) VALUES (?, ?)').bind(id, t));
+  const peopleStmts = (id, ids) => ids.map((pid) => env.DB.prepare('INSERT OR IGNORE INTO photo_people (photo_id, person_id) VALUES (?, ?)').bind(id, pid));
+  return {
+    putObject: (key, bytes, contentType) => env.PHOTOS.put(key, bytes, { httpMetadata: { contentType } }),
+    listPeople: async () => (await env.DB.prepare('SELECT id, name FROM people').all()).results,
+    // Also knows the files of copies that were merged into another photo (src/near-dupes.js).
+    findByHash: async (hash) => (await env.DB.prepare(`SELECT id FROM photos WHERE hash = ?1
+      UNION ALL SELECT photo_id FROM photo_hashes WHERE hash = ?1 LIMIT 1`).bind(hash).first())?.id || null,
+    async insertPhoto(row, tags, personIds) {
+      await env.DB.batch([
+        env.DB.prepare(`INSERT INTO photos (id, r2_key, content_type, taken_at, taken_at_source, lat, lon, caption, sender, hash, batch_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(row.id, row.r2_key, row.content_type, row.taken_at, row.taken_at_source, row.lat, row.lon, row.caption, row.sender, row.hash, row.batch_id),
+        ...tagStmts(row.id, tags),
+        ...peopleStmts(row.id, personIds),
+      ]);
+    },
+    mergeInto: (id, tags, personIds, caption) => mergeDuplicate(env.DB, id, { tags, personIds, caption }),
+  };
+}
+
+/**
+ * Which stores a request may use: the family's, or for a demo login (and the demo's share links)
+ * only the demo's. Logging in and out always use the real settings, where the passwords are.
+ */
+async function envFor(request, env) {
+  if (!demoAvailable(env)) return env;
+  const path = new URL(request.url).pathname;
+  if (path.startsWith('/s/')) return path.startsWith('/s/demo.') ? demoEnv(env) : env;
+  if (path === '/login' || path === '/logout' || path === '/unsubscribe') return env;
+  return (await sessionRole(request, env)) === 'demo' ? demoEnv(env) : env;
+}
+
+async function handle(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  if (path === '/robots.txt') return new Response(ROBOTS_TXT, { headers: { 'Content-Type': 'text/plain' } });
+
+  if (path === '/login' && request.method === 'POST') return login(request, env);
+  // From the weekly email; works without the password (the link carries a secret token).
+  if (path === '/unsubscribe') return unsubscribe(request, url, env);
+  // Share links (src/share.js): one photo or album, without the password (the link carries a secret token).
+  if (path.startsWith('/s/')) {
+    const res = await sharedRoutes(request, url, env);
+    if (res) return res;
+  }
+  if (path === '/logout') {
+    const headers = new Headers({ Location: '/login' });
+    headers.append('Set-Cookie', clearSessionCookie());
+    headers.append('Set-Cookie', modeCookie(null));
+    return new Response(null, { status: 303, headers });
+  }
+  if (PUBLIC_PATHS.has(path)) {
+    return env.ASSETS.fetch(request);
+  }
+
+  let role = await sessionRole(request, env);
+  // Demo logins can use every tool, admin ones too, but only inside the demo. A demo cookie
+  // never counts for anything on the family's own stores.
+  if (role === 'demo') role = env.DEMO ? 'admin' : null;
+  else if (env.DEMO) role = null;
+  if (!role) {
+    if (path.startsWith('/api/') || path.startsWith('/media/')) return json({ error: 'Please log in' }, 401);
+    return Response.redirect(new URL('/login', url).toString(), 303);
+  }
+
+  if (path.startsWith('/media/')) return media(path.slice('/media/'.length), env, request);
+  if (path === '/api/me') return json({ role, siteName: env.SITE_NAME || 'Family Photos', ...(role === 'admin' ? { adminName: adminName(env) } : {}), ...(env.DEMO ? { demo: true } : {}) });
+  if (path.startsWith('/api/demo/')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    return demoRoutes(request, url, env);
+  }
+  if (path === '/api/photos' && request.method === 'GET') return listPhotos(url, env);
+  if (path === '/api/filters' && request.method === 'GET') return filters(env);
+  // A JPEG copy of an iPhone (HEIC) photo, made in whichever browser could open it. Only accepted
+  // once per photo, and only for HEIC photos, so it can't replace a picture.
+  const mj = request.method === 'PUT' && path.match(/^\/api\/photos\/([\w-]+)\/jpeg$/);
+  if (mj) {
+    if (!sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    if (Number(request.headers.get('Content-Length') || 0) > MAX_JPEG_BYTES) return json({ error: 'Photo too big' }, 413);
+    const r = await saveJpegCopy(env.DB, env.PHOTOS, mj[1], await request.arrayBuffer());
+    return json(r, r.error ? r.status : 200);
+  }
+  // A picture's fingerprint, made by whichever browser shows the photo first. May merge it with
+  // another copy of the same picture.
+  const mfp = request.method === 'PUT' && path.match(/^\/api\/photos\/([\w-]+)\/fingerprint$/);
+  if (mfp) {
+    if (!sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const { fp } = await request.json().catch(() => ({}));
+    const r = await saveFingerprint(env, mfp[1], fp);
+    return json(r, r.error ? r.status : 200);
+  }
+  // Spotted labels (src/labels.js): what a browser saw in a photo, for search. Anyone signed in.
+  if (path === '/api/labels/pending' || /^\/api\/photos\/[\w-]+\/labels(\/|$)/.test(path)) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = await labelRoutes(request, url, env);
+    if (res) return res;
+  }
+  if (path.startsWith('/api/photos/') || path === '/api/comments') {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = (await socialRoutes(request, url, env)) || (await storyRoutes(request, url, env, role));
+    if (res) return res;
+  }
+  if (path.startsWith('/api/weekly')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = await weeklyRoutes(request, url, env, role);
+    if (res) return res;
+  }
+  if (path === '/api/shares' || path.startsWith('/api/shares/')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = await shareApiRoutes(request, url, env);
+    if (res) return res;
+  }
+  if (path === '/api/book' && request.method === 'GET') return bookRoutes(url, env);
+  if (path === '/api/recap' && request.method === 'GET') return recapRoutes(url, env);
+  if (path === '/api/slideshow' && request.method === 'GET') return slideshowPhotos(url, env);
+  if (path === '/api/albums' && request.method === 'GET') return listAlbums(env);
+  if (path === '/api/calendar' && request.method === 'GET') return calendar(url, env);
+  if (path === '/api/growing' && request.method === 'GET') return growing(url, env);
+  if (path === '/api/growing/pick' && request.method === 'PUT') {
+    if (!sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    return pickGrowing(request, env);
+  }
+  // Anyone signed in can tag people and add tags on the photo screen; it shows for everyone right away.
+  const m0 = request.method === 'PUT' && path.match(/^\/api\/photos\/([\w-]+)\/people-tags$/);
+  if (m0) {
+    if (!sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const body = await request.json();
+    const r = await editPhoto(env.DB, m0[1], { personIds: body.personIds, tags: body.tags });
+    if (r.error) return json({ error: r.error }, r.status || 400);
+    return json({ ok: true, photo: await viewerPhoto(env.DB, m0[1]) });
+  }
+  if (path.startsWith('/api/upload')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    return upload(request, url, env, role);
+  }
+
+  if (FAMILY_PAGES.has(path)) return env.ASSETS.fetch(new Request(new URL(FAMILY_PAGES.get(path), url), request));
+
+  if (ADMIN_PAGES.has(path) || path.startsWith('/api/admin/')) {
+    const familyOk = path.startsWith('/api/admin/') && familyMayUse(request.method, path.slice('/api/admin'.length));
+    if (role !== 'admin' && !familyOk) {
+      return path.startsWith('/api/') ? json({ error: 'Admin password required' }, 403) : Response.redirect(new URL('/login?admin=1', url).toString(), 303);
+    }
+    if (path.startsWith('/api/admin/')) {
+      if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+      if (path.startsWith('/api/admin/backup')) {
+        // The demo never connects to anyone's Dropbox.
+        if (env.DEMO) return json({ error: 'Dropbox backup is turned off in the demo.' }, 403);
+        return backupAdmin(request, url, env);
+      }
+      if (path === '/api/admin/setup') {
+        // Setting up the real site isn't something a tester can do.
+        if (env.DEMO) return json({ error: 'Getting started is turned off in the demo.' }, 403);
+        return setupRoutes(request, url, env);
+      }
+      if (path === '/api/admin/passwords') {
+        // Testers are admins inside the demo, but must never change the real site's passwords.
+        if (env.DEMO) return json({ error: 'Passwords can’t be changed from the demo.' }, 403);
+        return passwordRoutes(request, env);
+      }
+      return admin(request, url, env, role);
+    }
+    // Getting started is for the real site only.
+    if (env.DEMO && ADMIN_PAGES.get(path) === '/setup') return Response.redirect(new URL('/admin', url).toString(), 303);
+    // Assets serve admin.html at /admin, review.html at /review, fixes.html at /fixes.
+    return env.ASSETS.fetch(new Request(new URL(ADMIN_PAGES.get(path), url), request));
+  }
+
+  return env.ASSETS.fetch(request);
+}
+
+function sameOrigin(request, url) {
+  const origin = request.headers.get('Origin');
+  return !origin || origin === url.origin;
+}
+
+async function login(request, env) {
+  // Make a missing setup step obvious instead of looking like a wrong password.
+  if (!hasPassword(env, 'family') || !hasPassword(env, 'admin') || !env.SESSION_SECRET) {
+    return Response.redirect(new URL('/login?setup=1', request.url).toString(), 303);
+  }
+  const form = await request.formData();
+  let role = await roleForPassword(env, form.get('password'));
+  if (role === 'demo' && !demoAvailable(env)) role = null; // tester password set, but no demo database/bucket
+  if (!role) {
+    await new Promise((r) => setTimeout(r, 1000)); // slow down password guessing
+    return Response.redirect(new URL('/login?wrong=1', request.url).toString(), 303);
+  }
+  const next = role === 'admin' && form.get('admin') ? '/admin' : '/';
+  const headers = new Headers({ Location: next });
+  headers.append('Set-Cookie', await makeSessionCookie(env, role));
+  headers.append('Set-Cookie', modeCookie(role));
+  return new Response(null, { status: 303, headers });
+}
+
+// Serves a stored file. Answers "Range" requests (part of a file) too, which browsers need to jump to a
+// point in a video: Safari to play one at all, and the search scanner to look at a frame every few seconds.
+export async function media(key, env, request = null) {
+  key = decodeURIComponent(key);
+  if (!/^(originals|thumbs|stories)\/[\w./-]+$/.test(key) || key.includes('..')) return json({ error: 'Not found' }, 404);
+  const m = (request?.headers.get('Range') || '').match(/^bytes=(\d*)-(\d*)$/);
+  let range;
+  if (m && m[1]) range = { offset: Number(m[1]), ...(m[2] ? { length: Number(m[2]) - Number(m[1]) + 1 } : {}) };
+  else if (m && m[2]) range = { suffix: Number(m[2]) };
+  if (range && !(range.length > 0 || range.suffix > 0 || 'offset' in range && !('length' in range))) range = undefined;
+  let obj;
+  try {
+    obj = await env.PHOTOS.get(key, range ? { range } : undefined);
+  } catch {
+    // A range past the end of the file.
+    const head = await env.PHOTOS.head(key);
+    return head ? new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${head.size}` } }) : json({ error: 'Not found' }, 404);
+  }
+  if (!obj) return json({ error: 'Not found' }, 404);
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set('Cache-Control', 'private, max-age=31536000, immutable');
+  headers.set('ETag', obj.httpEtag);
+  headers.set('Accept-Ranges', 'bytes');
+  if (range) {
+    const size = obj.size;
+    const start = range.suffix ? Math.max(0, size - range.suffix) : range.offset;
+    if (start >= size) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+    const end = range.length ? Math.min(size, start + range.length) - 1 : size - 1;
+    headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
+    headers.set('Content-Length', String(end - start + 1));
+    return new Response(obj.body, { status: 206, headers });
+  }
+  return new Response(obj.body, { headers });
+}
+
+const PAGE_SIZE = 60;
+const MAP_LIMIT = 5000;
+
+async function listPhotos(url, env) {
+  const peopleRows = (await env.DB.prepare('SELECT id, name, birthday FROM people').all()).results;
+  const tagRows = (await env.DB.prepare('SELECT DISTINCT tag FROM tags').all()).results.map((r) => r.tag);
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('today') || '') ? url.searchParams.get('today') : new Date().toISOString().slice(0, 10);
+  const parsed = parseQuery(url.searchParams.get('q') || '', { people: peopleRows, tags: tagRows, today });
+  // Links from tag chips and older bookmarks.
+  if (url.searchParams.get('tag')) parsed.tags.push(url.searchParams.get('tag'));
+  if (url.searchParams.get('person')) parsed.personIds.push(Number(url.searchParams.get('person')));
+  const birthdays = Object.fromEntries(peopleRows.filter((p) => p.birthday).map((p) => [p.id, p.birthday]));
+  const manualOnly = url.searchParams.get('manual') === '1'; // "Only tags people added"
+  const { where, args } = buildWhere(parsed, { mode: url.searchParams.get('mode') === 'any' ? 'any' : 'all', birthdays, manualOnly });
+  // The map asks for every photo with a location at once.
+  const geo = url.searchParams.get('geo') === '1';
+  if (geo) where.push('p.lat IS NOT NULL AND p.lon IS NOT NULL');
+  // One themed album (src/albums.js).
+  if (url.searchParams.get('album') && !(await addAlbumFilter(env.DB, url.searchParams.get('album'), where, args))) return json({ error: 'Album not found' }, 404);
+  // One photo by id (links from the comments page).
+  if (url.searchParams.get('id')) { where.push('p.id = ?'); args.push(url.searchParams.get('id')); }
+  // "Surprise me": one photo picked at random (from the search, if there is one).
+  const random = url.searchParams.get('random') === '1';
+  const pageSize = geo ? MAP_LIMIT : random ? 1 : PAGE_SIZE;
+
+  const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+  const sql = `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.taken_at_source, p.date_precision, p.lat, p.lon, p.caption, p.batch_id,
+      (p.fp IS NULL AND p.content_type LIKE 'image/%' AND p.content_type NOT LIKE 'image/hei%') AS needs_fp,
+      ${NEEDS_LABELS}, ${LABELS_JSON},
+      COALESCE(s.name, p.sender) AS sent_by,
+      (SELECT json_group_array(tag) FROM tags WHERE photo_id = p.id) AS tags,
+      (SELECT json_group_array(json_object('id', pe.id, 'name', pe.name, 'birthday', pe.birthday)) FROM photo_people pp JOIN people pe ON pe.id = pp.person_id WHERE pp.photo_id = p.id) AS people,
+      (SELECT json_group_array(name) FROM hearts WHERE photo_id = p.id) AS hearts,
+      (SELECT COUNT(*) FROM comments WHERE photo_id = p.id) AS comment_count,
+      (SELECT COUNT(*) FROM photo_stories WHERE photo_id = p.id) AS story_count
+    FROM photos p LEFT JOIN senders s ON s.email = p.sender
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY ${random ? 'random()' : 'p.taken_at DESC, p.id'} LIMIT ? OFFSET ?`;
+  const { results } = await env.DB.prepare(sql).bind(...args, pageSize + 1, offset).all();
+  const photos = results.slice(0, pageSize).map((r) => ({
+    ...r, tags: JSON.parse(r.tags || '[]'), labels: JSON.parse(r.labels || '[]'), people: JSON.parse(r.people || '[]'), hearts: JSON.parse(r.hearts || '[]'),
+  }));
+  // Tell the page what the search was understood as, so it can show it.
+  const names = Object.fromEntries(peopleRows.map((p) => [p.id, p.name]));
+  const understood = {
+    people: parsed.personIds.map((id) => names[id]).filter(Boolean), tags: parsed.tags, words: parsed.words, manualOnly,
+    ranges: parsed.ranges, monthDays: parsed.monthDays, months: parsed.months,
+    ages: parsed.ages.map((a) => ({ name: names[a.personId], age: a.age, missingBirthday: !birthdays[a.personId] })),
+  };
+  return json({ photos, nextOffset: !random && results.length > pageSize ? offset + pageSize : null, understood });
+}
+
+// Calendar page: how many photos each day of one month has, with one photo to show for it,
+// plus every month that has photos so the page can jump between them.
+async function calendar(url, env) {
+  const month = url.searchParams.get('month');
+  const months = (await env.DB.prepare('SELECT substr(taken_at, 1, 7) AS month, COUNT(*) AS count FROM photos GROUP BY month ORDER BY month').all()).results;
+  if (!/^\d{4}-\d{2}$/.test(month || '')) return json({ months, days: [] });
+  // For each day, up to 4 photos to show in its square: most people first (ties: earliest).
+  const { results } = await env.DB.prepare(`
+    SELECT day, count, n, id, r2_key, thumb_key, content_type FROM (
+      SELECT substr(p.taken_at, 1, 10) AS day, p.id, p.r2_key, p.thumb_key, p.content_type,
+        COUNT(*) OVER (PARTITION BY substr(p.taken_at, 1, 10)) AS count,
+        ROW_NUMBER() OVER (PARTITION BY substr(p.taken_at, 1, 10)
+          ORDER BY (p.content_type NOT LIKE 'image/%' AND p.thumb_key IS NULL), (SELECT COUNT(*) FROM photo_people WHERE photo_id = p.id) DESC, p.taken_at) AS n
+      FROM photos p WHERE p.taken_at >= ? AND p.taken_at < ?
+    ) WHERE n <= 4 ORDER BY day, n`).bind(`${month}-01`, `${month}-99`).all();
+  const days = [];
+  for (const r of results) {
+    if (days.at(-1)?.day !== r.day) days.push({ day: r.day, count: r.count, photos: [] });
+    days.at(-1).photos.push({ id: r.id, r2_key: r.r2_key, thumb_key: r.thumb_key, content_type: r.content_type });
+  }
+  return json({ months, days });
+}
+
+// Growing-up page: every photo of one person (small rows), plus the photos the family chose per period.
+async function growing(url, env) {
+  const person = await env.DB.prepare('SELECT id, name, birthday FROM people WHERE id = ?').bind(Number(url.searchParams.get('person'))).first();
+  if (!person) return json({ error: 'Not found' }, 404);
+  const [photos, picks] = await env.DB.batch([
+    env.DB.prepare(`SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at,
+        (SELECT COUNT(*) FROM photo_people WHERE photo_id = p.id) AS people_count
+      FROM photos p JOIN photo_people pp ON pp.photo_id = p.id AND pp.person_id = ?
+      ORDER BY p.taken_at`).bind(person.id),
+    env.DB.prepare('SELECT period, photo_id FROM growing_picks WHERE person_id = ?').bind(person.id),
+  ]);
+  return json({ person, photos: photos.results, picks: Object.fromEntries(picks.results.map((r) => [r.period, r.photo_id])) });
+}
+
+async function pickGrowing(request, env) {
+  const { personId, period, photoId } = await request.json();
+  // Periods: "2024" (calendar year), "2024-06" (month) or "age-3" (from one birthday to the next).
+  if (!/^(\d{4}(-\d{2})?|age-\d{1,3})$/.test(period || '')) return json({ error: 'Bad period' }, 400);
+  if (photoId == null) {
+    await env.DB.prepare('DELETE FROM growing_picks WHERE person_id = ? AND period = ?').bind(Number(personId), period).run();
+    return json({ ok: true });
+  }
+  const ok = await env.DB.prepare('SELECT 1 FROM photo_people WHERE photo_id = ? AND person_id = ?').bind(String(photoId), Number(personId)).first();
+  if (!ok) return json({ error: 'That photo isn’t tagged with this person' }, 400);
+  await env.DB.prepare(`INSERT INTO growing_picks (person_id, period, photo_id) VALUES (?, ?, ?)
+    ON CONFLICT(person_id, period) DO UPDATE SET photo_id = excluded.photo_id`).bind(Number(personId), period, String(photoId)).run();
+  return json({ ok: true });
+}
+
+async function filters(env) {
+  const [people, tags, years] = await env.DB.batch([
+    env.DB.prepare('SELECT pe.id, pe.name, pe.birthday, COUNT(pp.photo_id) AS count FROM people pe LEFT JOIN photo_people pp ON pp.person_id = pe.id GROUP BY pe.id ORDER BY pe.name'),
+    env.DB.prepare('SELECT tag, COUNT(*) AS count FROM tags GROUP BY tag ORDER BY count DESC, tag LIMIT 200'),
+    env.DB.prepare("SELECT substr(taken_at, 1, 4) AS year, COUNT(*) AS count FROM photos GROUP BY year ORDER BY year DESC"),
+  ]);
+  return json({ people: people.results, tags: tags.results, years: years.results });
+}
+
+async function admin(request, url, env, role = 'admin') {
+  const path = url.pathname.slice('/api/admin'.length);
+  const method = request.method;
+  let m;
+  const social = await socialAdminRoutes(request, path, env);
+  if (social) return social;
+  const dates = await datesAdminRoutes(request, path, env);
+  if (dates) return dates;
+  // Look again inside photos marked "needs a date" for a date the site couldn't read before.
+  if (path === '/redate' && method === 'POST') {
+    const { after = '' } = await request.json().catch(() => ({}));
+    return json(await redatePhotos(env, after));
+  }
+
+  // Photos still waiting for face review and a thumbnail, oldest first. ?count=1 gives just the number.
+  // ?batch=<id>: everything from one upload (the Upload page sends people here when it finishes),
+  // whether or not it has been reviewed yet.
+  if (path === '/pending' && method === 'GET') {
+    const batch = url.searchParams.get('batch');
+    const where = batch ? 'batch_id = ?' : 'faces_processed = 0';
+    const args = batch ? [String(batch).slice(0, 64)] : [];
+    const { total } = await env.DB.prepare(`SELECT COUNT(*) AS total FROM photos WHERE ${where}`).bind(...args).first();
+    if (url.searchParams.get('count')) return json({ total });
+    const { results } = await env.DB.prepare(
+      `SELECT id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender,
+         (photos.fp IS NULL AND photos.content_type LIKE 'image/%' AND photos.content_type NOT LIKE 'image/hei%') AS needs_fp,
+         ${NEEDS_LABELS.replaceAll('p.', 'photos.')},
+         (SELECT json_group_array(tag) FROM tags WHERE photo_id = photos.id) AS tags,
+         (SELECT json_group_array(person_id) FROM photo_people WHERE photo_id = photos.id) AS person_ids
+       FROM photos WHERE ${where} ORDER BY created_at, id LIMIT ?`).bind(...args, PENDING_LIMIT).all();
+    return json({ total, photos: results.map((r) => ({ ...r, tags: JSON.parse(r.tags || '[]'), person_ids: JSON.parse(r.person_ids || '[]') })) });
+  }
+
+  // Copies of the same picture that were merged into one, and splitting a wrong merge apart.
+  if (path === '/merges' && method === 'GET') return json({ merges: await listMerges(env.DB) });
+  if ((m = path.match(/^\/merges\/(\d+)\/split$/)) && method === 'POST') {
+    const r = await splitMerge(env.DB, Number(m[1]));
+    return json(r, r.error ? r.status : 200);
+  }
+
+  // Many photos at once: add or take off people and tags, approve, or delete.
+  if (path === '/bulk' && method === 'POST') {
+    const result = await bulkEdit(env.DB, await request.json());
+    return json(result, result.error ? 400 : 200);
+  }
+  if (path === '/bulk-delete' && method === 'POST') {
+    // Moves them to the Trash; they can be put back for TRASH_DAYS days (src/trash.js).
+    const result = await moveToTrash(env.DB, await request.json());
+    return json(result, result.error ? 400 : 200);
+  }
+
+  if ((m = path.match(/^\/photos\/([\w-]+)\/thumb$/)) && method === 'PUT') {
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_THUMB_BYTES) return json({ error: 'Bad thumbnail' }, 400);
+    const photo = await env.DB.prepare('SELECT taken_at FROM photos WHERE id = ?').bind(m[1]).first();
+    if (!photo) return json({ error: 'Not found' }, 404);
+    const key = `thumbs/${photo.taken_at.slice(0, 4)}/${m[1]}.jpg`;
+    await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+    await env.DB.prepare('UPDATE photos SET thumb_key = ? WHERE id = ?').bind(key, m[1]).run();
+    return json({ ok: true, thumb_key: key });
+  }
+
+  // Saves who is in a photo (confirmed by the admin) and marks it reviewed.
+  if ((m = path.match(/^\/photos\/([\w-]+)\/people$/)) && method === 'POST') {
+    const { personIds = [] } = await request.json();
+    const ids = [...new Set(personIds.map(Number).filter(Number.isInteger))];
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM photo_people WHERE photo_id = ?').bind(m[1]),
+      ...ids.map((pid) => env.DB.prepare('INSERT OR IGNORE INTO photo_people (photo_id, person_id) VALUES (?, ?)').bind(m[1], pid)),
+      env.DB.prepare('UPDATE photos SET faces_processed = 1 WHERE id = ?').bind(m[1]),
+      ...confirmSuggestedStatements(env.DB, m[1]),
+    ]);
+    return json({ ok: true });
+  }
+
+  // Faces (or, under /pets, dogs and cats) found in a photo by the admin's browser, and who each is marked as.
+  const what = (w) => (w === 'pets' ? 'pet' : 'face');
+  if ((m = path.match(/^\/photos\/([\w-]+)\/(faces|pets)$/)) && method === 'GET') return json(await getFaces(env.DB, m[1], what(m[2])));
+  if ((m = path.match(/^\/photos\/([\w-]+)\/(faces|pets)$/)) && method === 'POST') {
+    const result = await saveFaces(env.DB, m[1], await request.json(), what(m[2]));
+    return json(result, result.error ? (result.error === 'Not found' ? 404 : 400) : 200);
+  }
+  if ((m = path.match(/^\/photos\/([\w-]+)\/(faces|pets)\/more$/)) && method === 'POST') {
+    const r = await addFaces(env.DB, m[1], await request.json(), what(m[2]));
+    return r.error ? json({ error: r.error }, 400) : json(r);
+  }
+  if ((m = path.match(/^\/photos\/([\w-]+)\/(faces|pets)\/(\d+)\/assign$/)) && method === 'POST') {
+    const { personId } = await request.json();
+    const result = await assignFace(env.DB, m[1], Number(m[3]), Number(personId), what(m[2]));
+    return json(result, result.error ? (result.error === 'Not found' ? 404 : 409) : 200);
+  }
+  if ((m = path.match(/^\/(face|pet)-candidates$/)) && method === 'GET') {
+    const kind = url.searchParams.get('kind') === 'others' ? 'others' : 'tagged';
+    return json(await faceCandidates(env.DB, Number(url.searchParams.get('person')), kind, Math.max(0, Number(url.searchParams.get('offset')) || 0), m[1]));
+  }
+  // iPhone (HEIC) photos that still need a JPEG copy; the review page makes them in the background.
+  if (path === '/heic' && method === 'GET') return json(await heicPending(env.DB, Math.min(200, Number(url.searchParams.get('limit')) || 50)));
+
+  if (path === '/unscanned' && method === 'GET') {
+    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+    const kind = url.searchParams.get('for') === 'pets' ? 'pet' : 'face';
+    return json(await unscanned(env.DB, limit, (url.searchParams.get('skip') || '').split(',').filter(Boolean), kind));
+  }
+
+  if ((m = path.match(/^\/photos\/([\w-]+)$/)) && method === 'PATCH') {
+    const r = await editPhoto(env.DB, m[1], await request.json());
+    if (r.error) return json({ error: r.error }, r.status || 400);
+    return json({ ok: true, photo: await viewerPhoto(env.DB, m[1]) });
+  }
+
+  // One photo to the Trash (src/trash.js).
+  if ((m = path.match(/^\/photos\/([\w-]+)$/)) && method === 'DELETE') {
+    const r = await moveToTrash(env.DB, { photoIds: [m[1]] });
+    if (!r.count) return json({ error: 'Not found' }, 404);
+    return json({ ok: true });
+  }
+
+  if (path.startsWith('/trash')) {
+    const res = await trashRoutes(request, path, env, json, role === 'admin' ? {} : { withinMinutes: FAMILY_UNDO_MINUTES });
+    if (res) return res;
+  }
+
+  if (path === '/people' && method === 'GET') {
+    const { results } = await env.DB.prepare(`SELECT id, name, birthday, pet, no_faces, deceased, passed_on, descriptors,
+        (SELECT json_group_array(photo_id) FROM face_sample_photos WHERE person_id = people.id) AS sample_photo_ids,
+        (SELECT COUNT(*) FROM photo_people WHERE person_id = people.id) AS photo_count
+      FROM people ORDER BY name`).all();
+    return json({ people: results.map((p) => ({ ...p, pet: !!p.pet, no_faces: !!p.no_faces, deceased: !!p.deceased, descriptors: JSON.parse(p.descriptors), sample_photo_ids: JSON.parse(p.sample_photo_ids || '[]') })) });
+  }
+  if (path === '/people' && method === 'POST') {
+    let { name, pet, noFaces } = await request.json();
+    // Anyone can add someone new to tag; only the admin sets them up for face recognition or as a pet.
+    if (role !== 'admin') { pet = false; noFaces = true; }
+    const clean = String(name || '').trim().slice(0, 60);
+    if (!clean) return json({ error: 'Name required' }, 400);
+    await env.DB.prepare('INSERT OR IGNORE INTO people (name, pet, no_faces) VALUES (?, ?, ?)').bind(clean, pet ? 1 : 0, noFaces && !pet ? 1 : 0).run();
+    return json({ ok: true });
+  }
+  if ((m = path.match(/^\/people\/(\d+)$/)) && method === 'PATCH') {
+    const body = await request.json();
+    const id = Number(m[1]);
+    if ('pet' in body) {
+      // Turning a person into a pet (or back) starts their samples over; their photo tags stay.
+      const person = await env.DB.prepare('SELECT pet FROM people WHERE id = ?').bind(id).first();
+      if (!person) return json({ error: 'Not found' }, 404);
+      if (!!person.pet !== !!body.pet) await env.DB.batch(setPetStatements(env.DB, id, !!body.pet));
+    }
+    if ('noFaces' in body) {
+      const person = await env.DB.prepare('SELECT no_faces FROM people WHERE id = ?').bind(id).first();
+      if (!person) return json({ error: 'Not found' }, 404);
+      if (!!person.no_faces !== !!body.noFaces) await env.DB.batch(setNoFacesStatements(env.DB, id, !!body.noFaces));
+    }
+    if ('deceased' in body || 'passedOn' in body) {
+      // Admin only (this route isn't open to family logins). The date is optional.
+      const on = /^\d{4}-\d{2}-\d{2}$/.test(body.passedOn || '') ? body.passedOn : null;
+      if ('deceased' in body) await env.DB.prepare('UPDATE people SET deceased = ?, passed_on = ? WHERE id = ?').bind(body.deceased ? 1 : 0, body.deceased ? on : null, id).run();
+      else await env.DB.prepare('UPDATE people SET passed_on = ? WHERE id = ? AND deceased = 1').bind(on, id).run();
+    }
+    if ('birthday' in body) {
+      const bd = /^\d{4}-\d{2}-\d{2}$/.test(body.birthday || '') ? body.birthday : null;
+      await env.DB.prepare('UPDATE people SET birthday = ? WHERE id = ?').bind(bd, id).run();
+    }
+    return json({ ok: true });
+  }
+  if ((m = path.match(/^\/people\/(\d+)\/descriptors$/)) && method === 'POST') {
+    const { descriptor, photoId } = await request.json();
+    const person = await env.DB.prepare('SELECT descriptors, pet, no_faces FROM people WHERE id = ?').bind(Number(m[1])).first();
+    if (!person) return json({ error: 'Not found' }, 404);
+    if (person.no_faces) return json({ error: 'Face recognition is off for this person' }, 409);
+    const K = person.pet ? KINDS.pet : KINDS.face;
+    if (!Array.isArray(descriptor) || descriptor.length !== K.dims || !descriptor.every(Number.isFinite)) return json({ error: person.pet ? 'Bad pet data' : 'Bad face data' }, 400);
+    const list = JSON.parse(person.descriptors);
+    list.push(descriptor.map((n) => Math.round(n * 1e5) / 1e5));
+    await env.DB.batch([
+      env.DB.prepare('UPDATE people SET descriptors = ? WHERE id = ?').bind(JSON.stringify(list.slice(-K.keep)), Number(m[1])),
+      // Remember which photo it came from so the face picker can leave that photo out next time.
+      ...(typeof photoId === 'string' && /^[\w-]{1,80}$/.test(photoId)
+        ? [env.DB.prepare('INSERT OR IGNORE INTO face_sample_photos (person_id, photo_id) VALUES (?, ?)').bind(Number(m[1]), photoId)] : []),
+    ]);
+    return json({ ok: true, count: list.length });
+  }
+  if ((m = path.match(/^\/people\/(\d+)$/)) && method === 'DELETE') {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM photo_people WHERE person_id = ?').bind(Number(m[1])),
+      env.DB.prepare('DELETE FROM face_sample_photos WHERE person_id = ?').bind(Number(m[1])),
+      ...forgetPersonFacesStatements(env.DB, Number(m[1])),
+      env.DB.prepare('DELETE FROM growing_picks WHERE person_id = ?').bind(Number(m[1])),
+      env.DB.prepare('DELETE FROM people WHERE id = ?').bind(Number(m[1])),
+    ]);
+    return json({ ok: true });
+  }
+
+  if (path === '/senders' && method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT email, name FROM senders ORDER BY name, email').all();
+    return json({ senders: results });
+  }
+  if (path === '/senders' && method === 'POST') {
+    const { email, name } = await request.json();
+    const addr = bareAddress(email);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr)) return json({ error: 'That doesn’t look like an email address' }, 400);
+    await env.DB.prepare('INSERT INTO senders (email, name) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET name = excluded.name')
+      .bind(addr, String(name || '').trim().slice(0, 60) || null).run();
+    return json({ ok: true });
+  }
+  if (path === '/senders' && method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM senders WHERE email = ?').bind(bareAddress(url.searchParams.get('email'))).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: 'Not found' }, 404);
+}
+
+// ---- Upload page ----------------------------------------------------------
+const PART_SIZE_LIMIT = 95 * 1024 * 1024;
+
+/** Cleans the caption, tags, people and name the uploader typed. */
+/** Whose name admin uploads are saved under. */
+const adminName = (env) => String(env.ADMIN_NAME || 'Admin').trim().slice(0, 60) || 'Admin';
+
+function readUploadMeta(raw, fallbackName = 'Upload') {
+  const m = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+  const lm = Number(m.lastModified);
+  return {
+    filename: String(m.filename || '').slice(0, 200),
+    type: String(m.type || ''),
+    fallbackDate: Number.isFinite(lm) && lm > 0 ? new Date(lm) : null,
+    caption: String(m.caption || '').trim().slice(0, 300) || null,
+    tags: [...new Set((Array.isArray(m.tags) ? m.tags : []).map(cleanTag).filter(Boolean))].slice(0, 30),
+    personIds: [...new Set((Array.isArray(m.personIds) ? m.personIds : []).map(Number).filter(Number.isInteger))],
+    sender: String(m.uploader || '').trim().slice(0, 60) || fallbackName,
+    batchId: /^[\w-]{8,64}$/.test(m.batchId || '') ? m.batchId : crypto.randomUUID(),
+    hash: /^[0-9a-f]{64}$/.test(m.hash || '') ? m.hash : null, // computed by the browser for big files
+  };
+}
+
+async function upload(request, url, env, role = 'family') {
+  // Uploads from the admin login are from the admin (their name is set on /setup) unless another name was typed.
+  const uploadMeta = (raw) => readUploadMeta(raw, role === 'admin' ? adminName(env) : 'Upload');
+  const path = url.pathname.slice('/api/upload'.length);
+  const store = d1Store(env);
+
+  // Which of these files are already on the site? Lets the page skip them before uploading.
+  // Dates for photos that came in without one, typed on the Upload page.
+  if (path === '/date' && request.method === 'POST') return uploadDates(request, env);
+
+  if (path === '/check' && request.method === 'POST') {
+    const { hashes = [], batchId = null, meta = null } = await request.json();
+    const list = hashes.filter((h) => /^[0-9a-f]{64}$/.test(h)).slice(0, 500);
+    if (!list.length) return json({ existing: [], mine: [] });
+    const marks = list.map(() => '?').join(',');
+    const { results } = await env.DB.prepare(`SELECT id, hash, batch_id FROM photos WHERE hash IN (${marks})
+      UNION ALL SELECT photo_id, hash, NULL FROM photo_hashes WHERE hash IN (${marks})`).bind(...list, ...list).all();
+    // Checking one file with its tags, people and caption: the page won't send a file that's already
+    // here, so add what the person typed to the copy on the site instead.
+    if (meta && list.length === 1 && results[0]) {
+      const m = uploadMeta(meta);
+      await store.mergeInto(results[0].id, m.tags, m.personIds, m.caption);
+    }
+    // "mine": already saved from this same upload batch, e.g. it finished just before the page was refreshed.
+    return json({ existing: results.map((r) => r.hash), mine: results.filter((r) => batchId && r.batch_id === batchId).map((r) => r.hash) });
+  }
+
+  // One file up to ~95 MB, sent as the request body.
+  if (path === '' && request.method === 'PUT') {
+    const meta = uploadMeta(request.headers.get('X-Upload-Meta') && decodeURIComponent(request.headers.get('X-Upload-Meta')));
+    const type = mediaType(meta.type, meta.filename);
+    if (!type) return json({ error: 'Only photos, videos and PDFs can be uploaded.' }, 400);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (!bytes.byteLength) return json({ error: 'Empty file' }, 400);
+    const r = await saveMedia(store, { ...meta, bytes, contentType: type, fallbackSource: 'file' });
+    if (r.duplicateOf) return json({ duplicate: true, id: r.duplicateOf, mine: await sameBatch(env, r.duplicateOf, meta.batchId) });
+    return json({ id: r.row.id, taken_at: r.row.taken_at, needsDate: NEEDS_DATE_SOURCES.includes(r.row.taken_at_source) });
+  }
+
+  // Big videos: sent in pieces straight into storage.
+  if (path === '/large/start' && request.method === 'POST') {
+    const meta = uploadMeta(await request.json());
+    const type = mediaType(meta.type, meta.filename);
+    if (!type) return json({ error: 'Only photos, videos and PDFs can be uploaded.' }, 400);
+    if (meta.hash) {
+      const existing = await store.findByHash(meta.hash);
+      if (existing) {
+        await store.mergeInto(existing, meta.tags, meta.personIds, meta.caption);
+        return json({ duplicate: true, id: existing, mine: await sameBatch(env, existing, meta.batchId) });
+      }
+    }
+    const takenAt = naive(meta.fallbackDate && !isNaN(meta.fallbackDate) ? meta.fallbackDate : new Date());
+    const id = crypto.randomUUID();
+    const key = originalKey(takenAt, id, meta.filename, type);
+    const mpu = await env.PHOTOS.createMultipartUpload(key, { httpMetadata: { contentType: type } });
+    return json({ id, key, uploadId: mpu.uploadId });
+  }
+  if (path === '/large/part' && request.method === 'PUT') {
+    const key = url.searchParams.get('key'), uploadId = url.searchParams.get('uploadId');
+    const part = Number(url.searchParams.get('part'));
+    if (!/^originals\/\d{4}\/[\w-]+\.[a-z0-9]+$/.test(key || '') || !uploadId || !(part >= 1 && part <= 10000)) return json({ error: 'Bad request' }, 400);
+    const len = Number(request.headers.get('Content-Length') || 0);
+    if (len > PART_SIZE_LIMIT) return json({ error: 'Piece too big' }, 413);
+    const mpu = env.PHOTOS.resumeMultipartUpload(key, uploadId);
+    try {
+      const uploaded = await mpu.uploadPart(part, request.body);
+      return json({ partNumber: uploaded.partNumber, etag: uploaded.etag });
+    } catch (err) {
+      // 410 tells the page to start this file over; anything else it simply retries.
+      if (uploadGone(err)) return json({ error: 'This upload expired. Starting it again.' }, 410);
+      throw err;
+    }
+  }
+  if (path === '/large/complete' && request.method === 'POST') {
+    const body = await request.json();
+    const meta = uploadMeta(body.meta);
+    const type = mediaType(meta.type, meta.filename);
+    const { id, key, uploadId, parts } = body;
+    if (!type || !/^[\w-]{36}$/.test(id || '') || !String(key || '').includes(id) || !Array.isArray(parts)) return json({ error: 'Bad request' }, 400);
+    // Safe to send twice: if the first try worked but the answer got lost, report success again.
+    if (await env.DB.prepare('SELECT 1 FROM photos WHERE id = ?').bind(id).first()) return json({ id });
+    const mpu = env.PHOTOS.resumeMultipartUpload(key, uploadId);
+    try {
+      await mpu.complete(parts.map((p) => ({ partNumber: Number(p.partNumber), etag: String(p.etag) })));
+    } catch (err) {
+      if (!(await env.PHOTOS.head(key))) {
+        if (uploadGone(err)) return json({ error: 'This upload expired. Starting it again.' }, 410);
+        throw err;
+      }
+    }
+    // Big files skip the usual reading on the way in, so read the date from the stored file now.
+    let found = null;
+    try { found = await dateFromStored(env.PHOTOS, key, type); } catch (err) { console.warn('date read failed', err); }
+    const takenAt = found?.takenAt || naive(meta.fallbackDate && !isNaN(meta.fallbackDate) ? meta.fallbackDate : new Date());
+    const source = found?.source || (meta.fallbackDate ? 'file' : 'received');
+    await store.insertPhoto({ id, r2_key: key, content_type: type, taken_at: takenAt, taken_at_source: source,
+      lat: found?.lat ?? null, lon: found?.lon ?? null, caption: meta.caption, sender: meta.sender, hash: meta.hash, batch_id: meta.batchId }, meta.tags, meta.personIds);
+    return json({ id, taken_at: takenAt, needsDate: !found });
+  }
+  return json({ error: 'Not found' }, 404);
+}
+
+/** True when a duplicate photo was saved by this same upload batch (so for the person it's simply "added"). */
+async function sameBatch(env, id, batchId) {
+  const row = await env.DB.prepare('SELECT batch_id FROM photos WHERE id = ?').bind(id).first();
+  return !!batchId && row?.batch_id === batchId;
+}
+
+/** Storage no longer knows this multipart upload (finished already, cancelled, or expired). */
+function uploadGone(err) {
+  return /NoSuchUpload|does not exist|not found|10024/i.test(String(err?.message || err));
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+}

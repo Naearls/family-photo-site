@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Getting started · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <h1>Getting started</h1>
+    <nav><a href="/admin">Admin</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <section class="panel">
+    <p>A few steps to finish setting up your family’s photo site. Each one ticks itself off once the site can see it’s done, so you can come back to this page any time.</p>
+    <p class="row"><strong id="progress" role="status">Checking…</strong> <button type="button" id="recheck">Check again</button></p>
+  </section>
+
+  <ol class="setup-steps">
+    <li class="panel" id="step-names">
+      <h2><span class="tick" aria-hidden="true"></span> Name your site</h2>
+      <p class="muted">The name shows at the top of every page and in the emails the site sends. Your name is used for photos you upload while signed in as the admin.</p>
+      <form id="names" class="row">
+        <label>Site name <input name="site_name" maxlength="60" placeholder="The Smith Family Photos" required></label>
+        <label>Your name <input name="admin_name" maxlength="60" placeholder="Sam" required></label>
+        <button type="submit">Save</button>
+        <span id="names-status" class="muted" role="status"></span>
+      </form>
+    </li>
+
+    <li class="panel" id="step-domain">
+      <h2><span class="tick" aria-hidden="true"></span> Use your own web address</h2>
+      <p class="when-done">Your site is at <a id="site-url"></a>. Share that address and the family password with everyone.</p>
+      <div class="when-todo">
+        <p class="muted">You’re on <strong id="current-host"></strong> right now. That works, but a short address of your own is easier to share, and it’s needed for the photo email address.</p>
+        <ol>
+          <li>If you don’t have a domain yet, buy one in Cloudflare: <a href="https://dash.cloudflare.com/?to=/:account/domains/register" target="_blank" rel="noopener">Register a domain</a>. Something like <em>smithfamilyphotos.com</em>; most .com names are about $10 a year.</li>
+          <li>Open <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener">Workers &amp; Pages</a> and click your photo site.</li>
+          <li>Go to <strong>Settings</strong>, then <strong>Domains &amp; Routes</strong>, press <strong>+ Add</strong>, choose <strong>Custom domain</strong>, type your domain (for example <em>smithfamilyphotos.com</em>) and press <strong>Add domain</strong>.</li>
+          <li>Wait a few minutes, then open your site at the new address and sign in with the admin password. This step ticks itself off.</li>
+        </ol>
+      </div>
+    </li>
+
+    <li class="panel" id="step-email">
+      <h2><span class="tick" aria-hidden="true"></span> Turn on the photo email address</h2>
+      <p class="when-done">Photos emailed to <strong id="photo-address"></strong> go straight onto the site. Give this address to the family.</p>
+      <div class="when-todo">
+        <p class="muted">This is the address family will email photos to, such as <em id="example-address">photos@yourdomain.com</em>.</p>
+        <ol>
+          <li>Open <a href="https://dash.cloudflare.com/?to=/:account/:zone/email/routing/overview" target="_blank" rel="noopener">Email Routing</a> and pick your domain. If it asks, press <strong>Enable Email Routing</strong> and then <strong>Add records and enable</strong>.</li>
+          <li>Go to <strong>Routing rules</strong> and press <strong>Create address</strong>.</li>
+          <li>Under <strong>Custom address</strong> type <strong>photos</strong>. For <strong>Action</strong> pick <strong>Send to a Worker</strong>, for <strong>Destination</strong> pick your photo site, and press <strong>Save</strong>.</li>
+          <li>From your own email, send any photo to that address. Once it arrives this step ticks itself off (it may say you aren’t allowed in yet; the next step fixes that).</li>
+        </ol>
+      </div>
+    </li>
+
+    <li class="panel" id="step-senders">
+      <h2><span class="tick" aria-hidden="true"></span> Choose who can email photos in</h2>
+      <p class="muted">Only addresses on this list can send photos. Mail from anyone else is turned away. <span id="sender-count"></span></p>
+      <p class="row" id="turned-away" hidden>
+        <span>An email from <strong id="turned-away-from"></strong> was turned away.</span>
+        <input id="turned-away-name" placeholder="Their name, e.g. Grandma" maxlength="60">
+        <button type="button" id="allow-turned-away">Let them send photos</button>
+      </p>
+      <p class="row"><a class="button" href="/admin#add-sender">Add family email addresses</a></p>
+    </li>
+
+    <li class="panel" id="step-people">
+      <h2><span class="tick" aria-hidden="true"></span> Add your family</h2>
+      <p class="muted">Add everyone who should be recognized in photos, and give each person 3–5 clear photos of their face (pets 5 or more). You can add birthdays to show ages too. <span id="people-count"></span></p>
+      <p class="row"><a class="button" href="/admin/people">Family &amp; tagged people</a></p>
+    </li>
+
+    <li class="panel" id="step-photos">
+      <h2><span class="tick" aria-hidden="true"></span> Add your first photos</h2>
+      <p class="muted">Email some to the photo address, or upload a batch from your phone or computer. <span id="photo-count"></span></p>
+      <p class="row"><a class="button" href="/upload">Upload photos</a></p>
+    </li>
+  </ol>
+
+  <section class="panel">
+    <h2>Extras (optional)</h2>
+    <ul class="setup-extras">
+      <li id="extra-weekly"><span class="tick" aria-hidden="true"></span> <a href="/weekly">Sunday photo email</a>: a weekly email of new photos to anyone who wants it. Needs the domain set up for sending, which that page explains.</li>
+      <li id="extra-backup"><span class="tick" aria-hidden="true"></span> <a href="/admin#backup">Dropbox backup</a>: a second copy of every photo in your Dropbox.</li>
+      <li id="extra-adminEmail"><span class="tick" aria-hidden="true"></span> Daily email of suggested fixes: in Cloudflare, add your address under <a href="https://dash.cloudflare.com/?to=/:account/:zone/email/routing/routes" target="_blank" rel="noopener">Email Routing › Destination addresses</a> and confirm it, then add a variable named <code>ADMIN_EMAIL</code> with that address under your site’s <strong>Settings › Variables and Secrets</strong>.</li>
+    </ul>
+  </section>
+
+  <script type="module" src="/setup.js"></script>
+</body>
+</html>

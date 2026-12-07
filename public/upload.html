@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Upload · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="upload-page">
+  <header class="top">
+    <h1>Add photos</h1>
+    <nav><a href="/">Back to photos</a></nav>
+  </header>
+
+  <main class="upload-main">
+    <label class="field">Your name
+      <input id="uploader" placeholder="e.g. Grandma" autocomplete="name">
+    </label>
+
+    <div id="resume" class="resume" hidden role="status">
+      <p id="resume-text"></p>
+      <div class="resume-actions">
+        <button type="button" id="resume-go">Continue uploading</button>
+        <button type="button" class="link" id="resume-clear">Clear the list</button>
+      </div>
+    </div>
+
+    <div id="drop" class="drop" tabindex="0">
+      <p><strong>Choose photos and videos</strong></p>
+      <p class="muted">Pick as many as you like, or drag them here. Big videos are fine, and so are PDFs (report cards, scanned drawings). Once they’re in, you’ll say who is in them and add captions.</p>
+      <input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mov,application/pdf,.pdf" multiple hidden>
+      <button type="button" id="choose">Choose files</button>
+    </div>
+
+    <p class="share-only-offer">
+      <span class="muted">Just want to send something to someone, without putting it on the site?</span>
+      <button type="button" id="share-only" class="secondary">🔗 Share without adding to the site</button>
+    </p>
+
+    <section id="list" class="upload-list" aria-live="polite"></section>
+
+    <div id="actions" class="upload-actions" hidden>
+      <div class="overall">
+        <strong id="overall-text"></strong>
+        <progress id="overall-bar" max="100" value="0" hidden></progress>
+        <span id="summary" class="muted small-text"></span>
+        <span id="keep-open" class="muted small-text" hidden>You can choose more, or look around the rest of the site while these go up. On a phone, keep the site open on screen: uploads pause if you switch apps or lock the phone, and carry on when you come back.</span>
+      </div>
+      <div class="overall-buttons">
+        <button type="button" id="retry-failed" class="secondary" hidden>Try failed ones again</button>
+        <button type="button" id="save-later" class="secondary" hidden>Save for later</button>
+        <button type="button" id="start">Upload</button>
+        <a id="to-review" class="button secondary" href="/review" hidden>Add names and captions</a>
+        <button type="button" id="clear" class="link" hidden>Clear the list</button>
+      </div>
+    </div>
+    <p id="done" class="done" hidden>All done! <a href="/">See them on the timeline</a> or choose more above.</p>
+    <p id="done-review" class="done" hidden>All uploaded! Taking you to the Review screen to say who is in them…</p>
+  </main>
+
+  <template id="item-tpl">
+    <article class="up-item">
+      <div class="up-thumb"></div>
+      <div class="up-fields">
+        <p class="up-name"></p>
+        <div class="up-status-row">
+          <span class="up-pill" data-state="ready">Not started</span>
+          <progress max="100" value="0" hidden></progress>
+          <span class="up-status muted"></span>
+          <button type="button" class="link up-retry" hidden>Try again</button>
+          <button type="button" class="link up-rechoose" hidden>Choose it again</button>
+          <button type="button" class="link up-remove">Remove</button>
+        </div>
+      </div>
+    </article>
+  </template>
+  <script src="/upload.js" type="module"></script>
+</body>
+</html>

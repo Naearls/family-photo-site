@@ -1,0 +1,62 @@
+{
+  // Cloudflare Worker that runs the whole family photo site.
+  "name": "family-photos",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": { "command": "node scripts/vendor.mjs" },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // Every request goes through the Worker first so the password check covers all pages.
+    "run_worker_first": true
+  },
+  "r2_buckets": [
+    { "binding": "PHOTOS", "bucket_name": "family-photos" },
+    // The demo site's own bucket (src/demo.js): stock photos and whatever demo visitors upload.
+    // Never the family's. `wrangler deploy` creates it the first time if it doesn't exist yet.
+    { "binding": "DEMO_PHOTOS", "bucket_name": "family-photos-demo" }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "family-photos",
+      "migrations_dir": "migrations"
+    },
+    {
+      // The demo site's own database (src/demo.js), separate from the family's. The Worker builds
+      // its tables itself (src/demo-schema.js), so it needs no migrations. `wrangler deploy` creates
+      // it the first time; its id can be added here afterwards but doesn't have to be.
+      "binding": "DEMO_DB",
+      "database_name": "family-photos-demo"
+    }
+  ],
+  // Scheduled jobs (see scheduled() in src/index.js); times are UTC.
+  //   0 14 * * *   daily: email the admin a summary of new suggested fixes, if any (DIGEST_CRON),
+  //                and remove photos that have been in the Trash for 30 days
+  //   23 * * * *   hourly: copy new photos and videos to Dropbox, and the database once a day
+  //   0 14 1 * *   1st of the month: email the monthly backup summary
+  //   0 14 * * SUN Sundays: the weekly "new photos" email to everyone on its list (src/weekly.js)
+  "triggers": { "crons": ["0 14 * * *", "23 * * * *", "0 14 1 * *", "0 14 * * SUN"] },
+  // Lets the Worker send email: DIGEST for the daily summary (to the ADMIN_EMAIL variable),
+  // BACKUP_MAIL for backup reports. Cloudflare only delivers to addresses verified under
+  // Email Routing > Destination addresses.
+  // WEEKLY sends the Sunday photo email to anyone on its list. That needs Cloudflare Email Service with
+  // the domain onboarded (Compute > Email Service > Email Sending); until then sends fail and the
+  // Weekly email page shows why.
+  "send_email": [{ "name": "DIGEST" }, { "name": "BACKUP_MAIL" }, { "name": "WEEKLY" }],
+  // Keep variables added in the Cloudflare dashboard when a new version deploys from GitHub.
+  "keep_vars": true,
+  "vars": {
+    "SITE_NAME": "Family Photos"
+  }
+  // The site's name, its admin's name and its web address are set on the Getting started page
+  // (/setup, src/settings.js). SITE_NAME here is only used until then; SITE_URL, if set, always wins.
+  // Secrets (set with `npx wrangler secret put NAME`, or asked for by the Deploy to Cloudflare button):
+  //   FAMILY_PASSWORD  shared password everyone uses to view the site
+  //   ADMIN_PASSWORD   password for the admin page (faces, senders, deleting)
+  //   SESSION_SECRET   optional: signs login cookies; made automatically and kept in the database if not set
+  //   DEMO_PASSWORD    optional tester password that opens the demo site (src/demo.js); leave unset for no demo
+  // Variable set in the dashboard (Settings > Variables and Secrets):
+  //   ADMIN_EMAIL      where the daily "suggested fixes" summary goes
+}

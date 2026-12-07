@@ -1,0 +1,356 @@
+// Family & tagged people page (/admin/people): everyone who can be tagged on photos, whether the site
+// recognizes them by face, by how they look (pets) or not at all, plus their samples and birthdays.
+import { loadModels, loadImage, detect, drawBoxes, bestMatch } from './faces.js';
+import { loadPetModels, detectPets, bestPet } from './pets.js';
+import { clickableFaces } from './face-pick.js';
+import { convertPhoto, isHeic, showHeicFallback } from './heic.js';
+
+const $ = (id) => document.getElementById(id);
+let people = [];
+const modelsReady = loadModels(); // true once face recognition is ready
+const humans = () => people.filter((p) => !p.pet);
+const pets = () => people.filter((p) => p.pet);
+
+// Faces and pets are chosen the same way; this is what differs. Pet models load only when a pet needs them.
+const KIND = {
+  face: {
+    api: 'faces', candidates: 'face-candidates', unscanned: '', ready: () => modelsReady,
+    detect: (img, loose) => detect(img, loose ? { minConfidence: 0.2 } : {}),
+    match: (d) => bestMatch(humans(), d), thing: 'face', things: 'faces', sample: 'face sample',
+    noLoad: 'Face recognition did not load in this browser. Try Chrome or Safari on a computer.',
+  },
+  pet: {
+    api: 'pets', candidates: 'pet-candidates', unscanned: '&for=pets', ready: () => loadPetModels(),
+    detect: (img, loose) => detectPets(img, loose ? { minScore: 0.2 } : {}),
+    match: (d) => bestPet(pets(), d), thing: 'dog or cat', things: 'dogs or cats', sample: 'pet sample',
+    noLoad: 'Pet recognition did not load in this browser. Try Chrome or Safari on a computer.',
+  },
+};
+const kindOf = (p) => KIND[p.pet ? 'pet' : 'face'];
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', ...opts,
+    headers: opts.body && !(opts.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {} });
+  if (res.status === 401 || res.status === 403) { location.href = '/login?admin=1'; throw new Error('not admin'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body) });
+
+
+// How each person is recognized: by face, not at all (tagged by hand only), or as a pet.
+const MODES = [['face', 'Face recognition'], ['none', 'No face recognition'], ['pet', 'Pet']];
+const modeOf = (p) => (p.pet ? 'pet' : p.no_faces ? 'none' : 'face');
+const BODY = { face: { pet: false, noFaces: false }, none: { pet: false, noFaces: true }, pet: { pet: true } };
+
+function switchMessage(p, to) {
+  const n = p.name, samples = plural(p.descriptors.length, p.pet ? 'pet sample' : 'face sample');
+  const kept = `${n} stays tagged on their photos.`;
+  if (to === 'none') return `Turn off face recognition for ${n}? ${p.descriptors.length ? `Their ${samples} and the` : 'The'} face data from every face marked as ${n} will be deleted, and the site will never suggest ${n} from a face. You can still tag ${n} on photos, with @${n.split(' ')[0]} in emails, and search for them.`;
+  if (to === 'pet') return `Make ${n} a pet? Pets are recognized by how the animal looks, not by face.${p.descriptors.length ? ` ${n}’s ${samples} will be cleared.` : ''} Then pick a few photos of ${n} (the photos already tagged with ${n} are shown first). ${kept}`;
+  return `Turn on face recognition for ${n}?${p.pet ? ` Their ${samples} will be cleared.` : ''} Then pick 3–5 photos of ${n}’s face, and the site will start suggesting ${n} on new photos. ${kept}`;
+}
+
+function personRow(p) {
+  const li = document.createElement('li');
+  li.className = 'person';
+  const K = kindOf(p);
+  const mode = modeOf(p);
+  const name = Object.assign(document.createElement('strong'), { textContent: p.name });
+  const photos = Object.assign(document.createElement('a'), { className: 'muted small-text', href: `/?q=${encodeURIComponent(p.name)}`,
+    textContent: plural(p.photo_count || 0, 'photo') });
+
+  const how = document.createElement('select');
+  how.setAttribute('aria-label', `How ${p.name} is recognized`);
+  for (const [v, label] of MODES) how.append(new Option(label, v, false, v === mode));
+  how.addEventListener('change', async () => {
+    const to = how.value;
+    if (!confirm(switchMessage(p, to))) { how.value = mode; return; }
+    how.disabled = true;
+    try { await post(`/api/admin/people/${p.id}`, BODY[to], 'PATCH'); } catch (err) { alert(err.message); }
+    refresh();
+  });
+
+  const bd = Object.assign(document.createElement('input'), { type: 'date', value: p.birthday || '', title: 'Birthday (for ages)' });
+  bd.className = 'birthday';
+  bd.addEventListener('change', () => post(`/api/admin/people/${p.id}`, { birthday: bd.value }, 'PATCH'));
+  const bdLabel = Object.assign(document.createElement('label'), { className: 'muted small-label', textContent: 'Birthday ' });
+  bdLabel.append(bd);
+
+  // Passed away: their photos make up the "In loving memory" albums. The date is optional.
+  const goneLabel = Object.assign(document.createElement('label'), { className: 'muted small-label check' });
+  const gone = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!p.deceased });
+  const goneOn = Object.assign(document.createElement('input'), { type: 'date', value: p.passed_on || '', title: 'Date they passed away (optional)', hidden: !p.deceased });
+  goneLabel.append(gone, ' Passed away ', goneOn);
+  gone.addEventListener('change', async () => {
+    goneOn.hidden = !gone.checked;
+    try { await post(`/api/admin/people/${p.id}`, { deceased: gone.checked, passedOn: goneOn.value }, 'PATCH'); p.deceased = gone.checked; } catch (err) { alert(err.message); gone.checked = !gone.checked; }
+  });
+  goneOn.addEventListener('change', () => post(`/api/admin/people/${p.id}`, { passedOn: goneOn.value }, 'PATCH'));
+
+  const del = Object.assign(document.createElement('button'), { type: 'button', className: 'link danger', textContent: 'Remove' });
+  del.addEventListener('click', async () => {
+    if (!confirm(`Remove ${p.name}? Their name will be taken off all photos.`)) return;
+    await api(`/api/admin/people/${p.id}`, { method: 'DELETE' });
+    refresh();
+  });
+
+  const top = Object.assign(document.createElement('div'), { className: 'person-top' });
+  top.append(name, photos, how);
+  const bottom = Object.assign(document.createElement('div'), { className: 'person-bottom' });
+  if (mode === 'none') {
+    bottom.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Tagged by hand only. No face data kept.' }));
+  } else {
+    const count = Object.assign(document.createElement('span'), { className: 'muted', textContent: plural(p.descriptors.length, K.sample) });
+    const pick = Object.assign(document.createElement('button'), { type: 'button', className: 'small', textContent: 'Pick from site photos' });
+    pick.addEventListener('click', () => openPicker(p));
+    const upload = document.createElement('label');
+    upload.className = 'button small secondary';
+    upload.textContent = 'Add photo files';
+    const file = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+    upload.append(file);
+    file.addEventListener('change', () => addSamples(p, file.files, count));
+    bottom.append(count, pick, upload);
+  }
+  bottom.append(bdLabel, goneLabel, del);
+  li.append(top, bottom);
+  return li;
+}
+
+function drawPeople() {
+  const show = $('people-show').value;
+  const find = $('people-find').value.trim().toLowerCase();
+  const list = people.filter((p) => (show === 'all' || modeOf(p) === show) && (!find || p.name.toLowerCase().includes(find)));
+  $('people').replaceChildren(...list.map(personRow));
+  const counts = Object.fromEntries(MODES.map(([v]) => [v, people.filter((p) => modeOf(p) === v).length]));
+  $('people-summary').textContent = `${people.length === 1 ? '1 person' : `${people.length} people`}: ${counts.face} with face recognition, ${counts.none} without, ${plural(counts.pet, 'pet')}.`;
+  $('people-none').hidden = list.length > 0;
+}
+
+async function loadPeople() {
+  ({ people } = await api('/api/admin/people'));
+  drawPeople();
+}
+$('people-show').addEventListener('change', drawPeople);
+$('people-find').addEventListener('input', drawPeople);
+
+async function addSamples(person, files, countEl) {
+  const K = kindOf(person);
+  countEl.textContent = person.pet ? ' loading pet recognition…' : ' loading face recognition…';
+  if (!(await K.ready())) { alert(K.noLoad); return; }
+  let added = 0, skipped = 0;
+  for (const f of files) {
+    countEl.textContent = ` working on ${f.name}…`;
+    const url = URL.createObjectURL(f);
+    try {
+      const img = await loadImage(url);
+      const faces = await K.detect(img);
+      // Use the biggest face (or animal) in the picture: that's almost always the one it was chosen for.
+      const face = faces.sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
+      if (!face) { skipped++; continue; }
+      await post(`/api/admin/people/${person.id}/descriptors`, { descriptor: face.descriptor });
+      added++;
+    } catch { skipped++; } finally { URL.revokeObjectURL(url); }
+  }
+  alert(`Added ${plural(added, K.sample)} for ${person.name}.${skipped ? ` ${skipped} photo(s) had no clear ${K.thing}.` : ''}`);
+  refresh();
+}
+
+// ---- Choosing face samples from photos already on the site ------------------------
+// Faces found in each photo are stored, along with who each face has been marked as, so the picker
+// only offers photos that still have a face to mark:
+//   1. photos tagged with the person that haven't given them a face sample yet, then
+//   2. other photos with at least one face nobody has marked.
+// Photos nobody has checked for faces yet are checked here in the background and added as they're found.
+const picker = { person: null, gen: 0, tiles: new Map(), seen: new Set(), next: {}, current: null, added: 0 };
+const media = (key) => `/media/${encodeURI(key)}`;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+async function openPicker(person) {
+  const g = ++picker.gen;
+  const K = kindOf(person);
+  Object.assign(picker, { person, K, added: 0, tiles: new Map(), seen: new Set(), next: { tagged: 0, others: 0 } });
+  if (person.pet) {
+    $('pk-title').textContent = `Pet samples for ${person.name}`;
+    $('pk-help').textContent = `Tap a photo, then tap ${person.name}. 5 or more photos from different angles and ages work best, and each photo is also tagged with ${person.name}. Pets are matched by how they look, so dogs that look alike will sometimes be mixed up.`;
+    $('pk-tagged-head').textContent = `Tagged with ${person.name}, not marked yet`;
+    $('pk-others-head').textContent = 'Other photos with dogs or cats nobody has marked yet';
+  } else {
+    $('pk-title').textContent = `Face samples for ${person.name}`;
+    $('pk-help').textContent = `Tap a photo, then tap ${person.name}’s face. 3–5 faces from different ages work best, and each photo is also tagged with ${person.name}.`;
+    $('pk-tagged-head').textContent = `Tagged with ${person.name}, face not marked yet`;
+    $('pk-others-head').textContent = 'Other photos with faces nobody has marked yet';
+  }
+  for (const k of ['tagged', 'others']) $(`pk-${k}`).replaceChildren();
+  $('pk-note').textContent = 'Loading…';
+  $('pk-scan').textContent = '';
+  showList();
+  $('picker').showModal();
+  try {
+    await loadCandidates('tagged', g);
+    await loadCandidates('others', g);
+  } catch (err) { $('pk-note').textContent = err.message; return; }
+  if (g !== picker.gen) return;
+  updatePickerSections();
+  scanOlderPhotos(g);
+}
+
+async function loadCandidates(kind, g) {
+  if (picker.next[kind] == null) return;
+  const data = await api(`/api/admin/${picker.K.candidates}?person=${picker.person.id}&kind=${kind}&offset=${picker.next[kind]}`);
+  if (g !== picker.gen) return;
+  data.photos.forEach((p) => addPickerTile(kind, p));
+  picker.next[kind] = data.nextOffset;
+  updatePickerSections();
+}
+
+function addPickerTile(kind, p) {
+  if (picker.seen.has(p.id)) return;
+  picker.seen.add(p.id);
+  const b = Object.assign(document.createElement('button'), { type: 'button', className: 'rtile pk-tile' });
+  const img = Object.assign(document.createElement('img'), { alt: p.caption || 'Photo', loading: 'lazy', src: media(p.thumb_key || p.r2_key) });
+  showHeicFallback(img, p, (x) => media(x.thumb_key || x.r2_key));
+  b.append(img);
+  b.addEventListener('click', () => showPhoto(p));
+  picker.tiles.set(p.id, b);
+  $(`pk-${kind}`).append(b);
+}
+
+function removePickerTile(id) {
+  picker.tiles.get(id)?.remove();
+  picker.tiles.delete(id);
+  updatePickerSections();
+}
+
+function updatePickerSections() {
+  for (const k of ['tagged', 'others']) {
+    $(`pk-${k}-sec`).hidden = !$(`pk-${k}`).children.length;
+    $(`pk-${k}-more`).hidden = picker.next[k] == null;
+  }
+  const none = !picker.tiles.size;
+  $('pk-note').textContent = none ? `No photos with an unmarked ${picker.K.thing} right now.` : '';
+}
+
+/** Detects faces (or pets) in a photo here in the browser and stores them. Resolves to the stored scan. */
+async function scanPhoto(p, K) {
+  if (isHeic(p)) await convertPhoto(p).catch(() => {}); // iPhone photo: use its JPEG copy (Safari can still open the HEIC)
+  const img = await loadImage(media(p.r2_key));
+  const found = await K.detect(img);
+  const faces = found.map((f) => ({ box: f.box, descriptor: f.descriptor, suggestedId: K.match(f.descriptor)?.person.id ?? null }));
+  const scan = await post(`/api/admin/photos/${p.id}/${K.api}`, { width: img.naturalWidth, height: img.naturalHeight, faces });
+  img.src = '';
+  return scan;
+}
+
+async function scanOlderPhotos(g) {
+  const K = picker.K;
+  if (!(await K.ready())) { $('pk-scan').textContent = `${K.noLoad} Older photos can’t be checked for ${K.things} here.`; return; }
+  const skip = [];
+  let checked = 0;
+  while (g === picker.gen && $('picker').open) {
+    const { total, photos } = await api(`/api/admin/unscanned?limit=10${K.unscanned}&skip=${encodeURIComponent(skip.join(','))}`);
+    if (!photos.length) break;
+    for (const p of photos) {
+      if (g !== picker.gen || !$('picker').open) return;
+      $('pk-scan').textContent = `Looking for ${K.things} in older photos: ${plural(Math.max(total - checked, 0), 'photo')} left. New ones appear above as they’re found.`;
+      try {
+        const scan = await scanPhoto(p, K);
+        // Has a face nobody has marked: offer it. Photos tagged with the person stay listed either way.
+        if (scan.faces?.some((f) => !f.person_id)) { addPickerTile('others', p); updatePickerSections(); }
+      } catch { skip.push(p.id); } // e.g. an iPhone photo this browser can't open
+      checked++;
+    }
+  }
+  if (g === picker.gen) $('pk-scan').textContent = skip.length ? `${plural(skip.length, 'photo')} couldn’t be opened in this browser (iPhone photos open in Safari).` : '';
+}
+
+function showList() {
+  $('pk-list').hidden = false;
+  $('pk-view').hidden = true;
+  picker.current = null;
+}
+
+async function showPhoto(p) {
+  const K = picker.K;
+  const show = (scan) => {
+    Object.assign(current, { faces: scan.faces, width: scan.width, height: scan.height, labels: scan.faces.map((f) => f.person_name || null) });
+    drawBoxes(canvas, current.width, current.height, current.faces, current.labels);
+  };
+  $('pk-list').hidden = true;
+  $('pk-view').hidden = false;
+  const status = $('pk-status');
+  const canvas = $('pk-boxes');
+  canvas.width = 0; canvas.height = 0;
+  status.textContent = `Looking for ${K.things}…`;
+  if (isHeic(p)) await convertPhoto(p).catch(() => {});
+  $('pk-img').src = media(p.r2_key);
+  const current = { photo: p, faces: [], width: 0, height: 0, labels: [] };
+  picker.current = current;
+  try {
+    let scan = await api(`/api/admin/photos/${p.id}/${K.api}`);
+    if (!scan.scanned) {
+      if (!(await K.ready())) { status.textContent = K.noLoad; return; }
+      scan = await scanPhoto(p, K);
+    }
+    if (picker.current !== current) return;
+    show(scan);
+    // Nothing unmarked found: look again, closer, before giving up (small or turned faces are easy to miss).
+    if (!scan.faces.some((f) => !f.person_id) && (await K.ready())) {
+      status.textContent = `Looking closer for ${K.things}…`;
+      const img = await loadImage(media(p.r2_key));
+      const found = (await K.detect(img, true)).map((f) => ({ box: f.box, descriptor: f.descriptor }));
+      scan = await post(`/api/admin/photos/${p.id}/${K.api}/more`, { width: img.naturalWidth, height: img.naturalHeight, faces: found });
+      img.src = '';
+      if (picker.current !== current) return;
+      show(scan);
+    }
+    const open = current.labels.filter((l) => !l).length;
+    status.textContent = !scan.faces.length ? `No ${K.things} found in this photo, even looking closely. Go back and try another.`
+      : !open ? `Every ${K.thing} found is already marked. Go back and try another.`
+      : picker.person.pet ? `Tap ${picker.person.name}. Orange boxes aren’t marked yet; green ones already are.`
+      : `Tap ${picker.person.name}’s face. Orange boxes aren’t marked yet; green ones already are.`;
+  } catch (err) {
+    status.textContent = `${err.message} Go back and try another.`;
+  }
+}
+
+clickableFaces($('pk-boxes'), () => picker.current, async (i) => {
+  const cur = picker.current;
+  const person = picker.person;
+  const K = picker.K;
+  if (cur.labels[i]) { $('pk-status').textContent = `That ${K.thing === 'face' ? 'face' : 'one'} is already marked as ${cur.labels[i]}.`; return; }
+  if (!picker.tiles.has(cur.photo.id) && picker.seen.has(cur.photo.id)) {
+    $('pk-status').textContent = `This photo is already one of ${person.name}’s ${K.sample}s. Go back to pick another.`;
+    return;
+  }
+  try {
+    await post(`/api/admin/photos/${cur.photo.id}/${K.api}/${cur.faces[i].idx}/assign`, { personId: person.id });
+    cur.labels[i] = person.name;
+    drawBoxes($('pk-boxes'), cur.width, cur.height, cur.faces, cur.labels);
+    removePickerTile(cur.photo.id); // gone from the list when you go back
+    picker.added++;
+    $('pk-status').textContent = `Added. That’s ${plural(picker.added, `new ${K.sample}`)} for ${person.name}. This photo is now off the list. Go back to pick another, or close when done.`;
+  } catch (err) { $('pk-status').textContent = err.message; }
+});
+
+$('pk-back').addEventListener('click', showList);
+$('pk-tagged-more').addEventListener('click', () => loadCandidates('tagged', picker.gen));
+$('pk-others-more').addEventListener('click', () => loadCandidates('others', picker.gen));
+$('pk-close').addEventListener('click', () => $('picker').close());
+$('picker').addEventListener('close', () => { picker.gen++; if (picker.added) refresh(); });
+
+$('add-person').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const how = f.namedItem('how').value;
+  try { await post('/api/admin/people', { name: f.namedItem('name').value, pet: how === 'pet', noFaces: how === 'none' }); } catch (err) { alert(err.message); return; }
+  e.target.reset();
+  refresh();
+});
+
+async function refresh() {
+  await loadPeople();
+}
+
+await loadPeople();

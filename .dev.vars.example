@@ -1,0 +1,4 @@
+# The password everyone in the family uses to see the photos.
+FAMILY_PASSWORD=change-me
+# Your own password for the admin pages. Keep it to yourself.
+ADMIN_PASSWORD=change-me-too

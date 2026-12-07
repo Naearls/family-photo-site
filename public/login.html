@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-page">
+  <form class="login-card" method="post" action="/login">
+    <img src="/favicon.svg" alt="" width="56" height="56">
+    <h1 id="title">Family Photos</h1>
+    <p id="hint">Enter the family password to see the photos.</p>
+    <label for="password" class="sr-only">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Password" required autofocus>
+    <input type="hidden" name="admin" id="admin" value="">
+    <button type="submit">Come on in</button>
+    <p class="error" id="wrong" hidden>That password didn’t work. Please try again.</p>
+    <p class="error" id="setup" hidden>The site’s passwords aren’t set up yet. Add FAMILY_PASSWORD and ADMIN_PASSWORD as secrets under the Worker’s Settings → Variables and Secrets.</p>
+  </form>
+  <script>
+    const q = new URLSearchParams(location.search);
+    if (q.has('wrong')) document.getElementById('wrong').hidden = false;
+    if (q.has('setup')) document.getElementById('setup').hidden = false;
+    if (q.has('admin')) {
+      document.getElementById('admin').value = '1';
+      document.getElementById('hint').textContent = 'Enter the admin password to manage faces and senders.';
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Trash · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <h1>Trash</h1>
+    <nav><a href="/admin/review">Review photos</a> <a href="/admin">Admin</a> <a href="/">Back to photos</a></nav>
+  </header>
+  <main class="trash-main">
+    <p class="muted" id="trash-intro">Deleted photos wait here, hidden from everyone, so you can put them back. After 30 days they are removed for good. Copies already saved to your Dropbox backup stay there.</p>
+    <p class="row"><button type="button" class="link" id="select-all">Select all</button> <span id="trash-count" class="muted"></span>
+      <button type="button" class="link danger" id="empty-trash" hidden>Empty the Trash now</button></p>
+    <div id="grid" class="r-grid"></div>
+    <p id="trash-empty" class="empty" hidden>The Trash is empty.</p>
+  </main>
+  <div id="bulk" class="bulk" hidden>
+    <div class="bulk-inner">
+      <div class="row bulk-head"><strong id="sel-count"></strong><button type="button" class="link" id="bulk-clear">Clear</button></div>
+      <div class="row bulk-actions">
+        <button type="button" id="restore">Put back</button>
+        <button type="button" id="purge" class="link danger">Delete forever</button>
+      </div>
+      <p id="msg" class="muted small-text" role="status"></p>
+    </div>
+  </div>
+  <script src="/trash.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+</body>
+</html>

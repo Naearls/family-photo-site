@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Slideshow · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="site-name">Family Photos</h1>
+    <nav>
+      <a href="/upload" class="button small">Upload</a>
+      <a href="/review">Review photos</a>
+      <a href="/admin" id="admin-link" hidden>Admin</a>
+      <a href="/logout">Log out</a>
+    </nav>
+  </header>
+  <nav class="views" aria-label="Ways to look at photos">
+    <a href="/">Timeline</a><a href="/albums">Albums</a><a href="/slideshow">Slideshow</a><a href="/calendar">Calendar</a><a href="/map">Map</a><a href="/comments">Comments<span id="new-comments" class="badge" hidden></span></a>
+    <details class="more-views">
+      <summary>More</summary>
+      <div class="more-menu"><a href="/growing-up">Growing up</a><a href="/recaps">Recaps</a><a href="/book">Photo book</a><a href="/weekly">Sunday email</a><a href="/shared">Shared links</a></div>
+    </details>
+  </nav>
+
+  <main class="ss-setup">
+    <h2>Slideshow</h2>
+    <p class="muted">Shows photos full screen, one after another. Leave it running on a tablet or TV and it works like a photo frame: new photos join in by themselves.</p>
+    <form id="setup" class="sheet-form">
+      <fieldset class="ss-choices">
+        <legend>What to show</legend>
+        <label class="check" id="album-choice" hidden><input type="radio" name="show" value="album"> The album: <strong id="album-name"></strong></label>
+        <label class="check"><input type="radio" name="show" value="new" checked> Newest photos first</label>
+        <label class="check"><input type="radio" name="show" value="shuffle"> All photos, shuffled</label>
+        <label class="check"><input type="radio" name="show" value="otd"> On this day in past years</label>
+        <label class="check"><input type="radio" name="show" value="search"> Only some photos:</label>
+        <input id="q" type="search" placeholder="e.g. Emma, beach 2024, Christmas" autocomplete="off">
+      </fieldset>
+      <label class="field">Each photo stays for
+        <select id="secs">
+          <option value="5">5 seconds</option>
+          <option value="8" selected>8 seconds</option>
+          <option value="15">15 seconds</option>
+          <option value="30">30 seconds</option>
+          <option value="60">1 minute</option>
+          <option value="300">5 minutes</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="captions" checked> Show the caption, date and who is in it</label>
+      <button type="submit" id="start">Start the slideshow</button>
+      <p id="setup-status" class="small-text" role="status"></p>
+    </form>
+    <details class="ss-tip">
+      <summary>Using an old tablet or TV as a photo frame</summary>
+      <ol>
+        <li>On the tablet, open this page and log in with the family password (it stays logged in for a year).</li>
+        <li>Pick your settings, then bookmark this link or add it to the home screen. It starts the slideshow straight away:<br><a id="frame-link" href="/slideshow"></a></li>
+        <li>Leave it plugged in. The screen stays on while the slideshow runs, and new photos show up within half an hour.</li>
+      </ol>
+    </details>
+  </main>
+
+  <div id="show" class="ss-show" hidden>
+    <div class="ss-layer" id="layer-a"><img class="ss-bg" alt=""><img class="ss-img" alt=""></div>
+    <div class="ss-layer" id="layer-b"><img class="ss-bg" alt=""><img class="ss-img" alt=""></div>
+    <div class="ss-text" id="ss-text"><p class="ss-caption" id="ss-caption"></p><p id="ss-meta"></p></div>
+    <p class="ss-msg" id="ss-msg" hidden></p>
+    <div class="ss-controls" id="ss-controls" hidden>
+      <button type="button" id="ss-prev" aria-label="Previous photo">‹</button>
+      <button type="button" id="ss-pause" aria-label="Pause">❚❚</button>
+      <button type="button" id="ss-next" aria-label="Next photo">›</button>
+      <button type="button" id="ss-full" class="ss-wide">Full screen</button>
+      <button type="button" id="ss-exit" class="ss-wide">Stop</button>
+    </div>
+  </div>
+  <script src="/slideshow.js" type="module"></script>
+</body>
+</html>

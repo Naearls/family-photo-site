@@ -1,0 +1,115 @@
+import { describe, it, expect } from 'vitest';
+import { layout, groupTitle } from '../public/app.js';
+import { periodOf, periodsBetween, periodRange, autoPick } from '../public/growing-up.js';
+
+const photo = (id, taken_at, extra = {}) => ({ id, taken_at, content_type: 'image/jpeg', caption: null, sent_by: 'Grandma', batch_id: null, ...extra });
+
+describe('timeline grouping', () => {
+  it('turns 3+ photos from one email in a month into one group, in place', () => {
+    const photos = [
+      photo('a', '2024-06-20T10:00:00'),
+      photo('b', '2024-06-15T10:00:00', { batch_id: 'x', caption: 'Beach day' }),
+      photo('c', '2024-06-15T09:00:00', { batch_id: 'x', caption: 'Beach day' }),
+      photo('d', '2024-06-14T09:00:00'),
+      photo('e', '2024-06-13T09:00:00', { batch_id: 'x', caption: 'Beach day' }),
+      photo('f', '2024-05-02T09:00:00', { batch_id: 'y' }),
+      photo('g', '2024-05-01T09:00:00', { batch_id: 'y' }),
+    ];
+    const [june, may] = layout(photos);
+    expect(june.items.map((i) => i.photo?.id || i.group.photos.map((p) => p.id).join(''))).toEqual(['a', 'bce', 'd']);
+    expect(may.items.map((i) => i.photo?.id)).toEqual(['f', 'g']); // only two: shown separately
+  });
+
+  it('describes a group', () => {
+    const list = [1, 2, 3].map((n) => photo(String(n), '2024-06-01T00:00:00', { caption: 'Beach day' }));
+    expect(groupTitle(list)).toBe('Grandma sent 3 photos: Beach day');
+    expect(groupTitle(list.map((p) => ({ ...p, caption: null, sent_by: null })))).toBe('3 photos sent together');
+  });
+});
+
+describe('growing-up periods', () => {
+  it('works out age years from the birthday', () => {
+    expect(periodOf('2022-03-13T10:00:00', 'age', '2021-03-14')).toBe('age-0');
+    expect(periodOf('2022-03-14T10:00:00', 'age', '2021-03-14')).toBe('age-1');
+    expect(periodOf('2021-01-01T10:00:00', 'age', '2021-03-14')).toBe(null);
+    expect(periodOf('2022-03-14T10:00:00', 'month')).toBe('2022-03');
+    expect(periodOf('2022-03-14T10:00:00', 'year')).toBe('2022');
+  });
+
+  it('fills gaps so missing periods show', () => {
+    expect(periodsBetween('2023-11', '2024-02', 'month')).toEqual(['2023-11', '2023-12', '2024-01', '2024-02']);
+    expect(periodsBetween('age-0', 'age-2', 'age')).toEqual(['age-0', 'age-1', 'age-2']);
+    expect(periodsBetween('2021', '2023', 'year')).toEqual(['2021', '2022', '2023']);
+  });
+
+  it('gives the date range of a period', () => {
+    expect(periodRange('age-2', '2020-02-29')).toEqual({ from: '2022-02-28', to: '2023-02-27' });
+    expect(periodRange('2024-02')).toEqual({ from: '2024-02-01', to: '2024-02-29' });
+    expect(periodRange('2024')).toEqual({ from: '2024-01-01', to: '2024-12-31' });
+  });
+
+  it('prefers a photo of the child on their own', () => {
+    const list = [
+      { id: 'group', taken_at: '2024-01-01T00:00:00', people_count: 3, content_type: 'image/jpeg' },
+      { id: 'solo', taken_at: '2024-05-01T00:00:00', people_count: 1, content_type: 'image/jpeg' },
+    ];
+    expect(autoPick(list).id).toBe('solo');
+  });
+});
+
+import { splitTags, tileNames, rangeIds } from '../public/review.js';
+
+describe('review page helpers', () => {
+  it('splits typed tags', () => {
+    expect(splitTags('beach, Birthday #cake; ')).toEqual(['beach', 'Birthday', 'cake']);
+    expect(splitTags('')).toEqual([]);
+  });
+  it('names people on a tile once, including face matches', () => {
+    const names = new Map([[1, 'Emma'], [2, 'Jack']]);
+    expect(tileNames([1], [1, 2, 9], names)).toBe('Emma, Jack');
+  });
+  it('picks a range either direction', () => {
+    const list = ['a', 'b', 'c', 'd'].map((id) => ({ p: { id } }));
+    expect(rangeIds(list, 3, 1)).toEqual(['b', 'c', 'd']);
+    expect(rangeIds(list, 0, 0)).toEqual(['a']);
+  });
+});
+
+import { boxAt } from '../public/face-pick.js';
+
+describe('tapping a face', () => {
+  const faces = [
+    { box: { x: 0, y: 0, width: 100, height: 100 } },
+    { box: { x: 40, y: 40, width: 20, height: 20 } }, // small face in front of a big one
+    { box: { x: 300, y: 300, width: 50, height: 50 } },
+  ];
+  it('finds the box under the tap, smallest first, with a little slack', () => {
+    expect(boxAt(faces, 50, 50)).toBe(1);
+    expect(boxAt(faces, 10, 10)).toBe(0);
+    expect(boxAt(faces, 296, 320)).toBe(2);
+    expect(boxAt(faces, 200, 200)).toBe(-1);
+  });
+});
+
+import { currentPart, tagSuggestions, applyTag } from '../public/tag-complete.js';
+
+describe('tag suggestions', () => {
+  const tags = ['beach', 'birthday', 'lake trip', 'grandmas house', 'summer 2024', 'first birthday'];
+  it('looks at the part being typed', () => {
+    expect(currentPart('beach, bir')).toBe('bir');
+    expect(currentPart('#lake')).toBe('lake');
+    expect(currentPart('')).toBe('');
+  });
+  it('suggests matching tags, starts-with first, skipping ones already typed', () => {
+    expect(tagSuggestions('bir', tags)).toEqual(['birthday', 'first birthday']);
+    expect(tagSuggestions('birthday, b', tags)).toEqual(['beach', 'first birthday']);
+    expect(tagSuggestions('trip', tags)).toEqual(['lake trip']);
+    expect(tagSuggestions('ous', tags)).toEqual(['grandmas house']);
+    expect(tagSuggestions('beach, ', tags)).toEqual([]);
+  });
+  it('fills in the chosen tag', () => {
+    expect(applyTag('beach, bir', 'birthday')).toBe('beach, birthday, ');
+    expect(applyTag('bir', 'birthday')).toBe('birthday, ');
+    expect(applyTag('#lak', 'lake trip')).toBe('# lake trip, ');
+  });
+});

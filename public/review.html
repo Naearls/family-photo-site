@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Review photos · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin review-page">
+  <header class="top">
+    <h1>Review photos</h1>
+    <nav><a href="/upload">Upload</a> <a href="/admin" class="admin-only" hidden>Admin settings</a> <a href="/trash" class="admin-only" hidden>Trash</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <div class="r-toolbar">
+    <div class="chips-row" role="group" aria-label="Which photos">
+      <button type="button" class="chip-toggle" id="tab-batch" aria-pressed="false" hidden>Just uploaded</button>
+      <button type="button" class="chip-toggle" id="tab-review" aria-pressed="true">Needs review <span id="count"></span></button>
+      <button type="button" class="chip-toggle" id="tab-undated" aria-pressed="false">Needs a date <span id="undated-count"></span></button>
+      <button type="button" class="chip-toggle" id="tab-all" aria-pressed="false">All photos</button>
+      <button type="button" class="chip-toggle admin-only" id="tab-merges" aria-pressed="false" hidden>Merged copies <span id="merges-count"></span></button>
+    </div>
+    <input id="q" type="search" placeholder="Search: Emma beach 2024, June to August…" autocomplete="off" enterkeyhint="search" hidden>
+    <div class="row r-select" id="r-select">
+      <button type="button" class="link" id="select-all">Select all</button>
+      <span id="status" class="muted"></span>
+    </div>
+    <p id="heic-status" class="muted r-help" hidden></p>
+    <p class="muted r-help" id="r-help">Tap a photo to see it bigger, tick who is in it, add a caption and tags, then press Save. To do many at once, tap the circle in each photo’s corner and use the bar at the bottom.</p>
+  </div>
+
+  <main id="r-main">
+    <div id="grid" class="r-grid"></div>
+    <p class="empty" id="empty" hidden>All caught up. No new photos to review.</p>
+    <button type="button" id="more" class="more" hidden>Show more</button>
+  </main>
+
+  <main id="merges-view" hidden>
+    <p class="muted r-help">When the same picture came in twice as different files (say the original and a copy sent by text), the site kept the sharper one, took the date and place from whichever copy had them, and kept everyone’s tags and people. If two of these are really different photos, tap <strong>Different photos</strong> to split them apart again.</p>
+    <ul id="merges" class="merges"></ul>
+    <p class="empty" id="merges-empty" hidden>No copies have been merged.</p>
+  </main>
+
+  <div id="bulk" class="bulk" hidden>
+    <div class="bulk-inner">
+      <div class="row bulk-head">
+        <strong id="sel-count"></strong>
+        <button type="button" class="link" id="bulk-clear">Clear</button>
+      </div>
+      <div class="row bulk-actions">
+        <button type="button" id="bulk-approve">Approve</button>
+        <button type="button" id="bulk-list" class="secondary">＋ Add to share list</button>
+        <button type="button" id="bulk-delete" class="link danger">Move to Trash</button>
+      </div>
+      <div class="bulk-suggest" id="bulk-suggest" hidden>
+        <span class="muted small-text">Suggested tags. Tap one to add it to the picked photos it was suggested for:</span>
+        <div class="chips-row" id="bulk-suggest-chips"></div>
+      </div>
+      <p id="bulk-date-now" class="bulk-date-now small-text"></p>
+      <div class="row bulk-date">
+        <input id="bulk-date" placeholder="Date: 6/15/2024, June 2024 or 2024" autocomplete="off" aria-label="Date for the picked photos">
+        <button type="button" id="bulk-setdate" class="secondary">Set date</button>
+        <span id="bulk-date-hint" class="muted small-text"></span>
+      </div>
+      <div class="bulk-more" id="bulk-more">
+        <strong class="bulk-more-title">Add or take off people and tags</strong>
+        <div class="chips-row" id="bulk-people"></div>
+        <input id="bulk-tags" placeholder="Tags, e.g. beach, birthday" autocomplete="off">
+        <div class="row bulk-actions">
+          <button type="button" id="bulk-add" class="secondary">Add to selected</button>
+          <button type="button" id="bulk-remove" class="link">Take off selected</button>
+        </div>
+        <p class="muted small-text" id="bulk-hint">Tap people and/or type tags, then choose Add or Take off.</p>
+      </div>
+      <p id="bulk-msg" class="muted small-text" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <dialog id="detail" class="detail">
+    <button type="button" class="close" id="d-close" aria-label="Close">×</button>
+    <button type="button" class="nav prev" id="d-prev" aria-label="Previous photo">‹</button>
+    <button type="button" class="nav next" id="d-next" aria-label="Next photo">›</button>
+    <div class="d-media">
+      <div class="d-img"><img id="d-img" alt=""><canvas id="d-boxes" class="boxes"></canvas></div>
+      <video id="d-video" controls playsinline preload="metadata" hidden></video>
+    </div>
+    <div class="d-form review-form">
+      <p class="status muted" id="d-status"></p>
+      <fieldset class="who" id="d-who"><legend>Who is in this photo?</legend></fieldset>
+      <label>Caption <input id="d-caption"></label>
+      <label>Tags <input id="d-tags" placeholder="beach, birthday"></label>
+      <div class="suggested" id="d-suggest" hidden><span class="muted small-text">Suggested:</span> <span class="chips-row" id="d-suggest-chips"></span></div>
+      <label>Date taken <input id="d-date" placeholder="Unknown. Type e.g. June 2024" autocomplete="off"></label>
+      <p class="muted small-text" id="d-date-hint"></p>
+      <div class="row">
+        <button type="button" id="d-save">Save and approve</button>
+        <button type="button" id="d-delete" class="danger">Move to Trash</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/review.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+</body>
+</html>

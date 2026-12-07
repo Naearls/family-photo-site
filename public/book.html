@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Photo book · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top no-print">
+    <h1 id="site-name">Family Photos</h1>
+    <nav>
+      <a href="/upload" class="button small">Upload</a>
+      <a href="/review">Review photos</a>
+      <a href="/admin" id="admin-link" hidden>Admin</a>
+      <a href="/logout">Log out</a>
+    </nav>
+  </header>
+  <nav class="views no-print" aria-label="Ways to look at photos">
+    <a href="/">Timeline</a><a href="/albums">Albums</a><a href="/slideshow">Slideshow</a><a href="/calendar">Calendar</a><a href="/map">Map</a><a href="/comments">Comments<span id="new-comments" class="badge" hidden></span></a>
+    <details class="more-views">
+      <summary>More</summary>
+      <div class="more-menu"><a href="/growing-up">Growing up</a><a href="/recaps">Recaps</a><a href="/book">Photo book</a><a href="/weekly">Sunday email</a><a href="/shared">Shared links</a></div>
+    </details>
+  </nav>
+
+  <main class="book-main">
+    <section class="book-setup no-print">
+      <h2>Photo book</h2>
+      <p class="muted small-text">The site picks the year’s best photos (spread over the whole year, favoring ones with hearts, comments, people and captions) and lays them out as pages. Take out any you don’t want with ×, then save it as a PDF to print at home or order from a photo-book shop.</p>
+      <div class="book-options">
+        <label class="field">Year <select id="year"></select></label>
+        <label class="field">Page size
+          <select id="size">
+            <option value="8x8">Square, 8 × 8 in</option>
+            <option value="8.5x11">Portrait, 8.5 × 11 in</option>
+            <option value="11x8.5">Landscape, 11 × 8.5 in</option>
+          </select>
+        </label>
+        <label class="field">About how many photos
+          <select id="count">
+            <option value="40">40</option><option value="80" selected>80</option><option value="120">120</option><option value="200">200</option>
+          </select>
+        </label>
+        <label class="field book-title-field">Title on the cover <input id="title" maxlength="80"></label>
+      </div>
+      <p class="row"><button type="button" id="print">Print or save as PDF</button> <span id="book-status" class="small-text muted" role="status"></span></p>
+      <details class="small-text">
+        <summary>How to make the PDF</summary>
+        <ol>
+          <li>Wait for every page below to show its photos, then press <strong>Print or save as PDF</strong>.</li>
+          <li>Choose <strong>Save as PDF</strong> as the printer. Set margins to <strong>None</strong> and turn on <strong>Background graphics</strong> if you see those options.</li>
+          <li>Upload the PDF to a photo-book shop that accepts a finished PDF in the same page size, or print it at home.</li>
+        </ol>
+      </details>
+      <p class="small-text"><button type="button" class="link" id="restore" hidden>Put back the photos I took out</button></p>
+    </section>
+    <div id="book" class="book"></div>
+  </main>
+  <script src="/book.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+</body>
+</html>

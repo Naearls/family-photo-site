@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Admin · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin admin-page">
+  <header class="top">
+    <h1>Admin</h1>
+    <nav><a href="/setup">Getting started</a> <a href="/admin/review">Review photos</a> <a href="/admin/people">People</a> <a href="/fixes">Suggested fixes</a> <a href="/trash">Trash</a> <a href="/">Back to photos</a> <a href="/logout">Log out</a></nav>
+  </header>
+
+  <div class="admin-layout">
+  <nav class="admin-jump" id="admin-jump" aria-label="Jump to a section">
+    <a href="#setup-banner" hidden>Finish setting up</a>
+    <a href="#new-photos">New photos</a>
+    <a href="#photo-dates">Photo dates</a>
+    <a href="#spotted">Search by what’s in photos</a>
+    <a href="#people">Family &amp; people</a>
+    <a href="#senders-panel">Who can email photos</a>
+    <a href="#passwords">Passwords</a>
+    <a href="#weekly">Sunday photo email</a>
+    <a href="#backup">Dropbox backup</a>
+  </nav>
+  <div class="admin-sections">
+
+  <section class="panel admin-setup-banner" id="setup-banner" hidden>
+    <h2>Finish setting up</h2>
+    <p class="row"><span id="setup-progress"></span> <a class="button" href="/setup">Getting started</a></p>
+  </section>
+
+  <section class="panel" id="new-photos">
+    <h2>New photos</h2>
+    <p class="muted">Check who is in new photos, approve lots at once, and add people or tags to many photos together. Face matching happens in your browser, so faces never leave your computer.</p>
+    <p class="row"><a class="button" href="/admin/review">Review photos</a> <span id="pending-count" class="muted"></span></p>
+    <p class="muted small-text">When the same picture comes in twice, the copies are merged into one. To check those or split two apart, see <a href="/admin/review?show=merges">Merged copies</a> on Review.</p>
+  </section>
+
+  <section class="panel" id="photo-dates">
+    <h2>Photo dates</h2>
+    <p class="muted">Some photos came in showing the day they were uploaded instead of the day they were taken, because the site couldn’t read the date inside newer iPhone photos and big videos. This looks inside every photo still marked “needs a date” and fills in the real date (and place) wherever the file has one. Dates you typed in yourself are never changed.</p>
+    <p class="row"><button type="button" id="redate">Find the real dates</button> <span id="redate-status" class="muted" role="status"></span></p>
+  </section>
+
+  <section class="panel" id="spotted">
+    <h2>Search by what’s in photos</h2>
+    <p class="muted">The site spots things in photos (a dog, a cake, the beach, words on a sign or a jersey) so search finds them even when nobody tagged them. It looks at videos every 5 seconds. This happens in your browser, so photos never leave your computer. New photos are looked at on Review, and computers with the site open catch up on older ones by themselves; this button does all of them now. Keep this page open while it runs.</p>
+    <p class="row"><button type="button" id="scan-labels">Scan now</button> <button type="button" id="scan-stop" class="link" hidden>Stop</button> <span id="scan-status" class="muted" role="status"></span></p>
+  </section>
+
+  <section class="panel" id="people">
+    <h2>Family &amp; tagged people</h2>
+    <p class="muted">Everyone who can be tagged on photos: family with face recognition, pets, and people tagged by hand only (friends’ kids, say), with no face data kept. Add people, pick face samples, set birthdays, and choose how each person is recognized.</p>
+    <p class="row"><a class="button" href="/admin/people">Family &amp; tagged people</a></p>
+  </section>
+
+  <section class="panel" id="senders-panel">
+    <h2>Who can email photos in</h2>
+    <p class="muted">Only these addresses can send photos to the site. Mail from anyone else is turned away.</p>
+    <form id="add-sender" class="row">
+      <input name="name" placeholder="Name, e.g. Grandma">
+      <input name="email" type="email" placeholder="grandma@example.com" required>
+      <button type="submit">Add</button>
+    </form>
+    <ul id="senders" class="list"></ul>
+  </section>
+
+  <section class="panel" id="passwords">
+    <h2>Passwords</h2>
+    <p class="muted">Change a password here any time. Everyone using the old one is signed out and needs the new one; nobody else is affected.</p>
+    <form class="row password-form" data-role="family">
+      <label>Family password <span class="muted small-text" data-source></span>
+        <input name="password" type="text" autocomplete="off" minlength="6" placeholder="New family password" required></label>
+      <button type="submit">Change</button> <span class="muted" role="status"></span>
+    </form>
+    <form class="row password-form" data-role="admin">
+      <label>Admin password (yours) <span class="muted small-text" data-source></span>
+        <input name="password" type="password" autocomplete="new-password" minlength="6" placeholder="New admin password" required></label>
+      <button type="submit">Change</button> <span class="muted" role="status"></span>
+    </form>
+    <form class="row password-form" data-role="demo">
+      <label>Demo (tester) password <span class="muted small-text" data-source></span>
+        <input name="password" type="text" autocomplete="off" minlength="6" placeholder="Opens the demo site with made-up photos" required></label>
+      <button type="submit">Set</button> <button type="button" data-off hidden>Turn the demo off</button> <span class="muted" role="status"></span>
+    </form>
+  </section>
+
+  <section class="panel" id="weekly">
+    <h2>Sunday photo email</h2>
+    <p class="muted">Who gets the weekly “new photos” email, whether it is set up, and a button to send this week’s now to see it.</p>
+    <p class="row"><a class="button" href="/weekly">Sunday photo email</a></p>
+  </section>
+
+
+  <section class="panel" id="backup">
+    <h2>Dropbox backup</h2>
+    <p class="muted">Every hour, new photos and videos are copied to your Dropbox, into Apps › (your app’s name). Once a day a copy of the names, tags and captions goes there too. Photos deleted here stay in Dropbox. The site can only see that one folder, nothing else in your Dropbox.</p>
+    <p id="backup-message" hidden></p>
+    <p id="backup-summary" class="muted">Loading…</p>
+
+    <h3>1. Dropbox app</h3>
+    <p class="muted">In the Dropbox app’s Settings tab, add this Redirect URI: <code id="backup-redirect"></code></p>
+    <form id="backup-key" class="row">
+      <input name="appKey" placeholder="App key from the Dropbox app’s Settings tab" autocomplete="off" spellcheck="false">
+      <button type="submit">Save app key</button>
+    </form>
+
+    <h3>2. Connect</h3>
+    <div class="row">
+      <a id="backup-connect" class="button" href="/api/admin/backup/connect">Connect Dropbox</a>
+      <button type="button" id="backup-run">Back up now</button>
+      <button type="button" id="backup-disconnect" class="danger">Disconnect</button>
+    </div>
+
+    <h3>3. Monthly “all good” email</h3>
+    <p class="muted">Sent on the 1st of each month, plus a warning if the backup stops working for 2 days. The address must first be added and confirmed in Cloudflare under Email Routing › Destination addresses.</p>
+    <form id="backup-report" class="row">
+      <input name="reportTo" type="email" placeholder="you@example.com">
+      <button type="submit">Save</button>
+      <button type="button" id="backup-test">Send a test</button>
+    </form>
+  </section>
+  </div>
+  </div>
+
+  <script src="/admin.js" type="module"></script>
+  <script src="/backup-admin.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+</body>
+</html>
