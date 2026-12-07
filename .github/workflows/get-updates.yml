@@ -1,13 +1,19 @@
-# Keeps your photo site up to date. Once a week (and whenever you press "Run workflow" on the
-# Actions tab), this copies the newest version of the site from the public copy it came from
-# (named in .template-source) into your repository. Cloudflare then publishes it automatically.
-# Your photos, passwords and settings are never touched: they live in Cloudflare, not here.
+# Installs a version of the photo site, only when you run it. Your site's Admin › Updates section
+# tells you when a new version is out and what's in it, and links here.
+#   - Newest version: press "Run workflow" and leave the version box empty.
+#   - Go back: type the version you want (Admin › Updates shows the one before) and run it.
+# It copies that version from the public copy named in .template-source into this repository;
+# Cloudflare then publishes it in a few minutes. Your photos, passwords and settings live in
+# Cloudflare, not here, so they're never touched.
 name: Get updates
 
 on:
-  schedule:
-    - cron: '17 9 * * 1' # Mondays, 09:17 UTC
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to install, such as 2026.12.07. Leave empty for the newest.'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -19,17 +25,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download the newest version
+      - name: Download that version
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           source="$(tr -d '[:space:]' < .template-source)"
-          git clone --depth 1 "https://github.com/${source}.git" "$RUNNER_TEMP/upstream"
+          version="$(echo "$VERSION" | tr -d '[:space:]v')"
+          if [ -n "$version" ]; then
+            if ! echo "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then echo "\"$VERSION\" isn't a version number like 2026.12.07."; exit 1; fi
+            git clone --depth 1 --branch "v$version" "https://github.com/${source}.git" "$RUNNER_TEMP/upstream" \
+              || { echo "There's no version $version. Admin › Updates on your site lists the versions."; exit 1; }
+          else
+            git clone --depth 1 "https://github.com/${source}.git" "$RUNNER_TEMP/upstream"
+          fi
       - name: Copy it in
         run: node scripts/get-updates.mjs "$RUNNER_TEMP/upstream"
-      - name: Save the update
+      - name: Save it
         run: |
           git add -A
-          if git diff --cached --quiet; then echo "Already up to date."; exit 0; fi
+          if git diff --cached --quiet; then echo "Already on that version."; exit 0; fi
           git config user.name "photo-site-updates"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Update the photo site to the newest version"
+          version="$(node -e "console.log(require('./release.json').versions[0].version)")"
+          git commit -m "Install photo site version ${version}"
           git push

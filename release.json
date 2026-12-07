@@ -1,0 +1,14 @@
+{
+  "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
+  "versions": [
+    {
+      "version": "2026.12.07",
+      "notes": [
+        "Updates are now your choice: Admin › Updates shows what's new and asks before installing, and can go back to the version before.",
+        "Admin › Passwords changes the family, admin and demo passwords without visiting Cloudflare.",
+        "Getting started page that walks a new site through its setup and ticks each step off by itself."
+      ]
+    }
+  ],
+  "source": "Naearls/family-photo-site"
+}

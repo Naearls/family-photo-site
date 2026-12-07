@@ -28,6 +28,7 @@ import { listAlbums, addAlbumFilter } from './albums.js';
 import { sharedRoutes, shareApiRoutes, removeEndedFiles, removeStrayFiles } from './share.js';
 import { withSettings, learnSiteUrl, noteEmail } from './settings.js';
 import { setupRoutes } from './setup.js';
+import { updateRoutes } from './updates.js';
 import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
 
 // Sent on every response so nothing is indexed, archived, or shown in image search.
@@ -304,6 +305,10 @@ async function handle(request, env) {
         // Setting up the real site isn't something a tester can do.
         if (env.DEMO) return json({ error: 'Getting started is turned off in the demo.' }, 403);
         return setupRoutes(request, url, env);
+      }
+      if (path === '/api/admin/updates') {
+        if (env.DEMO) return json({ error: 'Updates are turned off in the demo.' }, 403);
+        return updateRoutes(request, url, env);
       }
       if (path === '/api/admin/passwords') {
         // Testers are admins inside the demo, but must never change the real site's passwords.

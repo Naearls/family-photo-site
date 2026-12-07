@@ -5,6 +5,7 @@
 .template-source
 README.md
 SETUP.md
+docs/HOW-IT-WORKS.md
 migrations/0001_init.sql
 migrations/0002_hash_batch.sql
 migrations/0003_birthdays.sql
@@ -93,6 +94,7 @@ public/upload.js
 public/viewer.js
 public/weekly.html
 public/weekly.js
+release.json
 scripts/demo-schema.mjs
 scripts/deploy.mjs
 scripts/get-updates.mjs
@@ -130,6 +132,7 @@ src/slideshow.js
 src/social.js
 src/stories.js
 src/trash.js
+src/updates.js
 src/weekly.js
 test/albums.test.js
 test/auth.test.js

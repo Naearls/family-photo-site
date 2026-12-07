@@ -32,9 +32,9 @@ Extras you can turn on later from the same page: a Sunday email of the week's ne
 
 ## Updates
 
-Once a week your copy fetches the newest version of the site and Cloudflare installs it by itself. Your photos, names, passwords and settings stay as they are; they're kept in Cloudflare, not in the code.
+Your site never changes on its own. When a new version is out, **Admin › Updates** says so and lists what's new. If you'd like it, press **Open the update page**, then **Run workflow**, leave the version box empty, and press the green **Run workflow** button. Cloudflare installs it in about 3 minutes. Your photos, names, passwords and settings are never touched; they're kept in Cloudflare, not in the code.
 
-To update right away: on GitHub open your copy, go to **Actions › Get updates › Run workflow**. To stop automatic updates, open that same page and choose **Disable workflow**.
+**Going back:** if you don't like a new version, the same section shows the version before. Run the workflow again with that version typed in the box. If the site isn't working at all, Cloudflare can switch back instantly: Admin › Updates links to your site's **Deployments** page, where **Rollback** on the one before takes a few seconds.
 
 ## If something goes wrong
 

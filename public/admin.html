@@ -69,6 +69,22 @@
     <ul id="senders" class="list"></ul>
   </section>
 
+  <section class="panel" id="updates" hidden>
+    <h2>Updates</h2>
+    <p id="updates-current"></p>
+    <div id="updates-new" hidden>
+      <p><strong id="updates-headline"></strong></p>
+      <div id="updates-notes"></div>
+      <p class="muted">To install it: open the update page (sign in to GitHub if it asks), press <strong>Run workflow</strong>, leave the version box empty, and press the green <strong>Run workflow</strong> button. Your site switches over in about 3 minutes. Your photos, names and settings aren’t touched.</p>
+      <p class="row"><a class="button" id="updates-go" target="_blank" rel="noopener">Open the update page</a></p>
+    </div>
+    <details id="updates-back" hidden>
+      <summary>Go back to the version before</summary>
+      <p class="muted">Open the <a id="updates-back-link" target="_blank" rel="noopener">update page</a>, press <strong>Run workflow</strong>, type <strong id="updates-previous"></strong> in the version box, and run it. If the site isn’t working at all, Cloudflare can switch back at once: open your site’s <a id="updates-cf" target="_blank" rel="noopener">Deployments in Cloudflare</a> and choose <strong>Rollback</strong> on the one before.</p>
+    </details>
+    <p class="row"><button type="button" id="updates-check">Check for updates</button> <span id="updates-status" class="muted" role="status"></span></p>
+  </section>
+
   <section class="panel" id="passwords">
     <h2>Passwords</h2>
     <p class="muted">Change a password here any time. Everyone using the old one is signed out and needs the new one; nobody else is affected.</p>

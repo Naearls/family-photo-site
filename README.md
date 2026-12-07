@@ -1,183 +1,26 @@
 # Family Photos
 
-A private photo timeline for your family. Everyone emails photos to one address, and they show up on a timeline sorted by the day they were taken, with who's in them, where they were taken, and any tags you add. Only people with the family password can see it, and search engines are kept out.
+A private photo timeline for your family. Everyone uploads photos on the site, or emails them to one address if that's easier, and they show up on a timeline sorted by the day they were taken, with who's in them, where they were taken, and any tags you add. Only people with the family password can see it, and search engines are kept out.
 
-It runs in your own Cloudflare account, so the photos and the bill are yours. For most families the cost is the domain name (about $10 a year) plus storage, which is free for the first 10 GB and about 1.5 cents per GB each month after that.
+It runs in your own Cloudflare account, on your own web address, so the photos and the bill are yours and nothing is shared with anyone else. For most families the cost is the domain name (about $10 a year) plus storage, which is free for the first 10 GB and about 1.5 cents per GB each month after that.
 
 ## Set it up
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Naearls/family-photo-site)
 
-Press the button and follow **[SETUP.md](SETUP.md)**. It takes about 20 minutes and needs no programming.
+Press the button and follow **[SETUP.md](SETUP.md)**. It takes about 20 to 30 minutes in a web browser and needs no programming.
 
-Your copy checks for improvements once a week and installs them by itself (see SETUP.md, "Updates").
+When there's a new version, your site's admin page tells you what's in it and asks whether you'd like it. Nothing changes until you say so, and you can go back to the version before.
 
----
+## What it does
 
-# How the site works
+- **Add photos the easy way.** Upload them on the site from a phone or computer, as many as you like at once. For family who'd rather not, emailing photos to one address works too: the subject becomes the caption, `#tags` are added, and `@names` tag people. Only addresses you approve can email photos in.
+- **Who's in it.** The site learns your family's faces (and pets) and suggests who's in each photo. The matching happens in your own browser, so faces never go to an outside company.
+- **Record a story.** On any photo, tap **Record a story** and talk. The recording stays with the photo, so the kids can hear Grandma tell it in her own voice.
+- **Ways to look through photos:** the timeline, a **map** of where photos were taken, **albums** made automatically for trips, holidays and each child's birthdays, a **calendar**, a **growing up** page with a photo of each child for every year, a **slideshow** for a TV or spare tablet, and a printable **photo book**.
+- **Search** in one box: "Emma beach 2024", "Christmas", "Owen age 3".
+- **Hearts and comments**, an optional **Sunday email** of the week's new photos, and private **share links** for showing one photo or album to someone outside the family.
+- **Videos, iPhone photos and PDFs** (report cards, drawings) work too.
+- **The admin page** opens the more advanced features and upkeep: teaching face recognition, who can email photos in, passwords, the Trash, a Dropbox backup, and updates.
 
-A private family photo timeline. Family members email photos to one address. The site reads the date and place each photo was taken, picks up tags from the email, and shows everything on a timeline behind a shared password. A small admin page suggests who is in each photo using face matching that runs in your own browser.
-
-Everything runs on Cloudflare: one Worker, R2 for the photos, D1 for the photo details. For a family archive the cost is roughly the domain (about $10–12 a year) plus storage (free up to 10 GB, then about $0.015 per GB each month).
-
-## How family members use it
-
-- **Send photos:** email them as attachments to the photo address, such as `photos@yourdomain.com`. Only addresses on the admin page's list are accepted.
-- **Add a caption:** whatever is in the subject line becomes the caption.
-- **Add tags:** put hashtags anywhere in the subject or message (`#beach #birthday`), or a line like `Tags: beach, grandma's house`.
-- **View:** open the site, enter the family password once (it is remembered for a year), and scroll. Photos from one email show as one card ("Grandma sent 8 photos: Beach day"); tap it to see them all.
-- **Hearts and comments:** open any photo and tap ♥ or Comment. The site asks for your name once per device. Nobody gets emailed about comments; the **Comments** tab shows the newest ones, with a badge counting what's new since you last looked.
-- **Suggest a fix:** in any photo, change the caption, date, tags or people. The admin approves or declines it with one tap on `/fixes` (linked from the admin page).
-- **Other views** (tabs under the header):
-  - **Calendar:** a month at a time; each day shows a photo and how many were taken. Tap a day to see them.
-  - **Map:** every photo with a location, as photo pins that bunch together when zoomed out. Map pictures come from OpenStreetMap (no account or key). The search box filters the map too.
-  - **Growing up:** one photo of a person for each year of age (needs their birthday on the admin page), each year, or each month. The site picks a photo where they're on their own; tap any spot to choose a different one.
-
-## How it works
-
-| Piece | What it does |
-| --- | --- |
-| `src/index.js` | The Worker. Receives email, serves the site, checks the password, and provides the small API. |
-| `src/ingest.js` | Reads an email: finds photo attachments, reads EXIF date and GPS, parses tags and caption. |
-| `src/auth.js` | Family and admin passwords, signed login cookies. |
-| `public/` | The timeline (`index.html`, `app.js`), calendar, map and growing-up pages, the shared photo viewer (`viewer.js`), login page, admin page (`admin.html`, `admin.js`) and the photo review page (`review.html`, `review.js`, with face matching helpers in `faces.js`). Leaflet (map) and face-api are copied into `public/vendor` at build time, so no outside script CDNs are used. |
-| `migrations/` | Database tables. |
-
-**Privacy:** every page requires the password. Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, noimageindex`, and `robots.txt` disallows everything. Faces are matched in the admin's browser, so no photos or faces go to an outside service.
-
-**iPhone (HEIC) photos:** only Safari can show HEIC files, so the site makes a JPEG copy of each one and shows that everywhere. The copy is made in a browser: the Upload page does it right after uploading, the admin **Review photos** page does it for emailed ones (and works through any older ones in the background), and anyone whose browser can't show a HEIC photo converts it on the spot the first time they see it. The HEIC file is kept untouched in storage as the original (its key is in `photos.original_key`). The converter is libheif via the `heic-to` package, copied into `public/vendor` at build time.
-
-**Dates:** the photo's own "date taken" is used when it has one. If not (for example, a screenshot or a photo whose metadata a phone removed), the email's sent date is used and the viewer shows "(date it was sent)". You can correct dates on the admin page.
-
-## One-time setup
-
-The easy way is the **Deploy to Cloudflare** button and the site's own **Getting started** page (`/setup`): see [SETUP.md](SETUP.md). The button creates the database and photo storage and asks for the two passwords; Getting started walks through the domain, the photo email address, senders and family, and ticks each step off by itself.
-
-**Site settings** (`src/settings.js`, table `site_settings`): the site's name and the admin's name are set on Getting started. The site learns its web address from the first visit on its own domain, and its photo email address from the first email that arrives (emails it sends come from that domain). The secret that signs login cookies is made automatically. Worker variables `SITE_NAME`, `SITE_URL`, `ADMIN_NAME` and the secret `SESSION_SECRET` still work and are used when nothing is saved (`SITE_URL`, when set, always wins).
-
-### By hand, from a computer
-
-You need a Cloudflare account (free), a domain on Cloudflare, and Node.js 20+.
-
-1. **Buy or move a domain to Cloudflare.** Cloudflare Registrar sells domains at cost. The photo address and website will both use it.
-2. **Install and log in:** `npm install`, then `npx wrangler login`.
-3. **Set the passwords** (you'll be prompted for each value):
-   ```sh
-   npx wrangler secret put FAMILY_PASSWORD   # the one you share with family
-   npx wrangler secret put ADMIN_PASSWORD    # only for you
-   ```
-4. **Deploy:** `npm run deploy` (`scripts/deploy.mjs`). On a new copy with no `database_id` in `wrangler.jsonc`, this creates the database and photo storage, then sets up the tables. Afterwards it updates the tables before each new version goes out.
-5. **Finish on the Getting started page:** visit `/setup` and sign in with the admin password. It covers the custom domain (Workers & Pages → your Worker → Settings → Domains & Routes) and the photo address (your domain → Email → Email Routing → Routing rules → custom address, action **Send to a Worker**).
-6. **Second copy in Dropbox (optional):** the site copies every new photo and video to a Dropbox "App folder" each hour, plus a daily copy of the database (names, tags, captions). Set it up on the admin page under "Dropbox backup": create an app at dropbox.com/developers/apps (Scoped access, App folder), tick `files.content.write` on its Permissions tab, add the Redirect URI shown on the admin page, paste the App key, and press Connect Dropbox. For the monthly "all good" email, add your address in Cloudflare under Email Routing > Destination addresses, confirm it, and save it on the admin page. Photos deleted on the site stay in Dropbox.
-
-## Copies for other families
-
-Other families run their own copy in their own Cloudflare account, and pay their own (small) bill. They start from a **public copy** of this repository, made by `scripts/make-template.mjs` and published by the **Publish public copy** workflow (`.github/workflows/publish-template.yml`) after every merge to main. The public copy:
-
-- has no history, no personal notes, and none of this site's ids or addresses (the script stops if it finds any);
-- has the Deploy to Cloudflare button in its README, and [SETUP.md](SETUP.md);
-- includes a **Get updates** workflow (`template/.github/workflows/get-updates.yml`). Each family's copy runs it weekly: it fetches the public copy and copies it in with `scripts/get-updates.mjs`, keeping their own Worker, database and storage names. Cloudflare then deploys it. Their photos, passwords and settings live in Cloudflare, so updates never touch them.
-
-To turn publishing on, once: create an empty **public** repository (say `family-photo-site`), then in this repository's **Settings › Secrets and variables › Actions** add a variable `TEMPLATE_REPO` (`your-github-name/family-photo-site`) and a secret `TEMPLATE_TOKEN`: a fine-grained personal access token for that one repository with **Contents** and **Workflows** set to read and write. Run the workflow once from the Actions tab.
-
-Because every family updates from the public copy, anything merged to main reaches them within a week. Migrations must keep working on a database that's missing optional setup (no Dropbox, no email sending, no `ADMIN_EMAIL`).
-
-## Photos without a date
-
-Some photos arrive without a "date taken" (screenshots, edited or forwarded pictures, some phone uploads). They are dated the day they were sent or uploaded for now, and:
-- the Upload page asks for a date for each one (or one date for all), and the confirmation email mentions them;
-- the admin **Review photos** page has a **Needs a date** tab. Pick photos and use **Set date**, or open one and type its date.
-
-Dates can be a day (`6/15/2024`), a month (`June 2024`) or just a year (`2024`). Month and year dates show as "Sometime in June 2024". Videos use the recording date stored in the file when there is one.
-
-**PDFs** (report cards, scanned drawings, certificates) can be emailed in or uploaded like photos. They show on the timeline with a picture of their first page, made by whichever browser first opens them, and tapping one opens the whole PDF in the browser's own viewer. The date is when the PDF was made if the file says so, otherwise the day it was sent. Tags, @names and captions work as they do for photos; faces aren't looked for in PDFs, and PDFs stay out of slideshows, recaps and the photo book.
-
-## Daily summary of suggested fixes
-
-Once a day (14:00 UTC) the site emails the admin a short list of new suggestions, and only if there are any. To turn it on:
-
-1. In Cloudflare, open **Email Routing → Destination addresses**, add the admin's email, and click the link in the verification email.
-2. Open **Workers & Pages → family-photos → Settings → Variables and Secrets**, add a plain-text variable `ADMIN_EMAIL` with that same address, and deploy.
-
-Until both are done, suggestions still queue on `/fixes`; only the email is skipped.
-
-## Sunday photo email
-
-Anyone signed in can add an email address on the **Sunday photo email** page (linked under the timeline and from the admin page). Every Sunday at 14:00 UTC, each address gets a short email with up to 6 of the week's new photos inside it, a photo from this week in an earlier year, and a button to the site. Nothing is sent in a week with no new photos, and each email has a one-tap unsubscribe link.
-
-The email can go to any address only once the domain is set up for sending: in the Cloudflare dashboard open **Compute › Email Service › Email Sending**, choose **Onboard Domain**, pick the site's domain and let it add the DNS records. Until then the page shows why sends didn't go through. The admin can press **Send this week's now** next to an address to try it.
-
-## Share links
-
-To show one photo, video or album to someone without the password, open it and press **🔗 Share link**, pick how long the link should work (a week, a month, a year, or until someone stops it), and paste the link into a text or email. The link opens a plain page with just that photo (or the album's photos), its caption and date: no menus, names of who is in it, tags, comments, and nothing else on the site. Files go out exactly as stored, with all their details (including where a photo was taken).
-
-To share several photos together, press **＋ Add to list** on each photo (or pick photos on the Review page and press **＋ Add to share list**). A **Your list** button appears at the bottom of the page: open it, take off any you don't want, give it a name if you like, and make one link for the whole list. The list is kept on that phone or computer until you start a new one; changing it afterwards doesn't change links already made.
-
-Anyone signed in can make links, and **More > Shared links** lists every link with how often it was opened and a **Stop sharing** button that ends it at once. A deleted photo drops out of any link. Share pages tell search engines to stay away, like the rest of the site.
-
-## Pets
-
-Dogs and cats can be family members. On the admin page, tick **Pet** when adding one, or use **This is a pet** on someone already listed (for example a dog that was added as a person). Switching clears that member's samples, since a face sample is no use for a dog, but keeps them tagged on their photos; those photos are offered first when you pick their new samples with **Pick from site photos**.
-
-Faces can't be used for animals, so pets work differently: a small object detector (COCO-SSD) finds dogs and cats in each photo, and a general picture model (MobileNet v2) describes how each one looks. The review page suggests the pet whose samples look most alike, and only when one pet is clearly closer than the others. It goes by looks, so pets that look alike (two black labs, say) will often be mixed up or left unnamed; tap the box to say who it is and it learns from that. Five or more samples from different angles help. Both models run in your browser like face matching, and only load once the family has a pet. They're downloaded from Google's TensorFlow.js model storage into `public/vendor/pets` at build time (`scripts/vendor.mjs`), so the site doesn't fetch anything from outside when it runs.
-
-## Suggested tags
-
-While the review page works through new photos, it also suggests tags for each one. Nothing is added until you tap a suggestion: in the bigger view they appear under the Tags box, and when you pick several photos the bar at the bottom lists the suggestions for them (tap one to add it to the picked photos it was suggested for).
-
-- **From the picture:** the same picture models used for pets recognise scenes and things such as beach, lake, snow, mountains, camping, a cake, a surfboard, skis, a soccer ball, a jack-o'-lantern or a Christmas stocking (the full list is at the top of `public/autotag.js`). They can't recognise everything; there's no "Christmas tree" or "birthday cake" in what they were trained on, for example, so those come from the date instead.
-- **From the date:** holidays (New Year's, Valentine's, Easter, Mother's and Father's Day, 4th of July, Halloween, Thanksgiving, Christmas Eve and Day, New Year's Eve), "birthday" when someone on the photo was born that day, and the season. Only used when the photo knows its own date, not when it's dated by the day it was sent.
-
-**#birthday is added automatically** (`src/birthday-tags.js`): any photo taken on the birthday of someone tagged in it gets the tag without anyone tapping a suggestion, as soon as the person is tagged (and an hourly job catches emailed photos and older ones). It needs the photo's real day, so photos dated only to a month or year, or by the day they were sent, are skipped. Each photo is tagged once, so if you take #birthday off a photo it stays off.
-- **Your spelling wins:** if the family already uses a tag that means the same (`the beach`, `xmas`, `fourth of july`, `autumn`), that one is suggested instead.
-
-Everything runs in the browser; photos aren't sent to any outside service.
-
-## Reviewing new photos
-
-Anyone signed in can open **Review photos** (`/review`, linked at the top of every page), and everyone lands there after using the Upload page, on a **Just uploaded** tab with only their own photos. Family logins review the same way the admin does; only teaching face recognition (tapping a face box to save it as someone's sample), the Trash, senders, backup, merges and family settings need the admin password (`src/family-access.js`). Open it every so often. New photos show as a grid of small tiles. While the page is open, each one gets a small preview made for the timeline and its faces are matched against your family list; the names it finds appear along the bottom of the tile.
-
-- **Many at once:** tap the circle in a tile's corner to pick it (shift-click picks a run on a computer), or use **Select all**. The bar at the bottom approves every picked photo with the names it found, and **Add or take off people and tags** adds or removes people and tags on all of them together. **Move to Trash** takes them off the site.
-- **One at a time:** tap a tile to see it bigger or play a video, tick or untick names, fix the caption, tags or date, and choose **Save and approve**. When a photo has exactly one face and you confirm one name, that face is added as a new sample, so recognition keeps up as the kids grow.
-- **Name a face it missed:** in the bigger view, tap any face box and choose who it is. That face is saved as a sample, so it is recognized next time.
-- **All photos** (the second tab) lets you search and pick photos that were already approved, to add or take off people and tags in bulk.
-
-**Deleting photos.** Anyone can open any photo and press **Delete** (or use **Move to Trash** on Review photos). The photo disappears for everyone straight away and goes to the **Trash** (`/trash`, linked from the admin pages), with its tags, people, faces, hearts and comments saved alongside it. From the Trash you can **Put back** a photo exactly as it was, or **Delete forever**. Anything left in the Trash for 30 days is removed for good by the daily job (files included). Family members can press **Undo** for 15 minutes after deleting; after that only the admin can put a photo back. Captions, dates and new people added on the photo screen also save straight away for everyone (new people are added without face recognition until the admin turns it on). Copies already saved to Dropbox are never deleted.
-
-Until a photo is reviewed it still appears on the timeline, just without names and using the full-size image.
-
-iPhone photos sometimes arrive as HEIC. They are stored as sent, but only Safari can display them, so review those on an iPhone, iPad, or Mac.
-
-## Demo site
-
-A tester password opens a demo of the site: the made-up Harper family (Dan, Megan, Lily, Owen,
-Grandma June, Grandpa Ray and Biscuit the dog) with about 225 free stock photos from
-[Pexels](https://www.pexels.com/license/) spread over 2017 to 2026, with dates, places, tags, people,
-hearts and comments, so every page (albums, map, calendar, growing up, slideshow) has something
-to show. Visitors can use every tool, admin ones included, but only inside the demo.
-
-- **Set it up:** add a secret `DEMO_PASSWORD` (Settings → Variables and Secrets). People type it in the
-  normal login box. Leave it unset and there is no demo.
-- **Kept apart:** demo logins run against their own database (`DEMO_DB`, "family-photos-demo") and bucket
-  (`DEMO_PHOTOS`, "family-photos-demo"); the family's database, photos, passwords, email and Dropbox
-  backup aren't available to them at all. `wrangler deploy` creates both the first time.
-- **Starts over** every night at 08:00 UTC, or when someone presses "Start the demo over" on the purple
-  banner: changes are undone and uploads deleted. Emails to photos@ always go to the family's site, and
-  Dropbox backup and outgoing emails are off in the demo.
-- The first demo login downloads the stock photos (a progress box shows it, about a minute); after
-  that they're kept in the demo bucket.
-
-## Local development
-
-```sh
-cp .dev.vars.example .dev.vars   # local passwords
-npx wrangler d1 migrations apply family-photos --local
-npm run dev                      # http://localhost:8787
-npm test
-```
-
-To simulate an incoming email locally:
-
-```sh
-curl -X POST "http://localhost:8787/cdn-cgi/handler/email?from=you@example.com&to=photos@example.com" --data-binary @message.eml
-```
+For the technical details, see [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).

@@ -83,3 +83,16 @@ console.log('Text reader (OCR) copied to public/vendor/ocr');
 // The demo site builds its own database from the same migrations (src/demo.js).
 writeFileSync('src/demo-schema.js', schemaModule());
 console.log('Demo database schema written to src/demo-schema.js');
+
+// Which GitHub repository and Worker this build came from, so Admin › Updates can link to the
+// right "Get updates" page (src/updates.js). Only the owner/name is kept, never any credentials.
+try {
+  const { execSync } = await import('node:child_process');
+  const { readFileSync } = await import('node:fs');
+  const remote = execSync('git remote get-url origin', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const repo = remote.match(/github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] || null;
+  const worker = readFileSync('wrangler.jsonc', 'utf8').match(/"name"\s*:\s*"([^"]+)"/)?.[1] || null;
+  writeFileSync('public/vendor/build-info.json', JSON.stringify({ repo, worker, builtAt: new Date().toISOString() }));
+} catch {
+  writeFileSync('public/vendor/build-info.json', JSON.stringify({ repo: null, worker: null }));
+}
