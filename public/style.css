@@ -309,8 +309,10 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 }
 .leaflet-container { font: inherit; }
 
-/* Growing up */
+/* Growing up (a view on the timeline page) */
 .grow-main { padding: 14px 16px 32px; }
+body.growing :is(#timeline, #empty, #nomatch, #more, .search-box, .footer-link),
+body.growing .search-row > :not(#grow-toggle) { display: none !important; }
 .grow-bar { display: grid; gap: 8px; }
 .grow { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px 10px; margin-top: 8px; }
 @media (max-width: 480px) { .grow { grid-template-columns: repeat(2, 1fr); } }

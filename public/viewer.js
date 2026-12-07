@@ -189,13 +189,7 @@ async function go(i) {
     tags.append(a);
   }
   drawLabels(p);
-  const place = $('v-place'); place.replaceChildren();
-  if (p.lat != null && p.lon != null) {
-    const a = document.createElement('a');
-    a.href = `/map?photo=${encodeURIComponent(p.id)}`;
-    a.textContent = 'See where this was taken';
-    place.append(a);
-  }
+  showNearby(p);
   $('v-from').textContent = p.sent_by ? `Sent by ${p.sent_by}` : '';
   $('v-download').href = full(p);
   $('v-download').textContent = pdf ? 'Download the PDF' : 'Download full size';
@@ -210,6 +204,24 @@ async function go(i) {
   drawListButton();
   $('v-delete').hidden = false; // anyone can delete; the admin can put it back from the Trash
   if (!$('viewer').open) $('viewer').showModal();
+}
+
+// ---- "See more photos from this location": only when other photos were taken near this one ----
+function drawNearby(p) {
+  const place = $('v-place'); place.replaceChildren();
+  if (!p.nearby) return;
+  const a = document.createElement('a');
+  a.href = `/?near=${encodeURIComponent(p.id)}`;
+  a.textContent = `See more photos from this location (${p.nearby})`;
+  place.append(a);
+}
+
+function showNearby(p) {
+  drawNearby(p);
+  if (p.lat == null || p.lon == null || p.nearby !== undefined) return;
+  api(`/api/photos/${encodeURIComponent(p.id)}/nearby`)
+    .then(({ count }) => { p.nearby = count; if (current() === p) drawNearby(p); })
+    .catch(() => {});
 }
 
 // ---- Photo list to share (public/share-list.js) ----

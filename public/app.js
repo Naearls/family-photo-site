@@ -5,6 +5,7 @@ import { showPhotos } from './viewer.js';
 import { showHeicFallback } from './heic.js';
 import { fingerprintWhenLoaded } from './fingerprint.js';
 import { backgroundCatchUp } from './label-scan.js';
+import { startGrowing } from './growing-up.js';
 
 const state = { photos: [], nextOffset: 0, loading: false, order: [] };
 const GROUP_MIN = 3; // this many photos from one email in the same month become one card
@@ -15,6 +16,8 @@ try { expandAll = localStorage.getItem('expandAll') === '1'; } catch {}
 const isOpen = (key) => (expandAll ? !collapsed.has(key) : expanded.has(key));
 let filters = { people: [], tags: [], years: [] };
 let searchTimer = null;
+let timelineLoaded = false; // the timeline waits while the page opens straight into Growing up
+let near = null; // "See more photos from this location": the photo whose place we're showing
 
 function params() {
   const q = new URLSearchParams();
@@ -22,6 +25,7 @@ function params() {
   if (text) q.set('q', text);
   if ($('mode').checked) q.set('mode', 'any');
   if ($('manual').checked) q.set('manual', '1');
+  if (near) q.set('near', near);
   return q;
 }
 
@@ -39,6 +43,7 @@ function describe(u) {
   for (const md of u.monthDays) parts.push(`${MONTHS[+md.slice(0, 2) - 1]} ${+md.slice(3)}, any year`);
   for (const m of u.months) parts.push(`${MONTHS[m - 1]}, any year`);
   if (u.manualOnly && (u.tags.length || u.words.length)) parts.push('manual tags only');
+  if (u.near) parts.push(u.near.found ? 'taken at the same place' : 'that photo has no location');
   return parts.length ? `Showing: ${parts.join(' · ')}` : '';
 }
 
@@ -85,6 +90,7 @@ async function init() {
   if (q.get('tag')) $('q').value = q.get('tag');
   $('mode').checked = q.get('mode') === 'any';
   $('manual').checked = q.get('manual') === '1';
+  near = q.get('near');
   $('q').addEventListener('input', () => {
     showSuggestions();
     clearTimeout(searchTimer);
@@ -100,16 +106,28 @@ async function init() {
     reload();
   });
   $('surprise').addEventListener('click', surprise);
-  $('clear').addEventListener('click', () => { $('q').value = ''; $('mode').checked = false; $('manual').checked = false; reload(); });
+  $('clear').addEventListener('click', () => { near = null; $('q').value = ''; $('mode').checked = false; $('manual').checked = false; reload(); });
   $('more').addEventListener('click', loadMore);
+  $('grow-toggle').addEventListener('click', () => setGrowing(!document.body.classList.contains('growing')));
   $('expand-all').addEventListener('click', () => {
     expandAll = !expandAll;
     expanded.clear(); collapsed.clear();
     try { localStorage.setItem('expandAll', expandAll ? '1' : '0'); } catch {}
     render();
   });
-  reload();
+  if (q.get('grow') === '1') setGrowing(true);
+  else reload();
   backgroundCatchUp(); // on computers: look at photos nobody has scanned yet, so search can find what's in them
+}
+
+/** Switches between the timeline and the Growing up view (public/growing-up.js). */
+function setGrowing(on) {
+  document.body.classList.toggle('growing', on);
+  $('grow-toggle').setAttribute('aria-pressed', String(on));
+  $('grow-view').hidden = !on;
+  if (on) startGrowing();
+  else if (!timelineLoaded) reload();
+  else { const q = params(); history.replaceState(null, '', q.toString() ? `?${q}` : location.pathname); }
 }
 
 /** Opens a photo picked at random (from the current search, if any). Swiping on shows another one. */
@@ -138,9 +156,10 @@ async function surprise() {
 }
 
 function reload() {
+  timelineLoaded = true;
   const q = params();
   history.replaceState(null, '', q.toString() ? `?${q}` : location.pathname);
-  $('clear').hidden = !$('q').value.trim();
+  $('clear').hidden = !$('q').value.trim() && !near;
   $('otd').setAttribute('aria-pressed', /on this day/i.test($('q').value));
   state.photos = []; state.nextOffset = 0;
   $('timeline').replaceChildren();
@@ -161,7 +180,7 @@ async function loadMore() {
   state.nextOffset = data.nextOffset;
   render();
   $('more').hidden = data.nextOffset === null;
-  const searching = !!$('q').value.trim();
+  const searching = !!$('q').value.trim() || !!near;
   $('empty').hidden = state.photos.length > 0 || searching;
   $('nomatch').hidden = state.photos.length > 0 || !searching;
   return data.nextOffset !== null;

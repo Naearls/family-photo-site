@@ -224,6 +224,26 @@ describe('demo logins', () => {
     expect(familyBucket.files.has('originals/2024/real-1.jpg')).toBe(true);
   });
 
+  it('"more photos from this location" works on demo photos', async () => {
+    const all = demoPhotos();
+    const id = all[0].id;
+    const { count } = JSON.parse((await call('demo', 'GET', `/api/photos/${id}/nearby`)).text);
+    expect(count).toBeGreaterThan(0);
+    const data = JSON.parse((await call('demo', 'GET', `/api/photos?near=${id}`)).text);
+    expect(data.photos.map((p) => p.id)).toContain(id);
+    expect(data.photos.length).toBe(Math.min(count + 1, 60));
+    expect(data.understood.near.found).toBe(true);
+    // The family's own site knows nothing of demo photos.
+    expect(JSON.parse((await call('family', 'GET', `/api/photos/${id}/nearby`)).text).count).toBe(0);
+  });
+
+  it('old Growing up links open the Growing up view on the timeline', async () => {
+    const res = await call('family', 'GET', '/growing-up?person=3&by=age');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('https://x.test/?person=3&by=age&grow=1');
+    expect((await call(null, 'GET', '/growing-up')).headers.get('Location')).toContain('/login');
+  });
+
   it('family logins never see demo photos', async () => {
     const photos = JSON.parse((await call('family', 'GET', '/api/photos')).text).photos;
     expect(photos.map((p) => p.id)).toEqual(['real-1']);

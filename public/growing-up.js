@@ -1,9 +1,10 @@
-// Growing-up page: one photo of a child for each month, year, or year of age, side by side.
-// The site picks a photo where they're on their own when it can; anyone can choose a different one.
-import { $, MONTHS, SHORT_MONTH, ageAt, api, asDate, noPicture, pad, setupPage, thumb, tile } from './common.js';
+// Growing up (a view on the timeline page): one photo of a child for each month, year, or year of
+// age, side by side. The site picks a photo where they're on their own when it can; anyone can choose
+// a different one.
+import { $, MONTHS, SHORT_MONTH, ageAt, api, asDate, noPicture, pad, tile } from './common.js';
 import { showPhotos } from './viewer.js';
 
-let people = [], person = null, photos = [], picks = {}, step = 'year';
+let people = [], person = null, photos = [], picks = {}, step = 'year', started = false;
 
 /** Which period a photo belongs to, e.g. "2024", "2024-06" or "age-3". */
 export function periodOf(takenAt, step, birthday) {
@@ -74,13 +75,15 @@ export function autoPick(list) {
   return [...list].sort((a, b) => (a.people_count - b.people_count) || (noPicture(a) - noPicture(b)) || a.taken_at.localeCompare(b.taken_at))[0];
 }
 
-async function init() {
-  await setupPage();
+/** Shows the Growing up view (the timeline page has already set itself up). Remembers where it was. */
+export async function startGrowing() {
+  if (started) { if (person) draw(); return; }
+  started = true;
   ({ people } = await api('/api/filters'));
   people = people.filter((p) => p.count > 0).sort((a, b) => (!!b.birthday - !!a.birthday) || a.name.localeCompare(b.name));
   const params = new URLSearchParams(location.search);
   if (!people.length) {
-    $('grow-note').textContent = 'Once photos have names on them (from the admin page or @names in emails), each person gets a growing-up page here.';
+    $('grow-note').textContent = 'Once photos have names on them (from the admin page or @names in emails), each person gets a growing-up view here.';
     $('steps').hidden = true;
     return;
   }
@@ -109,7 +112,7 @@ async function choosePerson(id, keepStep = false) {
 
 function draw() {
   if (step === 'age' && !person.birthday) step = 'year';
-  history.replaceState(null, '', `?person=${person.id}&by=${step}`);
+  history.replaceState(null, '', `?grow=1&person=${person.id}&by=${step}`);
   for (const b of $('steps').querySelectorAll('button')) {
     b.setAttribute('aria-pressed', b.dataset.step === step);
     if (b.dataset.step === 'age') b.hidden = !person.birthday;
@@ -186,4 +189,3 @@ function openChooser(period, list) {
   $('choose').showModal();
 }
 
-if (typeof document !== 'undefined' && document.getElementById('grow')) init();

@@ -30,6 +30,7 @@ import { withSettings, learnSiteUrl, noteEmail } from './settings.js';
 import { setupRoutes } from './setup.js';
 import { updateRoutes } from './updates.js';
 import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
+import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 
 // Sent on every response so nothing is indexed, archived, or shown in image search.
 const NO_INDEX = 'noindex, nofollow, noarchive, nosnippet, noimageindex';
@@ -224,6 +225,9 @@ async function handle(request, env) {
   }
   if (path === '/api/photos' && request.method === 'GET') return listPhotos(url, env);
   if (path === '/api/filters' && request.method === 'GET') return filters(env);
+  // How many other photos were taken near this one (for "See more photos from this location").
+  const mn = request.method === 'GET' && path.match(/^\/api\/photos\/([\w-]+)\/nearby$/);
+  if (mn) return json({ count: await nearbyCount(env.DB, mn[1]), meters: NEARBY_METERS });
   // A JPEG copy of an iPhone (HEIC) photo, made in whichever browser could open it. Only accepted
   // once per photo, and only for HEIC photos, so it can't replace a picture.
   const mj = request.method === 'PUT' && path.match(/^\/api\/photos\/([\w-]+)\/jpeg$/);
@@ -287,6 +291,12 @@ async function handle(request, env) {
     return upload(request, url, env, role);
   }
 
+  // Growing up is now a view on the timeline; old links and bookmarks land there.
+  if (path === '/growing-up' || path === '/growing-up.html') {
+    const to = new URL('/', url);
+    to.search = url.search; to.searchParams.set('grow', '1');
+    return Response.redirect(to.toString(), 302);
+  }
   if (FAMILY_PAGES.has(path)) return env.ASSETS.fetch(new Request(new URL(FAMILY_PAGES.get(path), url), request));
 
   if (ADMIN_PAGES.has(path) || path.startsWith('/api/admin/')) {
@@ -407,6 +417,13 @@ async function listPhotos(url, env) {
   if (url.searchParams.get('album') && !(await addAlbumFilter(env.DB, url.searchParams.get('album'), where, args))) return json({ error: 'Album not found' }, 404);
   // One photo by id (links from the comments page).
   if (url.searchParams.get('id')) { where.push('p.id = ?'); args.push(url.searchParams.get('id')); }
+  // Photos taken near one photo (src/nearby.js), that photo included.
+  let near = null;
+  if (url.searchParams.get('near')) {
+    near = await photoPlace(env.DB, url.searchParams.get('near'));
+    if (!near) where.push('0');
+    else { const n = nearSql(near.lat, near.lon); where.push(n.sql); args.push(...n.args); }
+  }
   // "Surprise me": one photo picked at random (from the search, if there is one).
   const random = url.searchParams.get('random') === '1';
   const pageSize = geo ? MAP_LIMIT : random ? 1 : PAGE_SIZE;
@@ -434,6 +451,7 @@ async function listPhotos(url, env) {
     people: parsed.personIds.map((id) => names[id]).filter(Boolean), tags: parsed.tags, words: parsed.words, manualOnly,
     ranges: parsed.ranges, monthDays: parsed.monthDays, months: parsed.months,
     ages: parsed.ages.map((a) => ({ name: names[a.personId], age: a.age, missingBirthday: !birthdays[a.personId] })),
+    ...(url.searchParams.get('near') ? { near: { found: !!near, meters: NEARBY_METERS } } : {}),
   };
   return json({ photos, nextOffset: !random && results.length > pageSize ? offset + pageSize : null, understood });
 }

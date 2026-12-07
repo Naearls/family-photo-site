@@ -2,6 +2,13 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.07.2",
+      "notes": [
+        "A photo's \"See where this was taken\" link, which jumped to the map and straight back, is now \"See more photos from this location\". It only shows when other photos were taken within about 300 m (1,000 ft), and opens them on the timeline.",
+        "Growing up has moved onto the Timeline: tap the Growing up button next to On this day (tap it again to go back). It's no longer under More, and old links still work."
+      ]
+    },
+    {
       "version": "2026.12.07",
       "notes": [
         "Updates are now your choice: Admin › Updates shows what's new and asks before installing, and can go back to the version before.",

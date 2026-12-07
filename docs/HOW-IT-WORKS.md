@@ -14,7 +14,7 @@ Everything runs in your own Cloudflare account. For a family archive the cost is
 - **Other views** (tabs under the header):
   - **Calendar:** a month at a time; each day shows a photo and how many were taken. Tap a day to see them.
   - **Map:** every photo with a location, as photo pins that bunch together when zoomed out. Map pictures come from OpenStreetMap (no account or key). The search box filters the map too.
-  - **Growing up:** one photo of a person for each year of age (needs their birthday on the admin page), each year, or each month. The site picks a photo where they're on their own; tap any spot to choose a different one.
+  - **Growing up** (the button on the Timeline, next to On this day): one photo of a person for each year of age (needs their birthday on the admin page), each year, or each month. The site picks a photo where they're on their own; tap any spot to choose a different one.
 
 ## How it works
 
@@ -23,7 +23,7 @@ Everything runs in your own Cloudflare account. For a family archive the cost is
 | `src/index.js` | The Worker. Receives email, serves the site, checks the password, and provides the small API. |
 | `src/ingest.js` | Reads an email: finds photo attachments, reads EXIF date and GPS, parses tags and caption. |
 | `src/auth.js` | Family and admin passwords, signed login cookies. |
-| `public/` | The timeline (`index.html`, `app.js`), calendar, map and growing-up pages, the shared photo viewer (`viewer.js`), login page, admin page (`admin.html`, `admin.js`) and the photo review page (`review.html`, `review.js`, with face matching helpers in `faces.js`). Leaflet (map) and face-api are copied into `public/vendor` at build time, so no outside script CDNs are used. |
+| `public/` | The timeline (`index.html`, `app.js`, with its Growing up view in `growing-up.js`), calendar and map pages, the shared photo viewer (`viewer.js`), login page, admin page (`admin.html`, `admin.js`) and the photo review page (`review.html`, `review.js`, with face matching helpers in `faces.js`). Leaflet (map) and face-api are copied into `public/vendor` at build time, so no outside script CDNs are used. |
 | `migrations/` | Database tables. |
 
 **Privacy:** every page requires the password. Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, noimageindex`, and `robots.txt` disallows everything. Faces are matched in the admin's browser, so no photos or faces go to an outside service.

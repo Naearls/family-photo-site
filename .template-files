@@ -52,7 +52,6 @@ public/favicon.svg
 public/fingerprint.js
 public/fixes.html
 public/fixes.js
-public/growing-up.html
 public/growing-up.js
 public/heic.js
 public/index.html
@@ -118,6 +117,7 @@ src/ingest.js
 src/labels.js
 src/links.js
 src/near-dupes.js
+src/nearby.js
 src/passwords.js
 src/photo-edit.js
 src/photo-faces.js
@@ -154,6 +154,7 @@ test/ingest.test.js
 test/labels.test.js
 test/media-range.test.js
 test/near-dupes.test.js
+test/nearby.test.js
 test/passwords.test.js
 test/photo-edit.test.js
 test/photo-faces.test.js
