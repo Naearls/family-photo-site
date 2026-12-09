@@ -9,7 +9,7 @@ import { samplesNear, photoYear } from '../public/face-years.js';
 
 let db;
 const d = (n) => Array.from({ length: 128 }, (_, i) => (i === 0 ? n : i === 1 ? 0.5 : 0));
-const face = (x, n, suggestedId) => ({ box: { x, y: 10, width: 50, height: 50 }, descriptor: d(n), suggestedId });
+const face = (x, n, suggestedId, width = 100) => ({ box: { x, y: 10, width, height: width }, descriptor: d(n), suggestedId });
 const rows = (sql, ...a) => db.raw.prepare(sql).all(...a);
 const person = (id) => {
   const p = rows('SELECT descriptors, sample_years, samples_stale FROM people WHERE id = ?', id)[0];
@@ -184,5 +184,61 @@ describe('matching against faces from around the photo’s year', () => {
     expect(photoYear({ taken_at: '2021-04-02T10:00:00', taken_at_source: 'exif' })).toBe(2021);
     expect(photoYear({ taken_at: '2021-04-02T10:00:00', taken_at_source: 'received' })).toBe(null);
     expect(photoYear(null)).toBe(null);
+  });
+});
+
+describe('telling close faces apart', () => {
+  const kid = (id, name, n) => ({ id, name, descriptors: [d(n)], sample_years: [null] });
+  it('leaves a face unnamed when it is about as close to two people', async () => {
+    const { matchFaces } = await import('../public/faces.js');
+    const people = [kid(1, 'Emma', 0), kid(2, 'Jack', 0.6)];
+    // 0.29 from Emma, 0.31 from Jack: too close to call.
+    expect(matchFaces(people, [d(0.29)])[0]).toBeNull();
+    // 0.1 from Emma, 0.5 from Jack: Emma.
+    expect(matchFaces(people, [d(0.1)])[0].person.name).toBe('Emma');
+    // Someone already on another face of the photo doesn't make it a tie.
+    expect(matchFaces(people, [d(0.29)], null, { taken: [2] })[0].person.name).toBe('Emma');
+  });
+});
+
+describe('faces that don’t teach the site someone’s face', () => {
+  it('leaves out faces too small to compare well and faces set aside, but keeps them marked', async () => {
+    const { markedFaces, setFaceAside } = await import('../src/photo-faces.js');
+    addPhoto('a', '2024-06-01T10:00:00');
+    addPhoto('b', '2024-07-01T10:00:00');
+    addPhoto('c', '2024-08-01T10:00:00');
+    await saveFaces(db, 'a', { width: 4000, height: 3000, faces: [face(0, 1, null, 60)] });
+    await saveFaces(db, 'b', { width: 4000, height: 3000, faces: [face(0, 2)] });
+    await saveFaces(db, 'c', { width: 4000, height: 3000, faces: [face(0, 3)] });
+    for (const id of ['a', 'b', 'c']) await assignFace(db, id, 0, 1);
+    expect((await setFaceAside(db, 'c', 0, true)).ok).toBe(true);
+    await refreshStaleSamples(db);
+    expect(person(1).list).toEqual([2]);
+    const { faces } = await markedFaces(db, 1);
+    expect(faces.map((f) => [f.photo_id, f.used, f.no_sample])).toEqual([['c', false, true], ['b', true, false], ['a', false, false]]);
+    await setFaceAside(db, 'c', 0, false);
+    await refreshStaleSamples(db);
+    expect(person(1).list.sort()).toEqual([2, 3]);
+  });
+});
+
+describe('turning face recognition back on', () => {
+  it('unmarks their faces that lost their data, and a closer look gives the face its data back', async () => {
+    const { addFaces, getFaces } = await import('../src/photo-faces.js');
+    addPhoto('a', '2024-06-01T10:00:00');
+    await saveFaces(db, 'a', { width: 800, height: 600, faces: [face(0, 1), face(300, 2)] });
+    await assignFace(db, 'a', 0, 1);
+    await db.batch(setNoFacesStatements(db, 1, true));
+    expect(rows("SELECT person_id, descriptor FROM photo_faces WHERE photo_id = 'a' AND idx = 0")).toEqual([{ person_id: 1, descriptor: '[]' }]);
+    await db.batch(setNoFacesStatements(db, 1, false));
+    let scan = await getFaces(db, 'a');
+    expect(scan.faces.map((f) => [f.person_id, f.no_data])).toEqual([[null, true], [null, false]]);
+    // The face picker looks again: the same face, found again, fills in the blank one rather than adding a box.
+    scan = await addFaces(db, 'a', { width: 800, height: 600, faces: [face(2, 5)] });
+    expect(scan.faces.map((f) => f.no_data)).toEqual([false, false]);
+    expect(JSON.parse(rows("SELECT descriptor FROM photo_faces WHERE photo_id = 'a' AND idx = 0")[0].descriptor)[0]).toBe(5);
+    await assignFace(db, 'a', 0, 1);
+    await refreshStaleSamples(db);
+    expect(person(1).list).toEqual([5]);
   });
 });

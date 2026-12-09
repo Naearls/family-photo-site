@@ -174,17 +174,26 @@ const PETS_SQL = 'SELECT pp.photo_id FROM people pe CROSS JOIN photo_people pp O
  * `exact` turns off similar words: a tag must be that tag, a word that whole word.
  * `knownTags` (every tag on the site) lets similar words find tags like "hugging" for "hugs".
  */
-export function buildWhere(parsed, { mode = 'all', birthdays = {}, manualOnly = false, exact = false, knownTags = [] } = {}) {
+export function buildWhere(parsed, { mode = 'all', birthdays = {}, manualOnly = false, exact = false, knownTags = [], guessesToo = false } = {}) {
   const where = [], args = [];
   const { personIds, ranges, monthDays, months, ages, tags, words } = parsed;
 
-  if (personIds.length) {
-    if (mode === 'any' || personIds.length === 1) {
-      where.push(`p.id IN (SELECT photo_id FROM photo_people WHERE person_id IN (${personIds.map(() => '?').join(',')}))`);
-      args.push(...personIds);
-    } else {
-      for (const id of personIds) { where.push('p.id IN (SELECT photo_id FROM photo_people WHERE person_id = ?)'); args.push(id); }
+  // Photos with these people. With guessesToo (the Review page), also photos where a face or pet has been
+  // marked as them or guessed to be them but nobody has approved it yet. Each part reads its own index.
+  const withPeople = (ids) => {
+    const marks = ids.map(() => '?').join(',');
+    const parts = [`SELECT photo_id FROM photo_people WHERE person_id IN (${marks})`];
+    if (guessesToo) {
+      for (const table of ['photo_faces', 'photo_pets']) {
+        parts.push(`SELECT photo_id FROM ${table} WHERE person_id IN (${marks})`, `SELECT photo_id FROM ${table} WHERE suggested_id IN (${marks})`);
+      }
     }
+    where.push(`p.id IN (${parts.join(' UNION ')})`);
+    for (let i = 0; i < parts.length; i++) args.push(...ids);
+  };
+  if (personIds.length) {
+    if (mode === 'any' || personIds.length === 1) withPeople(personIds);
+    else for (const id of personIds) withPeople([id]);
   }
   if (ranges.length) {
     where.push(`(${ranges.map(() => '(p.taken_at >= ? AND p.taken_at < ?)').join(' OR ')})`);

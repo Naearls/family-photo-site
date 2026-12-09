@@ -4,6 +4,11 @@ import { samplesNear } from './face-years.js';
 export { photoYear } from './face-years.js';
 
 export const MATCH_THRESHOLD = 0.5; // lower = stricter. 0.5 works well for a small family list.
+// A face about as close to two people is left for a person to name rather than guessed: children's faces
+// (cousins, siblings) are often within a few hundredths of each other, and a wrong guess that gets approved
+// teaches the site the wrong face. On the family's own samples this left about a quarter of faces unnamed
+// but cut wrong guesses by more than half.
+export const TIE_MARGIN = 0.03;
 export const THUMB_MAX = 800;
 
 export let faceapi = null;
@@ -59,16 +64,20 @@ export async function detect(img, { minConfidence = 0.5 } = {}) {
  * was taken (photoYear): each person's faces from around then are used when there are enough of them.
  */
 export function bestMatch(people, descriptor, year = null) {
-  if (!faceapi) return null;
-  let best = null;
-  for (const p of people) {
-    if (p.pet) continue; // pets are matched by public/pets.js
-    for (const d of samplesNear(p, year)) {
-      const dist = faceapi.euclideanDistance(descriptor, d);
-      if (dist < MATCH_THRESHOLD && (!best || dist < best.dist)) best = { person: p, dist };
-    }
-  }
-  return best;
+  return matchFaces(people, [descriptor], year)[0];
+}
+
+/** How far a face is from a person: their closest sample from around the photo's year. */
+function distanceTo(person, descriptor, year) {
+  let dist = Infinity;
+  for (const d of samplesNear(person, year)) dist = Math.min(dist, euclid(descriptor, d));
+  return dist;
+}
+
+function euclid(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += (a[i] - b[i]) ** 2;
+  return Math.sqrt(sum);
 }
 
 /**
@@ -76,20 +85,22 @@ export function bestMatch(people, descriptor, year = null) {
  * `taken` lists people already marked on a face of this photo, and `skip[i]` is true for faces already
  * marked (both are left as they are). The closest face-and-person pair wins first, so when two faces both
  * look most like the same person, the closer one gets them and the other gets its next-best match (or nobody).
- * Returns one { person, dist } or null per face.
+ * A face nearly as close to two people (TIE_MARGIN) gets nobody. Returns one { person, dist } or null per face.
  */
 export function matchFaces(people, descriptors, year = null, { taken = [], skip = [] } = {}) {
   const out = descriptors.map(() => null);
-  if (!faceapi) return out;
   const pairs = [];
   descriptors.forEach((descriptor, i) => {
     if (skip[i] || !descriptor?.length) return;
+    const near = [];
     for (const p of people) {
       if (p.pet || taken.includes(p.id)) continue; // pets are matched by public/pets.js
-      let dist = Infinity;
-      for (const d of samplesNear(p, year)) dist = Math.min(dist, faceapi.euclideanDistance(descriptor, d));
-      if (dist < MATCH_THRESHOLD) pairs.push({ i, person: p, dist });
+      const dist = distanceTo(p, descriptor, year);
+      if (dist < MATCH_THRESHOLD) near.push({ i, person: p, dist });
     }
+    near.sort((a, b) => a.dist - b.dist);
+    if (near.length > 1 && near[1].dist - near[0].dist < TIE_MARGIN) return; // too close to call
+    pairs.push(...near);
   });
   return assignPairs(pairs, out, (a, b) => a.dist - b.dist);
 }

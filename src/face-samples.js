@@ -1,6 +1,7 @@
 // Which faces each person's new photos are compared with (people.descriptors, with people.sample_years).
 // The list is rebuilt from every face marked as them (by hand, a guess confirmed when a photo was approved,
-// or the only face on an approved photo of only them) plus samples added from files (face_extra_samples).
+// or the only face on an approved photo of only them) plus samples added from files (face_extra_samples),
+// leaving out faces too small to compare well and ones set aside on the People page (usableSample).
 // Up to PER_YEAR faces are kept for each year the photos were taken, spread through the year, so children
 // are recognized at every age; the matcher (public/face-years.js) compares with faces from near the photo's year.
 // Anything that changes a person's marks sets people.samples_stale; the list is rebuilt the next time the
@@ -8,9 +9,14 @@
 import { NEEDS_DATE_SOURCES } from '../public/date-input.js';
 
 export const SAMPLE_LIMITS = {
-  face: { items: 'photo_faces', dims: 128, perYear: 8, max: 120, extras: 40, pet: 0 },
-  pet: { items: 'photo_pets', dims: 1280, perYear: 4, max: 20, extras: 20, pet: 1 },
+  face: { items: 'photo_faces', dims: 128, perYear: 8, max: 120, extras: 40, pet: 0, minSize: 80 },
+  pet: { items: 'photo_pets', dims: 1280, perYear: 4, max: 20, extras: 20, pet: 1, minSize: 0 },
 };
+// A face narrower than minSize pixels in the photo is too blurry to compare well once it's scaled up, and
+// such faces end up looking "close enough" to any child. They stay marked but aren't used as samples.
+// Faces an admin set aside on the People page (no_sample) aren't used either.
+export const usableSample = (L, alias = 'f') => `${alias}.no_sample = 0 AND ${alias}.descriptor <> '[]'${L.minSize
+  ? ` AND COALESCE(json_extract(${alias}.box, '$.width'), 0) >= ${L.minSize}` : ''}`;
 const DATED = `p.taken_at_source NOT IN (${NEEDS_DATE_SOURCES.map((s) => `'${s}'`).join(', ')})`;
 const same = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
 
@@ -50,7 +56,7 @@ export async function refreshSamples(db, person) {
   // Up to perYear marked faces a year, spread evenly through it (NTILE), newest years first.
   const { results: marks } = await db.prepare(`WITH s AS (
       SELECT f.descriptor, p.taken_at, CASE WHEN ${DATED} THEN CAST(substr(p.taken_at, 1, 4) AS INTEGER) END AS yr
-      FROM ${L.items} f JOIN photos p ON p.id = f.photo_id WHERE f.person_id = ?1 AND f.descriptor <> '[]'),
+      FROM ${L.items} f JOIN photos p ON p.id = f.photo_id WHERE f.person_id = ?1 AND ${usableSample(L)}),
     t AS (SELECT *, NTILE(?2) OVER (PARTITION BY yr ORDER BY taken_at) AS tile FROM s),
     r AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY yr, tile ORDER BY taken_at) AS rn FROM t)
     SELECT descriptor, yr FROM r WHERE rn = 1 ORDER BY yr IS NULL, yr DESC, taken_at DESC LIMIT ?3`).bind(person.id, L.perYear, L.max).all();

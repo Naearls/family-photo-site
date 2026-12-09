@@ -240,6 +240,8 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .type-label { color: var(--muted); font-size: 0.9em; margin-right: 2px; }
 @media (max-width: 700px) { .type-filter { order: -1; padding: 10px 16px 0; } }
 body.growing .type-filter { display: none !important; }
+.type-filter.off { display: none; }
+.type-filter.review-types { order: 0; margin-left: 0; padding: 0; justify-content: flex-start; }
 .search-box { position: relative; }
 .search-box input { width: 100%; font-size: 1.05rem; padding: 0.7em 0.9em; border-radius: 12px; }
 .suggest {
@@ -561,6 +563,13 @@ dialog.picker .close { background: var(--chip); color: var(--text); }
 .pk-photo { background: #000; border-radius: 10px; display: grid; place-items: center; overflow: hidden; }
 .pk-photo img { display: block; max-width: 100%; max-height: 70vh; }
 @media (max-width: 760px) { dialog.picker { height: 100vh; border-radius: 0; } }
+/* People page: every face marked as someone, to set aside or take off the ones teaching the site the wrong face. */
+.sv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.sv-face { display: grid; gap: 3px; align-content: start; font-size: 0.8em; }
+.sv-face canvas { width: 100%; aspect-ratio: 1; border-radius: 8px; background: var(--chip); }
+.sv-face.off canvas { opacity: 0.4; }
+.sv-face .sv-why { color: var(--muted); min-height: 1.2em; }
+.sv-face button { font-size: 0.95em; padding: 3px 6px; }
 .pk-head { grid-column: 1 / -1; margin: 10px 0 2px; font-size: 0.95em; color: var(--muted); }
 .tag-suggest { position: fixed; top: auto; right: auto; z-index: 60; max-height: 40vh; overflow: auto; }
 .tag-suggest li.active { background: var(--chip); }

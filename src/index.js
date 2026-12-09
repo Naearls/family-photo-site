@@ -7,7 +7,7 @@ import { confirmationText, buildReplyMime } from './reply.js';
 import { bulkEdit, REVIEWED_NOW } from './bulk.js';
 import { moveToTrash, purgeTrash, trashRoutes, TRASH_DAYS } from './trash.js';
 import { refreshStaleSamples, staleStatement } from './face-samples.js';
-import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, unscanned, confirmSuggestedStatements, dropGuessesStatements, forgetPersonFacesStatements, setPetStatements, setNoFacesStatements, fixRepeatedFaces, KINDS } from './photo-faces.js';
+import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, unscanned, confirmSuggestedStatements, dropGuessesStatements, forgetPersonFacesStatements, setPetStatements, setNoFacesStatements, fixRepeatedFaces, markedFaces, setFaceAside, KINDS } from './photo-faces.js';
 import { editPhoto, viewerPhoto } from './photo-edit.js';
 import { datesAdminRoutes, uploadDates } from './dates.js';
 import { dateFromStored, redatePhotos } from './redate.js';
@@ -529,6 +529,24 @@ async function listPhotos(url, env) {
 }
 
 /**
+ * The Review page's search (?q=): the same words as the timeline's search box, read from the search index,
+ * except that a person also finds photos where a face is guessed or marked as them but not yet approved.
+ * Returns an SQL condition on `photos` (unaliased) and its arguments, or null with no search.
+ */
+async function reviewSearch(url, env) {
+  const text = (url.searchParams.get('q') || '').trim().slice(0, 200);
+  if (!text) return null;
+  const [peopleRows, tagRows] = await Promise.all([
+    env.DB.prepare('SELECT id, name, birthday FROM people').all().then((r) => r.results), allTags(env)]);
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('today') || '') ? url.searchParams.get('today') : new Date().toISOString().slice(0, 10);
+  const parsed = parseQuery(text, { people: peopleRows, tags: tagRows, today });
+  const birthdays = Object.fromEntries(peopleRows.filter((p) => p.birthday).map((p) => [p.id, p.birthday]));
+  const { where, args } = buildWhere(parsed, { birthdays, knownTags: tagRows, guessesToo: true, exact: url.searchParams.get('exact') === '1' });
+  if (!where.length) return null;
+  return { sql: `photos.id IN (SELECT p.id FROM photos p WHERE ${where.join(' AND ')})`, args };
+}
+
+/**
  * A photo picked at random without reading every photo: a random row number, then the first photo at or
  * after it (or before it, past the end). Photos after a gap left by a deleted one come up a little more often.
  */
@@ -636,8 +654,14 @@ async function admin(request, url, env, role = 'admin') {
   // whether or not it has been reviewed yet.
   if (path === '/pending' && method === 'GET') {
     const batch = url.searchParams.get('batch');
-    const where = batch ? 'batch_id = ?' : 'faces_processed = 0';
+    let where = batch ? 'batch_id = ?' : 'faces_processed = 0';
     const args = batch ? [String(batch).slice(0, 64)] : [];
+    // Review's "Show: Photos / Videos / PDFs": only that kind (indexed, migrations/0035_review_media_kind.sql).
+    const kind = mediaKindParam(url.searchParams.get('type'));
+    if (kind) { where += ` AND ${mediaKindSql('photos')} = ?`; args.push(kind); }
+    // Review's search box: people (their faces guessed or marked too), tags, words and dates.
+    const search = await reviewSearch(url, env);
+    if (search) { where += ` AND ${search.sql}`; args.push(...search.args); }
     const { total } = await env.DB.prepare(`SELECT COUNT(*) AS total FROM photos WHERE ${where}`).bind(...args).first();
     if (url.searchParams.get('count')) return json({ total });
     const { results } = await env.DB.prepare(
@@ -647,9 +671,12 @@ async function admin(request, url, env, role = 'admin') {
 
   // Photos approved most recently (Review's "Recently approved"), newest first, so one can be reopened and fixed.
   if (path === '/reviewed' && method === 'GET') {
+    const kind = mediaKindParam(url.searchParams.get('type'));
+    const search = await reviewSearch(url, env);
     const { results } = await env.DB.prepare(
       `SELECT ${PENDING_COLUMNS}, reviewed_at FROM photos WHERE reviewed_at IS NOT NULL AND faces_processed = 1
-        ORDER BY reviewed_at DESC, id DESC LIMIT ?`).bind(RECENTLY_REVIEWED).all();
+        ${kind ? `AND ${mediaKindSql('photos')} = ?` : ''} ${search ? `AND ${search.sql}` : ''}
+        ORDER BY reviewed_at DESC, id DESC LIMIT ?`).bind(...(kind ? [kind] : []), ...(search?.args || []), RECENTLY_REVIEWED).all();
     return json({ photos: results.map(pendingRow) });
   }
 
@@ -722,6 +749,14 @@ async function admin(request, url, env, role = 'admin') {
     const result = await unmarkFace(env.DB, m[1], Number(m[3]), what(m[2]));
     return json(result, result.error ? 404 : 200);
   }
+  // Set a marked face aside so it stops teaching the site that person's face (or use it again).
+  if ((m = path.match(/^\/photos\/([\w-]+)\/(faces|pets)\/(\d+)\/aside$/)) && method === 'PUT') {
+    const { aside } = await request.json();
+    const result = await setFaceAside(env.DB, m[1], Number(m[3]), !!aside, what(m[2]));
+    return json(result, result.error ? 404 : 200);
+  }
+  // Every face marked as a person, to check which ones teach the site their face (People page).
+  if ((m = path.match(/^\/people\/(\d+)\/(faces|pets)$/)) && method === 'GET') return json(await markedFaces(env.DB, Number(m[1]), what(m[2])));
   if ((m = path.match(/^\/(face|pet)-candidates$/)) && method === 'GET') {
     const kind = url.searchParams.get('kind') === 'others' ? 'others' : 'tagged';
     return json(await faceCandidates(env.DB, Number(url.searchParams.get('person')), kind, Math.max(0, Number(url.searchParams.get('offset')) || 0), m[1]));

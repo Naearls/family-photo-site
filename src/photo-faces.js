@@ -1,7 +1,7 @@
 // Faces found in each photo and who they've been marked as. Face detection runs in the admin's
 // browser; this stores the results so the face picker can show only photos with faces left to mark.
 
-import { staleStatement, learnOnApproveStatements } from './face-samples.js';
+import { staleStatement, stalePhotoStatement, learnOnApproveStatements, usableSample, SAMPLE_LIMITS } from './face-samples.js';
 
 const PAGE = 60;
 const round = (n) => Math.round(n * 1e5) / 1e5;
@@ -60,7 +60,7 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
   const faces = (Array.isArray(body.faces) ? body.faces : []).slice(0, 60).map((f) => cleanFace(f, K.dims));
   if (faces.some((f) => !f)) return { error: 'Bad face data' };
   const sx = scan.width / width, sy = scan.height / height;
-  const { results } = await db.prepare(`SELECT idx, box, person_id, suggested_id FROM ${K.items} WHERE photo_id = ?`).bind(photoId).all();
+  const { results } = await db.prepare(`SELECT idx, box, person_id, suggested_id, descriptor = '[]' AS blank FROM ${K.items} WHERE photo_id = ?`).bind(photoId).all();
   const boxes = results.map((r) => JSON.parse(r.box));
   // Someone already on a face here isn't guessed for a newly found one too.
   const onPhoto = new Set(results.flatMap((r) => [r.person_id, r.suggested_id]).filter((x) => x != null));
@@ -70,11 +70,21 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
   const stmts = [];
   for (const f of faces) {
     const box = { x: f.box.x * sx, y: f.box.y * sy, width: f.box.width * sx, height: f.box.height * sy };
+    // A stored face with no face data (its data was wiped when face recognition was off for the person
+    // marked on it) gets this face's data back, so it can be used again.
+    const blank = results.findIndex((r, i) => r.blank && !r.filled && overlap(boxes[i], box) > 0.3);
+    if (blank >= 0) {
+      results[blank].filled = true;
+      stmts.push(db.prepare(`UPDATE ${K.items} SET descriptor = ? WHERE photo_id = ? AND idx = ? AND descriptor = '[]'`)
+        .bind(JSON.stringify(f.descriptor), photoId, results[blank].idx));
+      continue;
+    }
     if (boxes.some((b) => overlap(b, box) > 0.3)) continue;
     boxes.push(box);
     stmts.push(db.prepare(`INSERT INTO ${K.items} (photo_id, idx, box, descriptor, suggested_id)
       VALUES (?, ?, ?, ?, (SELECT id FROM people WHERE id = ? AND pet = ${K.pet} AND no_faces = 0))`).bind(photoId, next++, JSON.stringify(box), JSON.stringify(f.descriptor), f.suggested));
   }
+  if (results.some((r) => r.filled)) stmts.push(stalePhotoStatement(db, photoId));
   if (stmts.length) {
     stmts.push(db.prepare(`UPDATE ${K.scans} SET face_count = (SELECT COUNT(*) FROM ${K.items} WHERE photo_id = ?1) WHERE photo_id = ?1`).bind(photoId));
     await db.batch(stmts);
@@ -147,9 +157,9 @@ export async function getFaces(db, photoId, kind = 'face') {
   const K = kindOf(kind);
   const scan = await db.prepare(`SELECT width, height FROM ${K.scans} WHERE photo_id = ?`).bind(photoId).first();
   if (!scan) return { scanned: false, faces: [] };
-  const { results } = await db.prepare(`SELECT f.idx, f.box, f.person_id, pe.name AS person_name
+  const { results } = await db.prepare(`SELECT f.idx, f.box, f.person_id, pe.name AS person_name, f.descriptor = '[]' AS no_data
     FROM ${K.items} f LEFT JOIN people pe ON pe.id = f.person_id WHERE f.photo_id = ? ORDER BY f.idx`).bind(photoId).all();
-  return { scanned: true, width: scan.width, height: scan.height, faces: results.map((r) => ({ ...r, box: JSON.parse(r.box) })) };
+  return { scanned: true, width: scan.width, height: scan.height, faces: results.map((r) => ({ ...r, box: JSON.parse(r.box), no_data: !!r.no_data })) };
 }
 
 /** True when two face descriptors are the same face data (stored ones are rounded, see cleanFace). */
@@ -359,7 +369,8 @@ export const setPetStatements = (db, personId, pet) => [
  * Statements that turn face recognition off (or back on) for someone. Turning it off forgets everything the
  * site learned about their face: their samples, which photos those came from, the face data of every face
  * marked as them (the boxes stay, so those faces aren't offered again), and any matcher guesses of them.
- * Their photo tags stay. Turning it back on starts with no samples.
+ * Their photo tags stay. Turning it back on starts with no samples, and their faces that lost their data are
+ * unmarked so the face picker offers those photos again.
  */
 export const setNoFacesStatements = (db, personId, off) => (off ? [
   db.prepare("UPDATE people SET no_faces = 1, descriptors = '[]', sample_years = '[]' WHERE id = ?").bind(personId),
@@ -369,7 +380,12 @@ export const setNoFacesStatements = (db, personId, off) => (off ? [
     db.prepare(`UPDATE ${t} SET descriptor = '[]' WHERE person_id = ?`).bind(personId),
     db.prepare(`UPDATE ${t} SET suggested_id = NULL WHERE suggested_id = ?`).bind(personId),
   ]),
-] : [db.prepare('UPDATE people SET no_faces = 0, samples_stale = 1 WHERE id = ?').bind(personId)]);
+] : [
+  db.prepare('UPDATE people SET no_faces = 0, samples_stale = 1 WHERE id = ?').bind(personId),
+  // Their faces lost their face data when it was turned off. Unmarked, those photos are offered again in the
+  // face picker, which looks at the face again and stores its data (addFaces). Their photo tags stay.
+  ...['photo_faces', 'photo_pets'].map((t) => db.prepare(`UPDATE ${t} SET person_id = NULL WHERE person_id = ? AND descriptor = '[]'`).bind(personId)),
+]);
 
 /**
  * One-time tidy-up (run from the hourly job until done): photos where the same person was guessed or
@@ -403,4 +419,33 @@ export async function fixRepeatedFaces(db) {
     }
   }
   return changed;
+}
+
+/**
+ * Every face (or pet) marked as a person, newest photo first, for checking which ones teach the site their face.
+ * `used` is false for ones that aren't samples: too small, set aside, or with no face data.
+ */
+export async function markedFaces(db, personId, kind = 'face') {
+  const K = kindOf(kind);
+  const L = SAMPLE_LIMITS[kind === 'pet' ? 'pet' : 'face'];
+  const { results } = await db.prepare(`SELECT f.photo_id, f.idx, f.box, f.no_sample, ${usableSample(L)} AS used,
+      s.width, s.height, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.taken_at_source
+    FROM ${K.items} f JOIN ${K.scans} s ON s.photo_id = f.photo_id JOIN photos p ON p.id = f.photo_id
+    WHERE f.person_id = ? ORDER BY p.taken_at DESC, f.photo_id LIMIT 500`).bind(personId).all();
+  return { faces: results.map((r) => ({ ...r, box: JSON.parse(r.box), used: !!r.used, no_sample: !!r.no_sample })) };
+}
+
+/**
+ * Sets a marked face aside (or back): it stays marked as its person, so it isn't offered again, but it doesn't
+ * teach the site their face. For blurry faces, the back of a head and the like.
+ */
+export async function setFaceAside(db, photoId, idx, aside, kind = 'face') {
+  const K = kindOf(kind);
+  const face = await db.prepare(`SELECT person_id FROM ${K.items} WHERE photo_id = ? AND idx = ?`).bind(photoId, idx).first();
+  if (!face) return { error: 'Not found' };
+  await db.batch([
+    db.prepare(`UPDATE ${K.items} SET no_sample = ? WHERE photo_id = ? AND idx = ?`).bind(aside ? 1 : 0, photoId, idx),
+    ...(face.person_id ? [staleStatement(db, face.person_id)] : []),
+  ]);
+  return { ok: true };
 }

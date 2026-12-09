@@ -28,7 +28,7 @@ beforeEach(() => {
     INSERT INTO growing_picks VALUES (1, '2024', 'a');
     INSERT INTO face_sample_photos (person_id, photo_id) VALUES (2, 'a');
     INSERT INTO face_scans (photo_id, width, height, face_count) VALUES ('a', 100, 100, 1);
-    INSERT INTO photo_faces VALUES ('a', 0, '{}', '[1]', 2, NULL);
+    INSERT INTO photo_faces (photo_id, idx, box, descriptor, person_id, suggested_id) VALUES ('a', 0, '{}', '[1]', 2, NULL);
     INSERT INTO hearts (photo_id, name) VALUES ('a', 'Grandma');
     INSERT INTO comments (photo_id, name, body) VALUES ('a', 'Grandma', 'Lovely'), ('b', 'Grandpa', 'Fun');
     INSERT INTO suggestions (photo_id, name, changes) VALUES ('a', 'Grandma', '{"caption":"Lake"}');

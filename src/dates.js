@@ -1,6 +1,7 @@
 // Photos nobody knows the date of, and setting dates (one photo, many, or just a month or year).
 import { stalePhotoStatement } from './face-samples.js';
 import { parseDateInput, NEEDS_DATE_SOURCES } from '../public/date-input.js';
+import { mediaKindParam, mediaKindSql } from './media-kind.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 export const NEEDS_DATE_SQL = `taken_at_source IN (${NEEDS_DATE_SOURCES.map((s) => `'${s}'`).join(', ')})`;
@@ -38,15 +39,20 @@ async function setDates(db, body, opts) {
 /** Admin routes under /api/admin. Returns null when the path isn't one of these. */
 export async function datesAdminRoutes(request, path, env) {
   if (path === '/undated' && request.method === 'GET') {
-    if (new URL(request.url).searchParams.get('count') === '1') {
-      return json({ total: (await env.DB.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${NEEDS_DATE_SQL}`).first()).n });
+    const params = new URL(request.url).searchParams;
+    // Review's "Show: Photos / Videos / PDFs" (src/media-kind.js).
+    const kind = mediaKindParam(params.get('type'));
+    const where = kind ? `${NEEDS_DATE_SQL} AND ${mediaKindSql('photos')} = ?` : NEEDS_DATE_SQL;
+    const args = kind ? [kind] : [];
+    if (params.get('count') === '1') {
+      return json({ total: (await env.DB.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${where}`).bind(...args).first()).n });
     }
     const [rows, total] = await env.DB.batch([
       env.DB.prepare(`SELECT id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender,
           (SELECT json_group_array(tag) FROM tags WHERE photo_id = photos.id) AS tags,
           (SELECT json_group_array(person_id) FROM photo_people WHERE photo_id = photos.id) AS person_ids
-        FROM photos WHERE ${NEEDS_DATE_SQL} ORDER BY created_at DESC LIMIT ${LIMIT}`),
-      env.DB.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${NEEDS_DATE_SQL}`),
+        FROM photos WHERE ${where} ORDER BY created_at DESC LIMIT ${LIMIT}`).bind(...args),
+      env.DB.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${where}`).bind(...args),
     ]);
     return json({
       total: total.results[0].n,

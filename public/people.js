@@ -4,6 +4,8 @@ import { loadModels, loadImage, detect, drawBoxes, matchFaces, photoYear } from 
 import { loadPetModels, detectPets, matchPets } from './pets.js';
 import { clickableFaces } from './face-pick.js';
 import { convertPhoto, isHeic, showHeicFallback } from './heic.js';
+import { closeOnBackdrop } from './dialog-close.js';
+import { NEEDS_DATE_SOURCES as NEEDS_DATE } from './date-input.js';
 
 const $ = (id) => document.getElementById(id);
 let people = [];
@@ -111,7 +113,9 @@ function personRow(p) {
     const file = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
     upload.append(file);
     file.addEventListener('change', () => addSamples(p, file.files, count));
-    bottom.append(count, pick, upload);
+    const saved = Object.assign(document.createElement('button'), { type: 'button', className: 'small secondary', textContent: p.pet ? 'See marked' : 'See saved faces' });
+    saved.addEventListener('click', () => openSaved(p));
+    bottom.append(count, pick, upload, saved);
   }
   bottom.append(bdLabel, goneLabel, del);
   li.append(top, bottom);
@@ -346,6 +350,89 @@ $('pk-tagged-more').addEventListener('click', () => loadCandidates('tagged', pic
 $('pk-others-more').addEventListener('click', () => loadCandidates('others', picker.gen));
 $('pk-close').addEventListener('click', () => $('picker').close());
 $('picker').addEventListener('close', () => { picker.gen++; if (picker.added) refresh(); });
+
+// ---- Checking the faces that teach the site someone's face ---------------------------
+// Every face marked as the person, cut out of its photo. A wrong one (someone else) or a poor one (blurry,
+// turned away, the back of a head) makes the site guess them for other people's faces, so each can be set
+// aside (stays marked, isn't used for matching) or taken off them. Faces too small to compare well aren't used.
+const saved = { person: null, gen: 0, changed: false };
+
+async function openSaved(person) {
+  const g = ++saved.gen;
+  const K = kindOf(person);
+  Object.assign(saved, { person, changed: false });
+  const n = person.name;
+  $('sv-title').textContent = person.pet ? `${n}: marked photos` : `${n}’s saved faces`;
+  $('sv-help').textContent = person.pet
+    ? `Each one marked as ${n}. Set aside any that are blurry or not really ${n}.`
+    : `Every face marked as ${n}, newest first. The site compares new photos with these. If one isn’t ${n}, tap “Not ${n}”. If it is ${n} but blurry, turned away or the back of the head, tap “Don’t use”: it stays marked but won’t be used to recognize ${n}.`;
+  $('sv-grid').replaceChildren();
+  $('sv-note').textContent = 'Loading…';
+  $('saved').showModal();
+  let faces;
+  try { ({ faces } = await api(`/api/admin/people/${person.id}/${K.api}`)); } catch (err) { $('sv-note').textContent = err.message; return; }
+  if (g !== saved.gen) return;
+  const used = faces.filter((f) => f.used).length;
+  $('sv-note').textContent = !faces.length ? `Nothing marked as ${n} yet. Use “Pick from site photos”.`
+    : `${plural(faces.length, K.thing === 'face' ? 'face' : 'one')} marked, ${used} used for recognizing ${n}.`;
+  $('sv-grid').replaceChildren(...faces.map((f) => savedTile(f, person, K, g)));
+}
+
+function savedTile(f, person, K, g) {
+  const tile = Object.assign(document.createElement('div'), { className: 'sv-face' });
+  const canvas = document.createElement('canvas');
+  canvas.width = 160; canvas.height = 160;
+  const when = Object.assign(document.createElement('span'), { textContent: NEEDS_DATE.includes(f.taken_at_source) ? 'No date' : f.taken_at.slice(0, 7) });
+  const why = Object.assign(document.createElement('span'), { className: 'sv-why' });
+  const aside = Object.assign(document.createElement('button'), { type: 'button', className: 'small secondary' });
+  const not = Object.assign(document.createElement('button'), { type: 'button', className: 'link danger', textContent: `Not ${person.name}` });
+  const show = () => {
+    tile.classList.toggle('off', !f.used);
+    why.textContent = f.no_sample ? 'Not used (set aside)' : f.used ? '' : f.box.width < 80 && !person.pet ? 'Not used (too small)' : 'Not used';
+    aside.textContent = f.no_sample ? 'Use again' : 'Don’t use';
+    aside.hidden = !f.used && !f.no_sample; // too small: nothing to switch
+  };
+  show();
+  aside.addEventListener('click', async () => {
+    aside.disabled = true;
+    try {
+      await post(`/api/admin/photos/${f.photo_id}/${K.api}/${f.idx}/aside`, { aside: !f.no_sample }, 'PUT');
+      f.no_sample = !f.no_sample;
+      f.used = !f.no_sample && (person.pet || f.box.width >= 80);
+      saved.changed = true;
+      show();
+    } catch (err) { alert(err.message); }
+    aside.disabled = false;
+  });
+  not.addEventListener('click', async () => {
+    if (!confirm(`Take this ${K.thing === 'face' ? 'face' : 'one'} off ${person.name}? It goes back to unmarked, and the photo is untagged from ${person.name} unless another face on it is marked as them.`)) return;
+    try {
+      await api(`/api/admin/photos/${f.photo_id}/${K.api}/${f.idx}/assign`, { method: 'DELETE' });
+      saved.changed = true;
+      tile.remove();
+    } catch (err) { alert(err.message); }
+  });
+  const link = Object.assign(document.createElement('a'), { href: media(f.r2_key), target: '_blank', rel: 'noopener', className: 'muted', textContent: 'See whole photo' });
+  tile.append(canvas, when, why, aside, not, link);
+  drawCrop(canvas, f, g);
+  return tile;
+}
+
+/** Draws the face, with a little room around it, cut out of the photo's thumbnail (or the photo). */
+async function drawCrop(canvas, f, g) {
+  let img;
+  try { img = await loadImage(media(f.thumb_key || f.r2_key)); } catch { return; } // e.g. an iPhone photo with no thumbnail yet
+  if (g !== saved.gen) return;
+  const sx = img.naturalWidth / f.width, sy = img.naturalHeight / f.height;
+  const side = Math.max(f.box.width, f.box.height) * 1.5;
+  const cx = f.box.x + f.box.width / 2, cy = f.box.y + f.box.height / 2;
+  canvas.getContext('2d').drawImage(img, (cx - side / 2) * sx, (cy - side / 2) * sy, side * sx, side * sy, 0, 0, canvas.width, canvas.height);
+  img.src = '';
+}
+
+$('sv-close').addEventListener('click', () => $('saved').close());
+closeOnBackdrop($('saved'));
+$('saved').addEventListener('close', () => { saved.gen++; if (saved.changed) refresh(); });
 
 $('add-person').addEventListener('submit', async (e) => {
   e.preventDefault();

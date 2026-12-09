@@ -61,6 +61,18 @@ let isAdmin = false;          // only the admin teaches face recognition (tappin
 /** Modes where faces are matched in the background and saving also approves. */
 const reviewing = () => mode === 'review' || mode === 'batch';
 let items = [];               // { p, personIds, tags, matches, faces, size, state, el }
+let kind = '';              // "Show": '' for everything, or 'photo', 'video' or 'pdf' (src/media-kind.js)
+/** The Show choice for a request: `?type=video` (or `&type=…` after other parameters), or nothing. */
+const kindQ = (sep = '?') => (kind ? `${sep}type=${kind}` : '');
+/** Needs review and Recently approved: the Show choice and the search box, as `?type=…&q=…` (or nothing). */
+const listQ = () => {
+  const u = new URLSearchParams();
+  if (kind) u.set('type', kind);
+  const text = $('q').value.trim();
+  if (text) { u.set('q', text); u.set('today', localToday()); }
+  return u.toString() ? `?${u}` : '';
+};
+const SEARCH_MODES = ['review', 'reviewed', 'all'];
 let total = 0;                // photos waiting for review in all
 let undatedTotal = 0;         // photos nobody knows the date of
 let nextOffset = null;        // paging for "All photos"
@@ -103,20 +115,20 @@ async function load({ append = false } = {}) {
   let fresh;
   try {
     if (mode === 'batch') {
-      fresh = (await api(`/api/admin/pending?batch=${encodeURIComponent(batch)}`)).photos;
+      fresh = (await api(`/api/admin/pending?batch=${encodeURIComponent(batch)}${kindQ('&')}`)).photos;
     } else if (mode === 'review') {
-      const data = await api('/api/admin/pending');
+      const data = await api(`/api/admin/pending${listQ()}`);
       total = data.total;
       fresh = data.photos;
     } else if (mode === 'reviewed') {
-      fresh = (await api('/api/admin/reviewed')).photos;
+      fresh = (await api(`/api/admin/reviewed${listQ()}`)).photos;
     } else if (mode === 'undated') {
-      const data = await api('/api/admin/undated');
+      const data = await api(`/api/admin/undated${kindQ()}`);
       undatedTotal = data.total;
       fresh = data.photos;
     } else {
       const q = encodeURIComponent($('q').value.trim());
-      const data = await api(`/api/photos?q=${q}&offset=${append ? nextOffset : 0}&today=${localToday()}`);
+      const data = await api(`/api/photos?q=${q}&offset=${append ? nextOffset : 0}&today=${localToday()}${kindQ('&')}`);
       nextOffset = data.nextOffset;
       fresh = data.photos;
     }
@@ -127,7 +139,10 @@ async function load({ append = false } = {}) {
   for (const it of added) $('grid').append(renderTile(it));
   $('more').hidden = mode !== 'all' || nextOffset == null;
   $('empty').hidden = items.length > 0;
-  $('empty').textContent = mode === 'batch' ? 'All done! Your photos are on the timeline.'
+  const kindName = { photo: 'photos', video: 'videos', pdf: 'PDFs' }[kind];
+  $('empty').textContent = $('q').value.trim() && SEARCH_MODES.includes(mode) ? 'No photos match that search.'
+    : kindName && mode !== 'all' ? `No ${kindName} here. Tap All to see everything.`
+    : mode === 'batch' ? 'All done! Your photos are on the timeline.'
     : mode === 'review' ? 'All caught up. No new photos to review.'
     : mode === 'undated' ? 'Every photo has a date.'
     : mode === 'reviewed' ? 'No photos have been approved yet.' : 'No photos match that search.';
@@ -921,15 +936,49 @@ function setMode(m) {
   mode = m;
   handled = []; // "‹ Back" only goes back within one list
   for (const t of ['review', 'undated', 'batch', 'reviewed', 'all', 'merges']) $(`tab-${t}`).setAttribute('aria-pressed', String(m === t));
-  $('q').hidden = m !== 'all';
+  $('q').hidden = !SEARCH_MODES.includes(m);
+  $('q').placeholder = m === 'all' ? 'Search: Emma beach 2024, June to August…' : 'Search: Lena (faces guessed too), beach, 2024…';
   const merges = m === 'merges';
   for (const id of ['r-main', 'r-select', 'r-help']) $(id).hidden = merges;
+  $('type-filter').classList.toggle('off', merges);
   $('merges-view').hidden = !merges;
   if (merges) {
     ++gen;  // stop face matching for the photos that were showing
     items = []; selected.clear(); refreshSelection();
     loadMerges();
   } else load();
+}
+
+// ---- Show: All / Photos / Videos / PDFs ------------------------------------------
+// Filters every list on the server (so "Videos" shows the oldest 300 videos waiting, not the videos among the
+// oldest 300 photos). Only the kinds the site has are offered; none when everything is photos.
+async function setUpKinds() {
+  const box = $('type-filter');
+  const fromLink = new URLSearchParams(location.search).get('type');
+  if (['photo', 'video', 'pdf'].includes(fromLink)) kind = fromLink;
+  for (const btn of box.querySelectorAll('[data-type]')) {
+    btn.addEventListener('click', () => {
+      if (kind === btn.dataset.type) return;
+      kind = btn.dataset.type;
+      showKind();
+      const u = new URL(location.href);
+      if (kind) u.searchParams.set('type', kind); else u.searchParams.delete('type');
+      history.replaceState(null, '', u);
+      api(`/api/admin/undated?count=1${kindQ('&')}`).then((d) => { undatedTotal = d.total; updateCount(); }).catch(() => {});
+      handled = []; // "‹ Back" only goes back within one list
+      if (mode !== 'merges') load();
+    });
+  }
+  showKind();
+  let present = [];
+  try { present = (await api('/api/filters')).types || []; } catch {}
+  const offered = new Set([...present, kind].filter(Boolean));
+  for (const btn of box.querySelectorAll('[data-type]')) btn.hidden = !!btn.dataset.type && !offered.has(btn.dataset.type);
+  box.hidden = offered.size < 2 && !kind;
+}
+
+function showKind() {
+  for (const btn of $('type-filter').querySelectorAll('[data-type]')) btn.setAttribute('aria-pressed', String(btn.dataset.type === kind));
 }
 
 // ---- Merged copies (admin only) -------------------------------------------------
@@ -1063,7 +1112,8 @@ async function start() {
   for (const p of people) names.set(p.id, p.name);
   [petsReady, allTags] = [loadPetModels(), await loadTags()];
   renderBulkPeople();
-  api('/api/admin/undated?count=1').then((d) => { undatedTotal = d.total; updateCount(); }).catch(() => {});
+  setUpKinds();
+  api(`/api/admin/undated?count=1${kindQ('&')}`).then((d) => { undatedTotal = d.total; updateCount(); }).catch(() => {});
   if (batch) setMode('batch');
   else if (show === 'undated') setMode('undated');
   else if (show === 'merges' && isAdmin) setMode('merges');

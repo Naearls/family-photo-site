@@ -23,7 +23,14 @@
       <button type="button" class="chip-toggle" id="tab-all" aria-pressed="false">All photos</button>
       <button type="button" class="chip-toggle admin-only" id="tab-merges" aria-pressed="false" hidden>Merged copies <span id="merges-count"></span></button>
     </div>
-    <input id="q" type="search" placeholder="Search: Emma beach 2024, June to August…" autocomplete="off" enterkeyhint="search" hidden>
+    <div class="type-filter review-types" id="type-filter" role="group" aria-label="Show only" hidden>
+      <span class="type-label">Show</span>
+      <button type="button" class="chip-toggle" data-type="" aria-pressed="true">All</button>
+      <button type="button" class="chip-toggle" data-type="photo" aria-pressed="false">Photos</button>
+      <button type="button" class="chip-toggle" data-type="video" aria-pressed="false">Videos</button>
+      <button type="button" class="chip-toggle" data-type="pdf" aria-pressed="false">PDFs</button>
+    </div>
+    <input id="q" type="search" placeholder="Search: Lena (faces guessed too), beach, 2024…" autocomplete="off" enterkeyhint="search" aria-label="Search these photos">
     <div class="row r-select" id="r-select">
       <button type="button" class="link" id="select-all">Select all</button>
       <span id="status" class="muted"></span>

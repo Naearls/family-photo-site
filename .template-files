@@ -40,6 +40,9 @@ migrations/0031_map_pins.sql
 migrations/0032_fingerprint_bands.sql
 migrations/0033_search_index.sql
 migrations/0034_media_kind.sql
+migrations/0035_review_media_kind.sql
+migrations/0036_face_guess_search.sql
+migrations/0037_face_sample_quality.sql
 package-lock.json
 package.json
 public/_headers
@@ -201,6 +204,7 @@ test/photo-faces.test.js
 test/picked-dates.test.js
 test/pins.test.js
 test/recap.test.js
+test/review-search.test.js
 test/search-index.test.js
 test/search.test.js
 test/settings.test.js

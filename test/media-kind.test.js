@@ -73,3 +73,45 @@ describe('Show: photos, videos or PDFs', () => {
     }
   });
 });
+
+describe('Review: Show photos, videos or PDFs', () => {
+  const admin = async (path) => {
+    const cookie = (await makeSessionCookie(env, 'admin')).split(';')[0];
+    const res = await worker.fetch(new Request(`https://x.test/api/admin${path}`, { headers: { Cookie: cookie } }), env, {});
+    return res.json();
+  };
+  const planOf = (re, ...args) => {
+    const sql = seen.filter((q) => re.test(q)).at(-1);
+    return db.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => r.detail).join('\n');
+  };
+
+  beforeEach(() => {
+    // p0-p9 still need review (added p9 first, p0 last); p10-p19 were approved, p19 most recently.
+    for (let i = 0; i < 20; i++) {
+      db.raw.prepare('UPDATE photos SET faces_processed = ?, created_at = ?, reviewed_at = ? WHERE id = ?')
+        .run(i < 10 ? 0 : 1, `2025-02-${String(30 - i - 5).padStart(2, '0')}T00:00:00`, i < 10 ? null : `2025-03-${String(i).padStart(2, '0')}T00:00:00`, `p${i}`);
+    }
+  });
+
+  it('Needs review lists only that kind, oldest first, with its own count', async () => {
+    const { total, photos } = await admin('/pending?type=video');
+    expect(photos.map((p) => p.id)).toEqual(['p6', 'p5', 'p1', 'p0']);
+    expect(total).toBe(4);
+    expect((await admin('/pending?type=pdf')).photos.map((p) => p.id)).toEqual(['p7', 'p2']);
+    expect(planOf(/ORDER BY created_at, id LIMIT/, 'pdf', 300)).toMatch(/INDEX photos_review_kind/);
+    expect(planOf(/COUNT\(\*\) AS total/, 'pdf')).toMatch(/INDEX photos_review_kind/);
+    expect((await admin('/pending')).total).toBe(10);
+  });
+
+  it('Recently approved lists only that kind, newest first, from its own index', async () => {
+    expect((await admin('/reviewed?type=pdf')).photos.map((p) => p.id)).toEqual(['p17', 'p12']);
+    expect((await admin('/reviewed?type=video')).photos.map((p) => p.id)).toEqual(['p16', 'p15', 'p11', 'p10']);
+    expect(planOf(/reviewed_at DESC/, 'pdf', 120)).toMatch(/INDEX photos_reviewed_kind/);
+  });
+
+  it('Needs a date counts only that kind', async () => {
+    db.raw.exec("UPDATE photos SET taken_at_source = 'email' WHERE id IN ('p2', 'p3', 'p5')");
+    expect((await admin('/undated?count=1&type=pdf')).total).toBe(1);
+    expect((await admin('/undated?count=1')).total).toBe(3);
+  });
+});

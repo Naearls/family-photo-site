@@ -2,6 +2,13 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.09.2",
+      "notes": [
+        "Review photos has a search box. Type a name like Lena to see the photos where a face is labelled as them before anyone has approved it, as well as photos already tagged with them. Tags, words and dates work too, as on the Timeline.",
+        "Review photos has the same Show filter (All, Photos, Videos, PDFs) under its tabs. It works on Needs review, Needs a date, Recently approved and All photos, and picks from the whole pile, so Videos shows the oldest videos waiting."
+      ]
+    },
+    {
       "version": "2026.12.09",
       "notes": [
         "The Timeline has a Show filter on the right, under the top links: All, Photos, Videos or PDFs. It works together with search, so you can look for \"beach videos\" or \"Emma PDFs\". Only the kinds your site has are offered."
