@@ -1,4 +1,5 @@
 // Photos nobody knows the date of, and setting dates (one photo, many, or just a month or year).
+import { stalePhotoStatement } from './face-samples.js';
 import { parseDateInput, NEEDS_DATE_SOURCES } from '../public/date-input.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -12,14 +13,15 @@ const cleanIds = (list) => [...new Set((Array.isArray(list) ? list : []).map(Str
  */
 export function dateStatements(db, ids, parsed, { onlyUndated = false } = {}) {
   const extra = onlyUndated ? ` AND ${NEEDS_DATE_SQL}` : '';
-  return ids.map((id) => {
+  // Face samples are kept by the year a photo was taken, so a new date has them sorted again.
+  return [...ids.map((id) => {
     if (parsed.precision === 'day' && !parsed.hasTime) {
       return db.prepare(`UPDATE photos SET taken_at = ? || CASE WHEN ${NEEDS_DATE_SQL} OR date_precision IN ('month', 'year') THEN 'T12:00:00' ELSE substr(taken_at, 11) END,
           taken_at_source = 'manual', date_precision = NULL WHERE id = ?${extra}`).bind(parsed.takenAt.slice(0, 10), id);
     }
     return db.prepare(`UPDATE photos SET taken_at = ?, taken_at_source = 'manual', date_precision = ? WHERE id = ?${extra}`)
       .bind(parsed.takenAt, parsed.precision === 'day' ? null : parsed.precision, id);
-  });
+  }), ...ids.map((id) => stalePhotoStatement(db, id))];
 }
 
 async function setDates(db, body, opts) {

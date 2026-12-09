@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-/** Splits SQL into statements without comments, each on one line (D1's exec() runs one per line). */
+/** Splits SQL into statements without comments, each on one line (D1's exec() runs one per line), triggers whole. */
 export function oneLinePerStatement(sql) {
   let out = '', cur = '', quote = null;
   for (let i = 0; i < sql.length; i++) {
@@ -19,6 +19,8 @@ export function oneLinePerStatement(sql) {
     if (c === '-' && sql[i + 1] === '-') { while (i < sql.length && sql[i] !== '\n') i++; cur += ' '; continue; }
     if (c === ';') {
       const stmt = cur.replace(/\s+/g, ' ').trim();
+      // A trigger's body has statements of its own: it ends only at "END;".
+      if (/^CREATE\s+(TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(stmt) && !/\bEND$/i.test(stmt)) { cur += c; continue; }
       if (stmt) out += stmt + ';\n';
       cur = '';
       continue;

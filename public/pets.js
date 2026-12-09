@@ -161,9 +161,10 @@ export function similarity(a, b) {
  * The family pet a found animal most looks like, or null when none is alike enough, or when two pets
  * are about equally alike (then it's left for a person to say).
  */
-export function bestPet(pets, descriptor) {
+export function bestPet(pets, descriptor, { taken = [] } = {}) {
   const ranked = [];
   for (const p of pets) {
+    if (taken.includes(p.id)) continue;
     let best = 0;
     for (const d of p.descriptors || []) if (d.length === descriptor.length) best = Math.max(best, similarity(descriptor, d));
     if (best > 0) ranked.push({ person: p, sim: best });
@@ -173,4 +174,24 @@ export function bestPet(pets, descriptor) {
   if (!top || top.sim < PET_MATCH) return null;
   if (next && top.sim - next.sim < PET_MARGIN) return null;
   return top;
+}
+
+/**
+ * bestPet for every animal in one photo, with each pet on at most one animal (the most alike wins; the
+ * others are left for a person to name). `taken` and `skip` work as in matchFaces (public/faces.js).
+ */
+export function matchPets(pets, descriptors, { taken = [], skip = [] } = {}) {
+  const pairs = [];
+  descriptors.forEach((d, i) => {
+    const m = !skip[i] && d?.length ? bestPet(pets, d, { taken }) : null;
+    if (m) pairs.push({ i, ...m });
+  });
+  const out = descriptors.map(() => null);
+  const used = new Set();
+  for (const { i, person, sim } of pairs.sort((a, b) => b.sim - a.sim)) {
+    if (used.has(person.id)) continue;
+    out[i] = { person, sim };
+    used.add(person.id);
+  }
+  return out;
 }

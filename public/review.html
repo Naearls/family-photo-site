@@ -19,6 +19,7 @@
       <button type="button" class="chip-toggle" id="tab-batch" aria-pressed="false" hidden>Just uploaded</button>
       <button type="button" class="chip-toggle" id="tab-review" aria-pressed="true">Needs review <span id="count"></span></button>
       <button type="button" class="chip-toggle" id="tab-undated" aria-pressed="false">Needs a date <span id="undated-count"></span></button>
+      <button type="button" class="chip-toggle" id="tab-reviewed" aria-pressed="false" title="Photos approved lately, newest first. Open one to fix it.">Recently approved</button>
       <button type="button" class="chip-toggle" id="tab-all" aria-pressed="false">All photos</button>
       <button type="button" class="chip-toggle admin-only" id="tab-merges" aria-pressed="false" hidden>Merged copies <span id="merges-count"></span></button>
     </div>
@@ -27,8 +28,7 @@
       <button type="button" class="link" id="select-all">Select all</button>
       <span id="status" class="muted"></span>
     </div>
-    <p id="heic-status" class="muted r-help" hidden></p>
-    <p class="muted r-help" id="r-help">Tap a photo to see it bigger, tick who is in it, add a caption and tags, then press Save. To do many at once, tap the circle in each photo’s corner and use the bar at the bottom.</p>
+    <p class="muted r-help" id="r-help">Tap a photo to see it bigger, tick who is in it, add a caption and tags, then press Save and approve (or just Save to keep your changes and approve later). To do many at once, tap the circle in each photo’s corner and use the bar at the bottom.</p>
   </div>
 
   <main id="r-main">
@@ -51,6 +51,7 @@
       </div>
       <div class="row bulk-actions">
         <button type="button" id="bulk-approve">Approve</button>
+        <button type="button" id="bulk-album" class="secondary">＋ Add to album</button>
         <button type="button" id="bulk-list" class="secondary">＋ Add to share list</button>
         <button type="button" id="bulk-delete" class="link danger">Move to Trash</button>
       </div>
@@ -85,8 +86,11 @@
     <div class="d-media">
       <div class="d-img"><img id="d-img" alt=""><canvas id="d-boxes" class="boxes"></canvas></div>
       <video id="d-video" controls playsinline preload="metadata" hidden></video>
+      <button type="button" class="d-vid-cover" id="d-vid-cover" hidden><span class="big-play" aria-hidden="true">▶</span><span>Play video<span id="d-vid-len"></span></span></button>
     </div>
     <div class="d-form review-form">
+      <button type="button" class="link d-back" id="d-back" hidden>‹ Back to the last photo</button>
+      <p class="small-text d-reopened" id="d-reopened" hidden>Already approved. Fix anything, then press Save changes.</p>
       <p class="status muted" id="d-status"></p>
       <fieldset class="who" id="d-who"><legend>Who is in this photo?</legend></fieldset>
       <label>Caption <input id="d-caption"></label>
@@ -96,6 +100,7 @@
       <p class="muted small-text" id="d-date-hint"></p>
       <div class="row">
         <button type="button" id="d-save">Save and approve</button>
+        <button type="button" id="d-keep" class="secondary" title="Keeps your changes; the photo stays in Needs review">Save</button>
         <button type="button" id="d-delete" class="danger">Move to Trash</button>
       </div>
     </div>

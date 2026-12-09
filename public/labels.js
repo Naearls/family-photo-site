@@ -6,16 +6,26 @@ import { IMAGENET_NAMES } from './label-names.js';
 import { SCENES, objectTags } from './autotag.js';
 
 /** Raise this when the models or rules below change, so every photo is looked at again. */
-export const LABELS_VERSION = 1;
+export const LABELS_VERSION = 2; // 2: stricter food, animal and video rules
 
 /** How sure the picture model must be of one thing (0–1) before it becomes a label. */
-export const CLASS_MIN = 0.5;
+export const CLASS_MIN = 0.6;
 /** Same, for a family of things added up (all dog breeds together = "dog"). */
-export const GROUP_MIN = 0.5;
+export const GROUP_MIN = 0.65;
 /** Same, for the scene list used by suggested tags (beach = seashore + sandbar, and so on). */
 export const SCENE_MIN = 0.4;
 /** How sure the object detector must be. */
-export const OBJECT_MIN = 0.6;
+export const OBJECT_MIN = 0.7;
+/**
+ * Food and animals get a much higher bar: the models call bright patterns (bibs, puzzles, blankets) a
+ * pizza, cake or sandwich, and a small child in grass a dog. Real ones are usually seen far more surely.
+ */
+export const STRICT_MIN = 0.85;
+export const STRICT = new Set(['pizza', 'cake', 'sandwich', 'hot dog', 'donut', 'ice cream', 'burrito', 'cheeseburger',
+  'bagel', 'pretzel', 'bread', 'trifle', 'potpie', 'meat loaf', 'carbonara', 'guacamole', 'dog', 'cat', 'bird', 'horse',
+  'sheep', 'cow', 'bear', 'teddy bear']);
+/** In a video, a thing must be seen in at least this many of the frames looked at (when 2 or more were). */
+export const VIDEO_MIN_FRAMES = 2;
 /** Words read in a photo: how sure the reader must be (0–100). */
 export const WORD_MIN = 80;
 /** Seconds between the video frames that are looked at, and the most frames per video. */
@@ -64,25 +74,36 @@ function merge(into, label, score, kind = 'thing') {
  */
 export function thingLabels(frames = []) {
   const out = new Map();
+  const seenIn = new Map(); // label -> number of frames it was seen in
   for (const { chances, objects = [] } of frames) {
+    const here = new Map();
     if (chances) {
       for (let i = 0; i < IMAGENET_NAMES.length; i++) {
         const p = chances[i + 1] || 0; // the model's class 0 is "background"
-        if (p >= CLASS_MIN && IMAGENET_NAMES[i]) merge(out, IMAGENET_NAMES[i], p);
+        if (p >= CLASS_MIN && IMAGENET_NAMES[i]) merge(here, IMAGENET_NAMES[i], p);
       }
       for (const [label, ids] of Object.entries(GROUPS)) {
         const p = ids.reduce((s, i) => s + (IMAGENET_NAMES[i] !== null ? chances[i + 1] || 0 : 0), 0);
-        if (p >= GROUP_MIN) merge(out, label, p);
+        if (p >= GROUP_MIN) merge(here, label, p);
       }
       for (const [label, ids] of Object.entries(SCENES)) { // the scene list from suggested tags (beach, snow, camping…); its numbers count from 1
         const p = ids.reduce((s, i) => s + (chances[i] || 0), 0);
-        if (p >= SCENE_MIN) merge(out, label, p);
+        if (p >= SCENE_MIN) merge(here, label, p);
       }
     }
-    for (const o of objects) if (o.score >= OBJECT_MIN && COCO_NAMES[o.cls]) merge(out, COCO_NAMES[o.cls], o.score);
-    for (const t of objectTags(objects)) merge(out, t, 0.65);
+    for (const o of objects) {
+      if (o.score < OBJECT_MIN) continue;
+      if (COCO_NAMES[o.cls]) merge(here, COCO_NAMES[o.cls], o.score);
+      for (const t of objectTags([o])) merge(here, t, o.score);
+    }
+    for (const l of here.values()) {
+      if (STRICT.has(l.label) && l.score < STRICT_MIN) continue;
+      merge(out, l.label, l.score);
+      seenIn.set(l.label, (seenIn.get(l.label) || 0) + 1);
+    }
   }
-  return [...out.values()].sort((a, b) => b.score - a.score);
+  const needFrames = frames.length >= 2 ? VIDEO_MIN_FRAMES : 1;
+  return [...out.values()].filter((l) => seenIn.get(l.label) >= needFrames).sort((a, b) => b.score - a.score);
 }
 
 /**

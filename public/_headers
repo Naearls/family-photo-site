@@ -1,0 +1,7 @@
+# Headers for the files Cloudflare serves without running the Worker (scripts, styles, the icon and
+# vendor/, see "run_worker_first" in wrangler.jsonc). The Worker sets the same ones on everything else.
+/*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY

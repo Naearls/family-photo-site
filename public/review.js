@@ -1,20 +1,23 @@
 // Review page: new photos as a grid of small tiles. Faces are matched in the background,
 // one photo at a time. Pick many photos to approve them or add people and tags together.
-import { faceapi, loadModels, loadImage, detect, bestMatch, makeThumb, videoThumb, drawBoxes } from './faces.js';
+import { faceapi, loadModels, matchFaces, photoYear, drawBoxes } from './faces.js';
 import { localToday } from './common.js';
 import { parseDateInput, dateBoxValue, NEEDS_DATE_SOURCES, pickedDatesText } from './date-input.js';
 import { clickableFaces, askWho, NOT_THEM } from './face-pick.js';
+import { pinnedFirst, pinOrder, pinButton } from './pins.js';
 import { attachTagComplete } from './tag-complete.js';
 import { attachTagChips } from './tag-chips.js';
-import { convertPhoto, isHeic } from './heic.js';
-import { loadPetModels, petModelsLoaded, detectPets, bestPet, findObjects, sceneChances } from './pets.js';
-import { suggestTags } from './autotag.js';
-import { scanPhoto } from './label-scan.js';
-import { fingerprint, sendFingerprint } from './fingerprint.js';
+import { closeOnBackdrop } from './dialog-close.js';
+import { isHeic } from './heic.js';
+import { loadPetModels, matchPets } from './pets.js';
+import { checkPhoto, loadCheck } from './photo-check.js';
+import { HELPER_LOCK, helperChannel, becomeHelper } from './photo-helper.js';
 import { loadTags } from './tag-complete.js';
-import { isPdf, pdfFirstPage } from './pdf.js';
+import { isPdf } from './pdf.js';
 import { addToList, openList } from './share-list.js';
+import { openAlbumPicker } from './album-picker.js';
 import { showHeicFallback } from './heic.js';
+import { formatDuration, rememberLength, showLengthWhenVisible } from './video-length.js';
 
 const $ = (id) => document.getElementById(id);
 const media = (key) => `/media/${encodeURI(key)}`;
@@ -51,6 +54,7 @@ export function rangeIds(list, from, to) {
 let people = [];
 const names = new Map();
 let mode = 'review';          // 'review' = needs review, 'batch' = one upload, 'undated' = needs a date, 'all' = every photo,
+                              // 'reviewed' = approved lately, newest first,
                               // 'merges' = copies of one picture that were merged (admin only)
 const batch = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('batch'); // set when the Upload page sent someone here
 let isAdmin = false;          // only the admin teaches face recognition (tapping a face box saves a face sample)
@@ -62,6 +66,9 @@ let undatedTotal = 0;         // photos nobody knows the date of
 let nextOffset = null;        // paging for "All photos"
 let gen = 0;                  // bumped on reload so old background work stops
 const selected = new Set();
+// Photos saved in the bigger view that then left the list (approved, or given a date under "Needs a date"),
+// newest last, with the place each was at. "‹ Back" puts the last one back there to fix it.
+let handled = [];
 let anchor = null;            // last tile picked, for shift-click
 const chosenPeople = new Set();
 let modelsOk = null;           // null while face recognition is still loading
@@ -77,10 +84,15 @@ const normalize = (p) => ({
   personIds: p.person_ids ?? (p.people || []).map((x) => x.id),
   tags: p.tags || [],
   matches: [], faces: null, pets: [], suggested: [], size: null, state: 'waiting', promise: null, el: null,
+  // Already checked in the background: names and tag ideas are ready; faces load when the photo is opened.
+  ...(p.checked ? { matches: p.match_ids || [], suggested: p.checked.tags || [], state: 'checked' } : {}),
 });
 
 /** Face boxes then pet boxes, as drawn and tapped in the bigger view. */
 const allBoxes = (it) => [...(it.faces || []), ...(it.pets || [])];
+/** Which boxes someone already said who it is (they get a ✓), in allBoxes order. */
+const markedBoxes = (it) => [...(it.faces || []).map((f, n) => !!it.taught?.[n]), ...(it.pets || []).map((f, n) => !!it.petTaught?.[n])];
+const redrawBoxes = (it) => drawBoxes($('d-boxes'), it.size.w, it.size.h, allBoxes(it), it.labels, markedBoxes(it));
 
 // ---- Loading ----------------------------------------------------------------
 async function load({ append = false } = {}) {
@@ -96,6 +108,8 @@ async function load({ append = false } = {}) {
       const data = await api('/api/admin/pending');
       total = data.total;
       fresh = data.photos;
+    } else if (mode === 'reviewed') {
+      fresh = (await api('/api/admin/reviewed')).photos;
     } else if (mode === 'undated') {
       const data = await api('/api/admin/undated');
       undatedTotal = data.total;
@@ -115,7 +129,8 @@ async function load({ append = false } = {}) {
   $('empty').hidden = items.length > 0;
   $('empty').textContent = mode === 'batch' ? 'All done! Your photos are on the timeline.'
     : mode === 'review' ? 'All caught up. No new photos to review.'
-    : mode === 'undated' ? 'Every photo has a date.' : 'No photos match that search.';
+    : mode === 'undated' ? 'Every photo has a date.'
+    : mode === 'reviewed' ? 'No photos have been approved yet.' : 'No photos match that search.';
   updateCount();
   refreshSelection();
   updateStatus();
@@ -142,13 +157,17 @@ function updateStatus() {
     $('status').textContent = `${plural(items.length, 'photo')} shown${nextOffset != null ? ' (more below)' : ''}`;
     return;
   }
+  if (mode === 'reviewed') {
+    $('status').textContent = items.length ? `The last ${plural(items.length, 'photo')} approved, newest first. Tap one to fix it; it stays approved.` : '';
+    return;
+  }
   if (mode === 'undated') {
     $('status').textContent = items.length ? `These came in without a “date taken”, so they’re sorted by the date they were sent or uploaded. Pick some and set a date below, or tap one to fix it.` : '';
     return;
   }
   if (!items.length) { $('status').textContent = ''; return; }
   if (modelsOk === null) { $('status').textContent = 'Loading face recognition…'; return; }
-  const done = items.filter((it) => it.state === 'done' || it.state === 'failed').length;
+  const done = items.filter((it) => it.state === 'done' || it.state === 'checked' || it.state === 'failed').length;
   const more = mode === 'review' && total > items.length ? ` Showing the oldest ${items.length} of ${total}; the rest appear as you approve these.` : '';
   if (modelsOk === false) $('status').textContent = `Face matching couldn’t load in this browser, so tick names by hand.${more}`;
   else if (done < items.length && pets().length) $('status').textContent = `Matching faces and pets: ${done} of ${items.length} checked…${more}`;
@@ -166,10 +185,17 @@ function renderTile(it) {
   const img = document.createElement('img');
   img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
   if (it.p.thumb_key) img.src = media(it.p.thumb_key);
-  else if (mode === 'all' && !isVideo(it.p) && !isPdf(it.p)) img.src = media(it.p.r2_key);
+  else if ((mode === 'all' || mode === 'reviewed') && !isVideo(it.p) && !isPdf(it.p)) img.src = media(it.p.r2_key);
   else img.hidden = true;
   open.append(img);
-  if (isVideo(it.p)) open.append(Object.assign(document.createElement('span'), { className: 'play', textContent: '▶' }));
+  if (isVideo(it.p)) {
+    // Easy to spot: a big play button in the middle and a "▶ 0:42" badge in the corner.
+    el.classList.add('is-video');
+    open.setAttribute('aria-label', `Video${it.p.caption ? `: ${it.p.caption}` : ''}`);
+    const badge = Object.assign(document.createElement('span'), { className: 'vid-badge', textContent: '▶ Video' });
+    open.append(Object.assign(document.createElement('span'), { className: 'play', textContent: '▶', ariaHidden: 'true' }), badge);
+    showLengthWhenVisible(badge, media(it.p.r2_key));
+  }
   if (isPdf(it.p)) { el.classList.add('is-pdf'); open.append(Object.assign(document.createElement('span'), { className: 'pdf-badge', textContent: 'PDF' })); }
   open.append(Object.assign(document.createElement('span'), { className: 'names' }));
   open.addEventListener('click', () => openDetail(items.indexOf(it)));
@@ -202,82 +228,49 @@ function setThumb(it, url) {
 }
 
 // ---- Background face matching ----------------------------------------------
+// Photos are checked one at a time, oldest first. The same work also runs on every other page of the site
+// (photo-helper.js); the "photo-helper" lock keeps one tab of this browser doing it at a time, and
+// photos another tab or computer has already checked arrive ready (loaded from the site, not redone).
 async function processQueue(g) {
   await modelsReady;
-  for (const it of items) {
-    if (g !== gen) return;
-    if (it.state === 'waiting') await ensureProcessed(it);
-    updateStatus();
-    if (selected.has(it.p.id)) renderBulkSuggest();
-  }
+  const work = async () => {
+    for (const it of items) {
+      if (g !== gen) return;
+      if (it.state === 'waiting') await ensureProcessed(it);
+      updateStatus();
+      if (selected.has(it.p.id)) renderBulkSuggest();
+    }
+  };
+  if (navigator.locks) await navigator.locks.request(HELPER_LOCK, work);
+  else await work();
   updateStatus();
 }
 
 /** Makes a thumbnail if there isn't one and finds faces. Safe to call more than once. */
 function ensureProcessed(it) {
-  it.promise ||= processItem(it);
+  it.promise ||= it.state === 'checked' ? restoreItem(it) : processItem(it);
   return it.promise;
+}
+
+/** Puts what checkPhoto or loadCheck found onto a tile. */
+function applyFound(it, r) {
+  for (const k of ['size', 'faces', 'pets', 'suggested', 'objects', 'chances', 'facesSaved', 'taught', 'petsSaved', 'petTaught']) {
+    if (r[k] !== undefined) it[k] = r[k];
+  }
 }
 
 async function processItem(it) {
   await modelsReady;
   await petsReady;
   it.state = 'working'; updateTile(it);
-  const p = it.p;
   try {
-    if (isVideo(p)) {
-      if (!p.thumb_key) {
-        const blob = await videoThumb(media(p.r2_key));
-        if (blob) await saveThumb(it, blob);
-      }
-      it.faces = [];
-      // What's in the video (a frame every few seconds), for search. Runs on while the page moves on.
-      if (p.needs_labels !== 0) scanPhoto(p).catch((err) => console.warn('Scanning the video failed', err));
-    } else if (isPdf(p)) {
-      // A PDF gets a picture of its first page. Faces aren't looked for in documents.
-      if (!p.thumb_key) {
-        const { blob } = await pdfFirstPage(media(p.r2_key));
-        await saveThumb(it, blob);
-      }
-      it.faces = [];
-    } else {
-      // iPhone (HEIC) photo: make the JPEG copy everyone else will see. If that fails, Safari can still open the HEIC.
-      if (isHeic(p)) await convertPhoto(p).catch((err) => console.warn('HEIC convert failed', err));
-      const img = await loadImage(media(p.r2_key));
-      it.size = { w: img.naturalWidth, h: img.naturalHeight };
-      let fp = null;
-      try { fp = fingerprint(img); } catch (err) { console.warn('Fingerprint failed', err); }
-      if (!p.thumb_key) {
-        const blob = await makeThumb(img, img.naturalWidth, img.naturalHeight);
-        if (blob) await saveThumb(it, blob);
-      }
-      it.faces = await detect(img);
-      const guesses = it.faces.map((f) => bestMatch(humans(), f.descriptor)?.person.id ?? null);
-      let petGuesses = [];
-      if (petModelsLoaded()) {
-        const objects = await findObjects(img).catch((err) => { console.warn('Object detection failed', err); return []; });
-        if (pets().length) {
-          it.pets = await detectPets(img, { objects }).catch((err) => { console.warn('Pet detection failed', err); return []; });
-          petGuesses = it.pets.map((f) => bestPet(pets(), f.descriptor)?.person.id ?? null);
-        }
-        const chances = await sceneChances(img).catch(() => null);
-        Object.assign(it, { objects, chances });
-        const onPhoto = new Set([...it.personIds, ...guesses, ...petGuesses]);
-        it.suggested = suggestTags({ chances, objects, photo: p, peopleOnPhoto: people.filter((x) => onPhoto.has(x.id)), existing: allTags, current: it.tags });
-      }
-      it.matches = [...new Set([...guesses, ...petGuesses].filter(Boolean))];
-      // Save what's in the photo (and words in it) for search, reusing what was just found.
-      if (petModelsLoaded() && p.needs_labels !== 0) {
-        scanPhoto(p, { img, objects: it.objects, chances: it.chances })
-          .catch((err) => console.warn('Scanning the photo failed', err))
-          .finally(() => { img.src = ''; }); // free memory on phones
-      } else img.src = '';
-      if (faceapi) await storeFaces(it, guesses); // only when face detection actually ran
-      if (petModelsLoaded() && pets().length) await storePets(it, petGuesses);
-      // Another copy of the same picture already on the site? Then the two become one.
-      const r = fp && await sendFingerprint(p.id, fp).catch(() => null);
-      if (r?.merged) mergedCopies(r.merged);
-    }
+    const r = await checkPhoto(it.p, {
+      people, allTags, personIds: it.personIds, tags: it.tags,
+      onThumb: (blob) => setThumb(it, URL.createObjectURL(blob)),
+    });
+    applyFound(it, r);
+    it.matches = r.matches;
+    if (r.merged) mergedCopies(r.merged);
     it.state = 'done';
   } catch (err) {
     it.state = 'failed';
@@ -286,35 +279,33 @@ async function processItem(it) {
   updateTile(it);
 }
 
-/**
- * Stores the faces found, so the face picker on the admin page knows which photos still have unmarked
- * faces. If the photo was checked before, the stored faces (and who they're marked as) win.
- */
-async function storeFaces(it, guesses) {
+/** A photo already checked (in the background, or by another browser): load what was found. */
+async function restoreItem(it) {
+  await modelsReady;
+  await petsReady;
   try {
-    const scan = await send(`/api/admin/photos/${it.p.id}/faces`, {
-      width: it.size.w, height: it.size.h,
-      faces: it.faces.map((f, i) => ({ ...f, suggestedId: guesses[i] })),
-    });
-    if (scan.faces?.length === it.faces.length) {
-      it.facesSaved = true;
-      scan.faces.forEach((f) => { if (f.person_name) (it.taught ||= {})[f.idx] = f.person_name; });
-    }
-  } catch { /* face matching still works on this page without it */ }
+    applyFound(it, await loadCheck(it.p));
+    it.state = 'done';
+    updateTile(it);
+  } catch {
+    it.state = 'waiting';
+    await processItem(it); // couldn't load it: just do it again here
+  }
 }
 
-/** Same as storeFaces, for the dogs and cats found (only looked for once the family has a pet). */
-async function storePets(it, guesses) {
-  try {
-    const scan = await send(`/api/admin/photos/${it.p.id}/pets`, {
-      width: it.size.w, height: it.size.h,
-      faces: it.pets.map((f, i) => ({ box: f.box, descriptor: f.descriptor, suggestedId: guesses[i] })),
-    });
-    if (scan.faces?.length === it.pets.length) {
-      it.petsSaved = true;
-      scan.faces.forEach((f) => { if (f.person_name) (it.petTaught ||= {})[f.idx] = f.person_name; });
-    }
-  } catch { /* pet matching still works on this page without it */ }
+/** Another tab or the background helper finished a photo shown here. */
+function checkedElsewhere(msg) {
+  const it = items.find((x) => x.p.id === msg.id);
+  if (msg.merged) mergedCopies(msg.merged);
+  if (!it || it.state !== 'waiting' || !reviewing()) return;
+  Object.assign(it.p, msg.p);
+  if (msg.p.thumb_key) setThumb(it, media(msg.p.thumb_key));
+  it.matches = msg.matches || [];
+  it.suggested = msg.suggested || [];
+  it.state = 'checked';
+  updateTile(it);
+  updateStatus();
+  if (selected.has(it.p.id)) renderBulkSuggest();
 }
 
 /** Says animal `index` is pet `person`: becomes their pet sample, and the animal counts as marked. */
@@ -338,12 +329,6 @@ async function markFace(it, index, person) {
   }
   if (!person.no_faces) person.descriptors.push(it.faces[index].descriptor);
   (it.taught ||= {})[index] = person.name;
-}
-
-async function saveThumb(it, blob) {
-  const { thumb_key } = await api(`/api/admin/photos/${it.p.id}/thumb`, { method: 'PUT', body: blob });
-  it.p.thumb_key = thumb_key;
-  setThumb(it, URL.createObjectURL(blob));
 }
 
 // ---- Picking photos ------------------------------------------------------------
@@ -425,7 +410,7 @@ async function addSuggested(tag, its, button) {
 function renderBulkPeople() {
   const box = $('bulk-people');
   box.replaceChildren();
-  for (const person of people) {
+  for (const person of pinnedFirst(people)) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip-toggle'; b.textContent = person.name;
     b.setAttribute('aria-pressed', String(chosenPeople.has(person.id)));
@@ -447,11 +432,13 @@ function mergedCopies({ kept, dropped, tags, person_ids }) {
 
 function removeItems(ids) {
   const gone = new Set(ids);
+  // A photo put back with "‹ Back" was already taken off the counts when it first left.
+  const counted = gone.size - items.filter((it) => gone.has(it.p.id) && it.reopened).length;
   for (const it of items) if (gone.has(it.p.id)) it.el?.remove();
   items = items.filter((it) => !gone.has(it.p.id));
   for (const id of gone) selected.delete(id);
-  if (mode === 'review') total = Math.max(0, total - gone.size);
-  if (mode === 'undated') undatedTotal = Math.max(0, undatedTotal - gone.size);
+  if (mode === 'review') total = Math.max(0, total - counted);
+  if (mode === 'undated') undatedTotal = Math.max(0, undatedTotal - counted);
   updateCount();
   refreshSelection();
   updateStatus();
@@ -546,6 +533,12 @@ async function bulk(action) {
 let cur = -1;
 let boxes = {};
 
+/** The big "▶ Play video · 0:42" button over a video in the bigger view, until it starts. */
+// The length comes from the player's own loadedmetadata (wired up in the setup below).
+function showVideoCover() {
+  $('d-vid-cover').hidden = false; $('d-vid-len').textContent = '';
+}
+
 async function openDetail(i) {
   const it = items[i];
   if (!it) { $('detail').close(); return; }
@@ -559,8 +552,12 @@ async function openDetail(i) {
   $('d-date').dataset.was = $('d-date').value;
   dateHint($('d-date'), $('d-date-hint'));
   if (NEEDS_DATE_SOURCES.includes(p.taken_at_source)) $('d-date-hint').textContent = `No “date taken” in the file. It’s sorted by the day it was ${p.taken_at_source === 'email' ? 'sent' : 'added'}, ${p.taken_at.slice(0, 10)}.`;
-  $('d-save').textContent = reviewing() ? 'Save and approve' : 'Save';
-  $('d-prev').disabled = i === 0;
+  const again = reviewing() && it.done; // approved already, put back with "‹ Back" to fix
+  $('d-save').textContent = again ? 'Save changes' : reviewing() ? 'Save and approve' : 'Save';
+  $('d-keep').hidden = !reviewing() || again; // Save without approving: fix names now, approve later
+  $('d-reopened').hidden = !again;
+  updateBack();
+  $('d-prev').disabled = i === 0 && !backHere();
   $('d-next').disabled = i === items.length - 1;
   const status = $('d-status');
 
@@ -568,21 +565,7 @@ async function openDetail(i) {
   who.querySelectorAll('label, p').forEach((n) => n.remove());
   boxes = {};
   const start = new Set([...it.personIds, ...(reviewing() ? it.matches : [])]);
-  for (const person of people) {
-    const label = document.createElement('label');
-    label.className = 'check';
-    const cb = Object.assign(document.createElement('input'), { type: 'checkbox', value: person.id, checked: start.has(person.id) });
-    cb.addEventListener('change', () => {
-      cb.dataset.touched = '1';
-      // Unticking a wrong face match drops it at once, so the tile and "Approve" leave them off too.
-      if (!cb.checked) it.matches = it.matches.filter((id) => id !== person.id);
-      else if (reviewing() && !it.matches.includes(person.id)) it.matches.push(person.id);
-      updateTile(it);
-    });
-    label.append(cb, ` ${person.name}`);
-    who.append(label);
-    boxes[person.id] = cb;
-  }
+  for (const person of pinnedFirst(people)) addWhoBox(it, person, start.has(person.id));
   if (!people.length) who.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Add family members on the People page (Admin › People) to tag faces.' }));
 
   const img = $('d-img'), video = $('d-video'), canvas = $('d-boxes');
@@ -590,15 +573,17 @@ async function openDetail(i) {
   if (isVideo(p)) {
     img.hidden = true; img.removeAttribute('src');
     video.hidden = false; video.src = media(p.r2_key);
+    if (p.thumb_key) video.poster = media(p.thumb_key); else video.removeAttribute('poster');
     status.textContent = 'Video. Tick who is in it, then save.';
+    showVideoCover();
   } else if (isPdf(p)) {
-    video.pause(); video.removeAttribute('src'); video.hidden = true;
+    video.pause(); video.removeAttribute('src'); video.hidden = true; $('d-vid-cover').hidden = true;
     img.hidden = !p.thumb_key;
     if (p.thumb_key) img.src = media(p.thumb_key); else img.removeAttribute('src');
     status.replaceChildren('PDF. Add a caption, tags and who it’s about, then save. ',
       Object.assign(document.createElement('a'), { href: media(p.r2_key), target: '_blank', rel: 'noopener', textContent: 'Open the PDF' }));
   } else {
-    video.pause(); video.removeAttribute('src'); video.hidden = true;
+    video.pause(); video.removeAttribute('src'); video.hidden = true; $('d-vid-cover').hidden = true;
     img.hidden = false; img.src = media(p.r2_key);
     status.textContent = it.state === 'done' ? '' : 'Looking for faces…';
   }
@@ -622,18 +607,69 @@ async function openDetail(i) {
     return;
   }
   // Kept between openings, so a name someone took off doesn't come back.
+  // Each person goes on at most one box: someone already marked on a face isn't guessed for another.
   it.labels ||= [
-    ...it.faces.map((f, n) => it.taught?.[n] || bestMatch(humans(), f.descriptor)?.person.name),
-    ...it.pets.map((f, n) => it.petTaught?.[n] || bestPet(pets(), f.descriptor)?.person.name),
+    ...guessNames(it.faces, it.taught, (ds, opts) => matchFaces(humans(), ds, photoYear(it.p), opts)),
+    ...guessNames(it.pets, it.petTaught, (ds, opts) => matchPets(pets(), ds, opts)),
   ];
   const labels = it.labels;
-  if (it.size) drawBoxes(canvas, it.size.w, it.size.h, allBoxes(it), labels);
-  if (reviewing()) for (const id of it.matches) if (boxes[id] && !boxes[id].dataset.touched) boxes[id].checked = true;
+  if (it.size) drawBoxes(canvas, it.size.w, it.size.h, allBoxes(it), labels, markedBoxes(it));
+  syncTicks(it);
   const known = labels.filter(Boolean).length;
   const found = [it.faces.length && plural(it.faces.length, 'face'), it.pets.length && plural(it.pets.length, 'pet')].filter(Boolean).join(' and ');
   status.textContent = !faceapi ? 'Tick who is in the photo.'
     : !found ? 'No faces found. Tick names by hand if needed.'
-    : `Found ${found}, recognized ${known}. Tap a box to name it or take off a wrong name, check the names, then save.`;
+    : `Found ${found}, recognized ${known}. Tap a box to name it or change a wrong name (✓ means it was already marked), check the names, then save.`;
+}
+
+/** Names for a photo's faces (or pets): the marked ones as marked, the rest guessed by `match`. */
+function guessNames(faces, taught, match) {
+  const skip = faces.map((_, n) => !!taught?.[n]);
+  const taken = Object.values(taught || {}).map((name) => people.find((x) => x.name === name)?.id).filter(Boolean);
+  const guesses = match(faces.map((f) => f.descriptor), { taken, skip });
+  return faces.map((_, n) => taught?.[n] || guesses[n]?.person.name || null);
+}
+
+/** One name to tick under "Who is in this photo?", kept in name order. */
+function addWhoBox(it, person, checked) {
+  const label = document.createElement('label');
+  label.className = 'check';
+  label.dataset.name = person.name;
+  const cb = Object.assign(document.createElement('input'), { type: 'checkbox', value: person.id, checked });
+  cb.addEventListener('change', () => {
+    cb.dataset.touched = '1';
+    // Unticking a wrong face match drops it at once, so the tile and "Approve" leave them off too.
+    if (!cb.checked) it.matches = it.matches.filter((id) => id !== person.id);
+    else if (reviewing() && !it.matches.includes(person.id)) it.matches.push(person.id);
+    updateTile(it);
+  });
+  label.dataset.id = person.id;
+  // ☆ pins them to the top of these ticks and the "Who is this?" menu on this device.
+  label.append(cb, ` ${person.name}`, pinButton(person, () => { placeWhoBox(label, person); renderBulkPeople(); }));
+  placeWhoBox(label, person);
+  $('d-who').querySelector('p')?.remove();
+  boxes[person.id] = cb;
+}
+
+/** Puts a name tick in its place: pinned names first, then the rest, each in name order. */
+function placeWhoBox(label, person) {
+  const after = [...$('d-who').querySelectorAll('label')]
+    .find((l) => l !== label && pinOrder(person, { id: l.dataset.id, name: l.dataset.name }) < 0);
+  after ? after.before(label) : $('d-who').append(label);
+}
+
+/** Adds someone typed into the "Who is this?" menu to the family list (or finds them if they're on it already). */
+async function addPerson(name, faces) {
+  const { person } = await send('/api/admin/people', { name, noFaces: !faces });
+  if (!person) throw new Error('Couldn’t add them. Try again.');
+  if (person.pet) throw new Error(`${person.name} is a pet on the family list.`);
+  if (!people.some((x) => x.id === person.id)) {
+    people.push(person);
+    people.sort((a, b) => a.name.localeCompare(b.name));
+    names.set(person.id, person.name);
+    renderBulkPeople();
+  }
+  return people.find((x) => x.id === person.id);
 }
 
 /** Suggested tags under the tags box; tapping one adds it to the box (saved with the photo). */
@@ -666,28 +702,100 @@ async function nameFace(index, event) {
     return;
   }
   const taught = isPet ? it.petTaught : it.taught;
-  if (taught?.[n]) { $('d-status').textContent = `That one is already marked as ${taught[n]}.`; return; }
+  const wasMarked = !!taught?.[n]; // marked before (✓): picking someone else moves it, "Not <name>" unmarks it
   const was = it.labels?.[index];
-  const person = await askWho(event, choices, { current: was });
+  // Faces only: a name that isn't on the list yet can be added right here. Only the admin chooses
+  // whether they get face recognition; anyone else adds them without it (src/index.js POST /people).
+  let person = await askWho(event, choices, { current: was, addNew: isPet ? null : { chooseFaces: isAdmin } });
   if (!person || items[cur] !== it) return;
+  if (person.add) {
+    try { person = await addPerson(person.add, person.faces); } catch (err) { $('d-status').textContent = err.message; return; }
+    if (items[cur] !== it) return;
+    if (!boxes[person.id]) addWhoBox(it, person, false);
+  }
   if (person === NOT_THEM) {
+    try {
+      // The admin's marks are saved at once; for anyone else, unticking them on Save unmarks the face.
+      if (wasMarked && isAdmin) await unmark(it, n, isPet, was);
+    } catch (err) { $('d-status').textContent = err.message; return; }
+    if (wasMarked) delete taught[n];
     it.labels[index] = null;
     untickIfGone(it, was);
-    drawBoxes($('d-boxes'), it.size.w, it.size.h, allBoxes(it), it.labels);
-    $('d-status').textContent = `Took ${was} off. Press Save to keep it.`;
+    redrawBoxes(it);
+    $('d-status').textContent = wasMarked && isAdmin ? `Took ${was} off that ${isPet ? 'pet' : 'face'}. It won’t teach the site ${was}’s face any more.`
+      : `Took ${was} off. Press Save to keep it.`;
     return;
   }
+  if (wasMarked && person.name === was) return;
   try {
     // Only the admin teaches face recognition; for everyone else tapping a box just ticks the name.
-    if (isAdmin) await (isPet ? markPet(it, n, person) : markFace(it, n, person));
+    if (isAdmin) {
+      if (wasMarked) forgetSample(was, isPet ? it.pets[n] : it.faces[n]); // the server moves the mark (src/photo-faces.js)
+      await (isPet ? markPet(it, n, person) : markFace(it, n, person));
+    } else if (wasMarked) delete taught[n]; // unticking the old name on Save unmarks the face
     it.labels[index] = person.name;
+    takeOffOtherBoxes(it, index, person.name);
     if (was && was !== person.name) untickIfGone(it, was); // the matcher guessed the wrong person
     if (boxes[person.id]) { boxes[person.id].checked = true; boxes[person.id].dataset.touched = '1'; }
     if (reviewing() && !it.matches.includes(person.id)) it.matches.push(person.id);
-    drawBoxes($('d-boxes'), it.size.w, it.size.h, allBoxes(it), it.labels);
+    redrawBoxes(it);
     $('d-status').textContent = isAdmin ? `Saved that ${isPet ? 'pet' : 'face'} as ${person.name}, so it will be recognized next time.`
       : `Ticked ${person.name}. Press Save to keep it.`;
   } catch (err) { $('d-status').textContent = err.message; }
+}
+
+/**
+ * A person is on one face (or pet) per photo: naming box `index` as `name` takes the name off any other box.
+ * For the admin the server has already moved the mark (src/photo-faces.js assignFace), so it's forgotten here too;
+ * anyone else only teaches by ticking names, so the stored mark is left for the admin.
+ */
+function takeOffOtherBoxes(it, index, name) {
+  const isPet = index >= it.faces.length;
+  const from = isPet ? it.faces.length : 0, to = isPet ? it.labels.length : it.faces.length;
+  const taught = isPet ? it.petTaught : it.taught;
+  for (let j = from; j < to; j++) {
+    if (j === index || it.labels[j] !== name) continue;
+    const n = j - from;
+    if (taught?.[n]) {
+      delete taught[n];
+      if (isAdmin) forgetSample(name, isPet ? it.pets[n] : it.faces[n]);
+    }
+    it.labels[j] = null;
+  }
+}
+
+/** Takes the admin's mark off face (or pet) `n`; the server forgets it as `name`'s sample. */
+async function unmark(it, n, isPet, name) {
+  await send(`/api/admin/photos/${it.p.id}/${isPet ? 'pets' : 'faces'}/${n}/assign`, undefined, 'DELETE');
+  forgetSample(name, isPet ? it.pets[n] : it.faces[n]);
+}
+
+/** Drops a face from someone's samples on this page too, so the matcher here stops using it. */
+function forgetSample(name, face) {
+  const person = people.find((x) => x.name === name);
+  if (!person || !face?.descriptor) return;
+  const d = face.descriptor;
+  const keep = person.descriptors.map((x) => x.length !== d.length || x.some((v, i) => Math.abs(v - d[i]) >= 1e-4));
+  // The years go with the samples (public/face-years.js), so they're dropped together.
+  if (person.sample_years) person.sample_years = person.sample_years.filter((_, i) => keep[i]);
+  person.descriptors = person.descriptors.filter((_, i) => keep[i]);
+}
+
+/**
+ * Makes the ticked names agree with the names on the boxes. The tile's guesses were made when the photo was
+ * first checked (often in the background, right after upload); the boxes are matched again now with the
+ * latest face samples. Guessed names no box shows any more are unticked, and every name on a box is ticked,
+ * unless someone changed that tick by hand.
+ */
+function syncTicks(it) {
+  const ids = [...new Set((it.labels || []).map((name) => people.find((x) => x.name === name)?.id).filter(Boolean))];
+  const handled = (id) => !boxes[id] || boxes[id].dataset.touched;
+  if (reviewing()) {
+    for (const id of it.matches) if (!ids.includes(id) && !it.personIds.includes(id) && !handled(id)) boxes[id].checked = false;
+    it.matches = ids.filter((id) => !boxes[id]?.dataset.touched || boxes[id].checked);
+    updateTile(it);
+  }
+  for (const id of ids) if (!handled(id)) boxes[id].checked = true;
 }
 
 /** Unticks a wrongly guessed person, unless another face or pet in the photo is still labeled as them. */
@@ -700,7 +808,8 @@ function untickIfGone(it, name) {
   updateTile(it);
 }
 
-async function saveDetail() {
+/** Saves the bigger view. `approve` (Review's "Save and approve") also marks the photo reviewed; plain Save keeps it waiting. */
+async function saveDetail(approve = true) {
   const it = items[cur];
   if (!it) return;
   const p = it.p;
@@ -710,7 +819,8 @@ async function saveDetail() {
   const dateChanged = date && date !== $('d-date').dataset.was;
   const parsed = dateChanged ? parseDateInput(date) : null;
   if (dateChanged && !parsed) { dateHint($('d-date'), $('d-date-hint')); $('d-date').focus(); return; }
-  $('d-save').disabled = true;
+  const buttons = [$('d-save'), $('d-keep')];
+  buttons.forEach((b) => { b.disabled = true; });
   try {
     await send(`/api/admin/photos/${p.id}`, {
       caption: $('d-caption').value,
@@ -718,7 +828,16 @@ async function saveDetail() {
       // Only send the date if it was changed, so the camera's date stays marked as such.
       ...(dateChanged ? { takenAt: date } : {}),
     }, 'PATCH');
-    await send(`/api/admin/photos/${p.id}/people`, { personIds: ids });
+    await send(`/api/admin/photos/${p.id}/people`, { personIds: ids, approve });
+    if (!approve) { // still waiting for review: keep it on the page with the changes
+      Object.assign(it, { personIds: ids, matches: it.matches.filter((id) => ids.includes(id)), tags: tags.map((t) => t.toLowerCase()) });
+      p.caption = $('d-caption').value;
+      if (parsed) Object.assign(p, { taken_at: parsed.takenAt, taken_at_source: 'manual', date_precision: parsed.precision === 'day' ? null : parsed.precision });
+      $('d-date').dataset.was = $('d-date').value.trim();
+      updateTile(it);
+      $('d-status').textContent = 'Saved. It’s still waiting for review, so press Save and approve when it’s ready.';
+      return;
+    }
     // One face and one name: safe to learn from, so matching improves as the kids grow. Same for one pet.
     const humanIds = ids.filter((id) => humans().some((x) => x.id === id));
     const petIds = ids.filter((id) => pets().some((x) => x.id === id));
@@ -733,6 +852,11 @@ async function saveDetail() {
     if (parsed) Object.assign(p, { taken_at: parsed.takenAt, taken_at_source: 'manual', date_precision: parsed.precision === 'day' ? null : parsed.precision });
     if (reviewing() || (mode === 'undated' && parsed)) {
       const i = cur;
+      // Remember it as saved, so "‹ Back" can bring it back here, approved, to fix.
+      Object.assign(it, { personIds: ids, matches: [], tags: tags.map((t) => t.toLowerCase()), done: true });
+      p.caption = $('d-caption').value;
+      handled = handled.filter((h) => h.it !== it);
+      handled.push({ it, index: i });
       removeItems([p.id]);
       if (items[i]) openDetail(i); else $('detail').close();
     } else {
@@ -745,8 +869,39 @@ async function saveDetail() {
   } catch (err) {
     $('d-status').textContent = err.message;
   } finally {
-    $('d-save').disabled = false;
+    buttons.forEach((b) => { b.disabled = false; });
   }
+}
+
+/** True when "‹" should go back to the photo saved just before this one (it was in this spot). */
+function backHere() {
+  return cur >= 0 && handled.at(-1)?.index === cur;
+}
+
+function updateBack() {
+  $('d-back').hidden = !handled.length;
+}
+
+/**
+ * "‹ Back": opens the last photo saved again, to fix. It goes back into the list (so ‹ and › work) but not
+ * into the grid of tiles, and leaves the list again when it's saved or the big view is closed.
+ */
+function reopenLast() {
+  const h = handled.pop();
+  if (!h) return;
+  const { it } = h;
+  if (items.includes(it)) { openDetail(items.indexOf(it)); return; }
+  const at = Math.max(0, Math.min(cur >= 0 ? cur : h.index, items.length));
+  it.reopened = true;
+  it.el = null;
+  items.splice(at, 0, it);
+  openDetail(at);
+}
+
+/** The "‹" arrow: back to the photo just saved if it was in this spot, otherwise the one before in the list. */
+function goPrev() {
+  if (backHere()) reopenLast();
+  else if (cur > 0) openDetail(cur - 1);
 }
 
 async function deleteDetail() {
@@ -764,7 +919,8 @@ async function deleteDetail() {
 function setMode(m) {
   if (m === mode) return;
   mode = m;
-  for (const t of ['review', 'undated', 'batch', 'all', 'merges']) $(`tab-${t}`).setAttribute('aria-pressed', String(m === t));
+  handled = []; // "‹ Back" only goes back within one list
+  for (const t of ['review', 'undated', 'batch', 'reviewed', 'all', 'merges']) $(`tab-${t}`).setAttribute('aria-pressed', String(m === t));
   $('q').hidden = m !== 'all';
   const merges = m === 'merges';
   for (const id of ['r-main', 'r-select', 'r-help']) $(id).hidden = merges;
@@ -825,6 +981,7 @@ function init() {
   $('tab-review').addEventListener('click', () => setMode('review'));
   $('tab-all').addEventListener('click', () => setMode('all'));
   $('tab-undated').addEventListener('click', () => setMode('undated'));
+  $('tab-reviewed').addEventListener('click', () => setMode('reviewed'));
   $('tab-batch').addEventListener('click', () => setMode('batch'));
   $('tab-merges').addEventListener('click', () => setMode('merges'));
   $('bulk-setdate').addEventListener('click', bulkDate);
@@ -846,6 +1003,7 @@ function init() {
   $('bulk-add').addEventListener('click', () => bulk('add'));
   $('bulk-remove').addEventListener('click', () => bulk('remove'));
   $('bulk-delete').addEventListener('click', () => bulk('delete'));
+  $('bulk-album').addEventListener('click', () => openAlbumPicker(items.filter((it) => selected.has(it.p.id)).map((it) => it.p)));
   $('bulk-list').addEventListener('click', () => {
     const picked = items.filter((it) => selected.has(it.p.id)).map((it) => it.p);
     const added = addToList(picked);
@@ -862,21 +1020,37 @@ function init() {
     return it?.size && it.faces ? { faces: allBoxes(it), width: it.size.w, height: it.size.h } : null;
   }, nameFace);
   $('d-close').addEventListener('click', () => dlg.close());
-  $('d-prev').addEventListener('click', () => openDetail(cur - 1));
+  const video = $('d-video');
+  $('d-vid-cover').addEventListener('click', () => { $('d-vid-cover').hidden = true; video.play().catch(() => {}); });
+  video.addEventListener('play', () => { $('d-vid-cover').hidden = true; });
+  video.addEventListener('loadedmetadata', () => {
+    if (cur < 0 || !items[cur] || !isVideo(items[cur].p)) return;
+    rememberLength(media(items[cur].p.r2_key), video.duration);
+    const t = formatDuration(video.duration);
+    if (t && !$('d-vid-cover').hidden) $('d-vid-len').textContent = ` · ${t}`;
+  });
+  $('d-prev').addEventListener('click', goPrev);
+  $('d-back').addEventListener('click', reopenLast);
   $('d-next').addEventListener('click', () => openDetail(cur + 1));
-  $('d-save').addEventListener('click', saveDetail);
+  $('d-save').addEventListener('click', () => saveDetail(true));
+  $('d-keep').addEventListener('click', () => saveDetail(false));
   $('d-delete').addEventListener('click', deleteDetail);
-  dlg.addEventListener('close', () => { $('d-video').pause(); cur = -1; });
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => {
+    $('d-video').pause(); cur = -1;
+    const reopened = items.filter((it) => it.reopened && !it.el).map((it) => it.p.id);
+    if (reopened.length) removeItems(reopened); // photos opened again with "‹ Back" were approved already
+  });
+  closeOnBackdrop(dlg);
   document.addEventListener('keydown', (e) => {
     if (!dlg.open || e.target.matches('input, textarea')) return;
-    if (e.key === 'ArrowLeft' && cur > 0) openDetail(cur - 1);
+    if (e.key === 'ArrowLeft') goPrev();
     if (e.key === 'ArrowRight' && cur < items.length - 1) openDetail(cur + 1);
   });
 }
 
 async function start() {
   init();
+  becomeHelper(); // this browser keeps checking new photos in the background on the rest of the site
   modelsReady = loadModels().then((ok) => { modelsOk = ok; updateStatus(); });
   isAdmin = (await api('/api/me')).role === 'admin';
   document.querySelectorAll('.admin-only').forEach((el) => { el.hidden = !isAdmin; });
@@ -894,35 +1068,8 @@ async function start() {
   else if (show === 'undated') setMode('undated');
   else if (show === 'merges' && isAdmin) setMode('merges');
   else await load();
-  convertBacklog();
-}
-
-/**
- * iPhone (HEIC) photos already on the site that don't have a JPEG copy yet (sent before this was
- * added, or approved without being opened here). Works through them quietly after face matching.
- */
-async function convertBacklog() {
-  const line = $('heic-status');
-  await queueRun;
-  let done = 0, failed = 0;
-  const skip = new Set();
-  for (;;) {
-    let data;
-    try { data = await api('/api/admin/heic?limit=50'); } catch { break; }
-    const todo = data.photos.filter((p) => !skip.has(p.id));
-    if (!todo.length) break;
-    const all = data.total - skip.size + done + failed;
-    for (const p of todo) {
-      line.hidden = false;
-      line.textContent = `Making iPhone photos viewable in every browser: ${done + failed + 1} of ${all}…`;
-      try { await convertPhoto(p); done++; } catch (err) { console.warn('HEIC convert failed', err); failed++; skip.add(p.id); }
-    }
-  }
-  if (!done && !failed) return;
-  line.hidden = false;
-  line.textContent = failed
-    ? `Made ${plural(done, 'iPhone photo')} viewable everywhere. ${plural(failed, 'photo')} couldn’t be converted in this browser; try this page in Safari.`
-    : `Made ${plural(done, 'iPhone photo')} viewable in every browser.`;
+  // Photos finished in another tab, or by this page's background helper after the ones shown here.
+  helperChannel()?.addEventListener('message', (e) => { if (e.data?.type === 'checked') checkedElsewhere(e.data); });
 }
 
 if (typeof document !== 'undefined' && document.getElementById('grid')) start();

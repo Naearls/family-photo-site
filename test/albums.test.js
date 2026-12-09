@@ -65,7 +65,8 @@ describe('albums', () => {
     const byKey = Object.fromEntries(albums.map((a) => [a.key, a]));
     expect(byKey['trip:2024-07-10_2024-07-11']).toMatchObject({ title: 'Disney trip', count: 3, subtitle: 'July 10–11, 2024 · 3 photos' });
     expect(byKey['birthday:1']).toMatchObject({ title: 'Emma’s birthdays', count: 3 });
-    expect(byKey['holiday:christmas']).toMatchObject({ title: 'Christmas', count: 3 });
+    expect(byKey['holiday:christmas']).toMatchObject({ title: 'Christmas', count: 3, latest: '2024-12-25T08:00:00' });
+    expect(byKey['holiday:christmas'].cover.id).toBe('p11'); // the one with someone in it
     expect(byKey['memory:2']).toMatchObject({ title: 'In loving memory of Grandpa Joe', count: 1, subtitle: '1941 – 2025 · 1 photo' });
     expect(byKey['holiday:thanksgiving']).toBeUndefined(); // only one photo
     expect(byKey['birthday:2']).toBeUndefined(); // no photos on his birthday

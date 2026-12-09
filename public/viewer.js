@@ -1,6 +1,7 @@
 // Full-screen photo viewer shared by every page. Swipe or use the arrows to move through `list`.
 import { attachTagComplete } from './tag-complete.js';
 import { attachTagChips } from './tag-chips.js';
+import { closeOnBackdrop } from './dialog-close.js';
 import { $, DAY, TIME, ago, api, asDate, full, isPdf, isVideo, myName, setMyName, thumb, whoAmI, withAge } from './common.js';
 import { ensurePdfThumb } from './pdf.js';
 import { openRecorder, renderStories } from './stories.js';
@@ -8,6 +9,8 @@ import { dateBoxValue, parseDateInput, roughDateLabel } from './date-input.js';
 import { convertPhoto, isHeic } from './heic.js';
 import { openShare } from './share.js';
 import { inList, toggleInList, listItems } from './share-list.js';
+import { openAlbumPicker } from './album-picker.js';
+import { pinnedFirst, pinButton } from './pins.js';
 
 const HTML = `
   <button type="button" class="close" id="v-close" aria-label="Close">×</button>
@@ -39,6 +42,7 @@ const HTML = `
       <button type="button" id="v-story" class="soft" title="Record the story behind this photo">🎙 Tell its story</button>
       <button type="button" id="v-fix" class="soft">Tag people &amp; edit</button>
       <button type="button" id="v-share" class="soft" title="A link anyone can open without the password">🔗 Share link</button>
+      <button type="button" id="v-album" class="soft" title="Put this photo in one of the family's albums">＋ Album</button>
       <button type="button" id="v-list" class="soft" title="Collect photos to share together with one link">＋ Add to list</button>
       <button type="button" id="v-delete" class="soft danger" hidden>Delete</button>
     </div>
@@ -97,7 +101,7 @@ function ensureDialog() {
   d.addEventListener('close', () => $('v-video').pause());
   $('v-prev').addEventListener('click', () => go(state.index - 1));
   $('v-next').addEventListener('click', () => go(state.index + 1));
-  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  closeOnBackdrop(d);
   document.addEventListener('keydown', (e) => {
     if (!d.open) return;
     if (e.target.closest?.('input, textarea')) return;
@@ -110,6 +114,7 @@ function ensureDialog() {
   $('v-story').addEventListener('click', recordStory);
   $('v-fix').addEventListener('click', openFixer);
   $('v-list').addEventListener('click', () => { toggleInList(current()); drawListButton(); });
+  $('v-album').addEventListener('click', () => openAlbumPicker([current()]));
   $('v-share').addEventListener('click', () => {
     const p = current();
     openShare({ kind: 'photo', target: p.id, what: isVideo(p) ? 'video' : isPdf(p) ? 'PDF' : 'photo' });
@@ -390,11 +395,14 @@ const newNames = []; // people a family member added who aren't on the family li
 
 function drawPeople() {
   const box = $('f-people');
-  box.replaceChildren(...everyone.map((x) => {
+  // Names pinned on this device (★) first, then everyone else in name order.
+  box.replaceChildren(...pinnedFirst(everyone).map((x) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle', textContent: x.name });
     b.setAttribute('aria-pressed', fixPeople.has(x.id));
     b.addEventListener('click', () => { fixPeople.has(x.id) ? fixPeople.delete(x.id) : fixPeople.add(x.id); b.setAttribute('aria-pressed', fixPeople.has(x.id)); });
-    return b;
+    const chip = Object.assign(document.createElement('span'), { className: 'pin-chip' });
+    chip.append(b, pinButton(x, drawPeople));
+    return chip;
   }), ...newNames.map((name) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle', textContent: `${name} (new) ×`, title: 'Take off' });
     b.setAttribute('aria-pressed', 'true');

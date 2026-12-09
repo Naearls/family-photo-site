@@ -1,7 +1,7 @@
 // Family & tagged people page (/admin/people): everyone who can be tagged on photos, whether the site
 // recognizes them by face, by how they look (pets) or not at all, plus their samples and birthdays.
-import { loadModels, loadImage, detect, drawBoxes, bestMatch } from './faces.js';
-import { loadPetModels, detectPets, bestPet } from './pets.js';
+import { loadModels, loadImage, detect, drawBoxes, matchFaces, photoYear } from './faces.js';
+import { loadPetModels, detectPets, matchPets } from './pets.js';
 import { clickableFaces } from './face-pick.js';
 import { convertPhoto, isHeic, showHeicFallback } from './heic.js';
 
@@ -16,13 +16,13 @@ const KIND = {
   face: {
     api: 'faces', candidates: 'face-candidates', unscanned: '', ready: () => modelsReady,
     detect: (img, loose) => detect(img, loose ? { minConfidence: 0.2 } : {}),
-    match: (d) => bestMatch(humans(), d), thing: 'face', things: 'faces', sample: 'face sample',
+    match: (ds, year) => matchFaces(humans(), ds, year), thing: 'face', things: 'faces', sample: 'face sample',
     noLoad: 'Face recognition did not load in this browser. Try Chrome or Safari on a computer.',
   },
   pet: {
     api: 'pets', candidates: 'pet-candidates', unscanned: '&for=pets', ready: () => loadPetModels(),
     detect: (img, loose) => detectPets(img, loose ? { minScore: 0.2 } : {}),
-    match: (d) => bestPet(pets(), d), thing: 'dog or cat', things: 'dogs or cats', sample: 'pet sample',
+    match: (ds) => matchPets(pets(), ds), thing: 'dog or cat', things: 'dogs or cats', sample: 'pet sample',
     noLoad: 'Pet recognition did not load in this browser. Try Chrome or Safari on a computer.',
   },
 };
@@ -237,7 +237,8 @@ async function scanPhoto(p, K) {
   if (isHeic(p)) await convertPhoto(p).catch(() => {}); // iPhone photo: use its JPEG copy (Safari can still open the HEIC)
   const img = await loadImage(media(p.r2_key));
   const found = await K.detect(img);
-  const faces = found.map((f) => ({ box: f.box, descriptor: f.descriptor, suggestedId: K.match(f.descriptor)?.person.id ?? null }));
+  const guesses = K.match(found.map((f) => f.descriptor), photoYear(p)); // each person on one face at most
+  const faces = found.map((f, i) => ({ box: f.box, descriptor: f.descriptor, suggestedId: guesses[i]?.person.id ?? null }));
   const scan = await post(`/api/admin/photos/${p.id}/${K.api}`, { width: img.naturalWidth, height: img.naturalHeight, faces });
   img.src = '';
   return scan;
@@ -275,7 +276,7 @@ async function showPhoto(p) {
   const K = picker.K;
   const show = (scan) => {
     Object.assign(current, { faces: scan.faces, width: scan.width, height: scan.height, labels: scan.faces.map((f) => f.person_name || null) });
-    drawBoxes(canvas, current.width, current.height, current.faces, current.labels);
+    drawBoxes(canvas, current.width, current.height, current.faces, current.labels, current.labels.map(Boolean));
   };
   $('pk-list').hidden = true;
   $('pk-view').hidden = false;
@@ -307,9 +308,9 @@ async function showPhoto(p) {
     }
     const open = current.labels.filter((l) => !l).length;
     status.textContent = !scan.faces.length ? `No ${K.things} found in this photo, even looking closely. Go back and try another.`
-      : !open ? `Every ${K.thing} found is already marked. Go back and try another.`
-      : picker.person.pet ? `Tap ${picker.person.name}. Orange boxes aren’t marked yet; green ones already are.`
-      : `Tap ${picker.person.name}’s face. Orange boxes aren’t marked yet; green ones already are.`;
+      : !open ? `Every ${K.thing} found is already marked. Tap a ✓ one to change it, or go back and try another.`
+      : picker.person.pet ? `Tap ${picker.person.name}. Orange boxes aren’t marked yet; ✓ ones already are (tap one to change it).`
+      : `Tap ${picker.person.name}’s face. Orange boxes aren’t marked yet; ✓ ones already are (tap one to change it).`;
   } catch (err) {
     status.textContent = `${err.message} Go back and try another.`;
   }
@@ -319,15 +320,21 @@ clickableFaces($('pk-boxes'), () => picker.current, async (i) => {
   const cur = picker.current;
   const person = picker.person;
   const K = picker.K;
-  if (cur.labels[i]) { $('pk-status').textContent = `That ${K.thing === 'face' ? 'face' : 'one'} is already marked as ${cur.labels[i]}.`; return; }
+  const was = cur.labels[i];
+  if (was === person.name) { $('pk-status').textContent = `That ${K.thing === 'face' ? 'face' : 'one'} is already marked as ${was}.`; return; }
   if (!picker.tiles.has(cur.photo.id) && picker.seen.has(cur.photo.id)) {
     $('pk-status').textContent = `This photo is already one of ${person.name}’s ${K.sample}s. Go back to pick another.`;
     return;
   }
+  // A face marked as someone else (✓) can be changed: it moves to this person and stops teaching the site `was`.
+  if (was && !confirm(`That ${K.thing === 'face' ? 'face' : 'one'} is marked as ${was}. Change it to ${person.name}?`)) return;
   try {
     await post(`/api/admin/photos/${cur.photo.id}/${K.api}/${cur.faces[i].idx}/assign`, { personId: person.id });
+    // One face per person in a photo: the server moved their mark here from any other face.
+    cur.labels = cur.labels.map((l, j) => (j !== i && l === person.name ? null : l));
     cur.labels[i] = person.name;
-    drawBoxes($('pk-boxes'), cur.width, cur.height, cur.faces, cur.labels);
+    if (was) cur.faces[i].person_id = person.id;
+    drawBoxes($('pk-boxes'), cur.width, cur.height, cur.faces, cur.labels, cur.labels.map(Boolean));
     removePickerTile(cur.photo.id); // gone from the list when you go back
     picker.added++;
     $('pk-status').textContent = `Added. That’s ${plural(picker.added, `new ${K.sample}`)} for ${person.name}. This photo is now off the list. Go back to pick another, or close when done.`;

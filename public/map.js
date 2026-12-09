@@ -1,10 +1,13 @@
 // Map page: every photo that has a location, as small photo pins that bunch together when zoomed out.
+// The site sends only pins (where, and the small picture); a tapped pin fetches the photos it opens.
 // Map pictures come from OpenStreetMap; no account or key is needed.
 import { $, api, noPicture, localToday, setupPage, thumb } from './common.js';
 import { showPhotos } from './viewer.js';
 
 /* global L */
-let map, cluster, photos = [], token = 0, timer = null;
+let map, cluster, pins = [], token = 0, timer = null;
+// Photos are opened this many at a time; swiping past the last fetches the next lot.
+const CHUNK = 40;
 
 function pin(p) {
   const html = noPicture(p) ? '<span class="pin-video">▶</span>' : `<img src="${thumb(p)}" alt="" loading="lazy">`;
@@ -45,31 +48,53 @@ async function load({ focus = null } = {}) {
   const mine = ++token;
   const data = await api(`/api/photos?${q}`);
   if (mine !== token) return;
-  photos = data.photos;
+  pins = data.pins;
   cluster.clearLayers();
-  const markers = photos.map((p) => {
-    const m = L.marker([p.lat, p.lon], { icon: pin(p), photo: p, title: p.caption || '' });
+  const markers = pins.map((p) => {
+    const m = L.marker([p.lat, p.lon], { icon: pin(p), photo: p });
     m.on('click', () => openNear(p));
     return m;
   });
   cluster.addLayers(markers);
-  $('map-note').textContent = photos.length
-    ? `${photos.length}${data.nextOffset !== null ? '+' : ''} photo${photos.length === 1 ? '' : 's'} with a location. Tap a bunch to zoom in, tap a photo to open it.`
+  $('map-note').textContent = pins.length
+    ? `${pins.length}${data.nextOffset !== null ? '+' : ''} photo${pins.length === 1 ? '' : 's'} with a location. Tap a bunch to zoom in, tap a photo to open it.`
     : text ? 'No photos with a location match that search.' : 'No photos with a location yet. Phone photos usually include where they were taken.';
-  const target = focus && photos.find((p) => p.id === focus);
+  const target = focus && pins.find((p) => p.id === focus);
   if (target) {
     map.setView([target.lat, target.lon], 15);
     openNear(target);
-  } else if (photos.length) {
-    map.fitBounds(L.latLngBounds(photos.map((p) => [p.lat, p.lon])), { padding: [30, 30], maxZoom: 14 });
+  } else if (pins.length) {
+    map.fitBounds(L.latLngBounds(pins.map((p) => [p.lat, p.lon])), { padding: [30, 30], maxZoom: 14 });
   }
 }
 
+/** The full photos behind some pins (captions, people, tags…), in the pins' order. */
+async function details(list) {
+  if (!list.length) return [];
+  const { photos } = await api(`/api/photos?${new URLSearchParams({ ids: list.map((x) => x.id).join(',') })}`);
+  const byId = new Map(photos.map((x) => [x.id, x]));
+  return list.map((x) => byId.get(x.id)).filter(Boolean); // a photo deleted since the map loaded is skipped
+}
+
 /** Opens the tapped photo; swiping moves through the other photos currently on screen, newest first. */
-function openNear(p) {
+async function openNear(p) {
   const bounds = map.getBounds();
-  const list = photos.filter((x) => x === p || bounds.contains([x.lat, x.lon]));
-  showPhotos(list, list.indexOf(p));
+  const onScreen = pins.filter((x) => x === p || bounds.contains([x.lat, x.lon]));
+  const i = onScreen.indexOf(p);
+  // A few before the tapped photo (to swipe back to) and more after it; the rest as swiping reaches them.
+  const start = Math.max(0, i - CHUNK / 4);
+  let end = Math.min(onScreen.length, start + CHUNK);
+  const list = await details(onScreen.slice(start, end));
+  const at = list.findIndex((x) => x.id === p.id);
+  if (at < 0) return; // deleted since the map loaded
+  const more = async () => {
+    if (end >= onScreen.length) return false;
+    const next = onScreen.slice(end, end + CHUNK);
+    end += next.length;
+    list.push(...await details(next));
+    return end < onScreen.length;
+  };
+  showPhotos(list, at, { more: end < onScreen.length ? more : null });
 }
 
 init();

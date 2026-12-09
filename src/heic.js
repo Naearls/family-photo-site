@@ -32,10 +32,16 @@ export async function saveJpegCopy(db, bucket, id, bytes) {
   return { r2_key: key };
 }
 
-/** HEIC photos that still need a JPEG copy, for the admin's browser to work through. */
-export async function heicPending(db, limit = 50) {
-  const { total } = await db.prepare(`SELECT COUNT(*) AS total FROM photos WHERE content_type LIKE 'image/hei%' AND original_key IS NULL`).first();
+/**
+ * HEIC photos that still need a JPEG copy, for the admin's browser to work through. Both queries read only
+ * those photos (index photos_heic_todo), and `total` stops counting at 500.
+ */
+export async function heicPending(db, limit = 50, skip = []) {
+  const ids = skip.filter((id) => /^[\w-]{1,80}$/.test(id)).slice(0, 50);
+  const notIn = ids.length ? `AND id NOT IN (${ids.map(() => '?').join(',')})` : '';
+  const { total } = await db.prepare(`SELECT COUNT(*) AS total FROM (SELECT 1 FROM photos
+    WHERE content_type LIKE 'image/hei%' AND original_key IS NULL LIMIT 500)`).first();
   const { results } = await db.prepare(`SELECT id, r2_key, content_type FROM photos
-    WHERE content_type LIKE 'image/hei%' AND original_key IS NULL ORDER BY created_at, id LIMIT ?`).bind(limit).all();
+    WHERE content_type LIKE 'image/hei%' AND original_key IS NULL ${notIn} ORDER BY created_at, id LIMIT ?`).bind(...ids, limit).all();
   return { total, photos: results };
 }

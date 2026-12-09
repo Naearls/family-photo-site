@@ -18,6 +18,8 @@ let filters = { people: [], tags: [], years: [] };
 let searchTimer = null;
 let timelineLoaded = false; // the timeline waits while the page opens straight into Growing up
 let near = null; // "See more photos from this location": the photo whose place we're showing
+let kind = ''; // "Show": '' for everything, or 'photo', 'video' or 'pdf' (src/media-kind.js)
+const KIND_NAMES = { photo: 'photos', video: 'videos', pdf: 'PDFs' };
 
 function params() {
   const q = new URLSearchParams();
@@ -25,7 +27,9 @@ function params() {
   if (text) q.set('q', text);
   if ($('mode').checked) q.set('mode', 'any');
   if ($('manual').checked) q.set('manual', '1');
+  if ($('exact').checked) q.set('exact', '1');
   if (near) q.set('near', near);
+  if (kind) q.set('type', kind);
   return q;
 }
 
@@ -37,12 +41,20 @@ function describe(u) {
   const ppl = u.people.filter((n) => !aged.has(n));
   if (ppl.length) parts.push(ppl.join($('mode').checked ? ' or ' : ' and '));
   for (const a of u.ages) parts.push(a.missingBirthday ? `${a.name} age ${a.age} (needs a birthday on the admin page)` : `${a.name} at age ${a.age}`);
-  for (const t of u.tags) parts.push(`#${t}`);
-  for (const w of u.words) parts.push(`“${w}”`);
+  // Similar words found too (src/similar.js): "#pool (also swimming, swim…)".
+  const also = (t) => {
+    const list = u.similar?.[t];
+    if (!list?.length) return '';
+    return ` (also ${list.slice(0, 3).join(', ')}${list.length > 3 ? '…' : ''})`;
+  };
+  for (const t of u.tags) parts.push(`#${t}${also(t)}`);
+  for (const w of u.words) parts.push(`“${w}”${also(w)}`);
   for (const r of u.ranges) parts.push(r.from === r.to ? fmt(r.from) : `${fmt(r.from)} – ${fmt(r.to)}`);
   for (const md of u.monthDays) parts.push(`${MONTHS[+md.slice(0, 2) - 1]} ${+md.slice(3)}, any year`);
   for (const m of u.months) parts.push(`${MONTHS[m - 1]}, any year`);
   if (u.manualOnly && (u.tags.length || u.words.length)) parts.push('manual tags only');
+  if (u.exact && (u.tags.length || u.words.length)) parts.push('exact match only');
+  if (kind) parts.push(`${KIND_NAMES[kind]} only`);
   if (u.near) parts.push(u.near.found ? 'taken at the same place' : 'that photo has no location');
   return parts.length ? `Showing: ${parts.join(' · ')}` : '';
 }
@@ -90,7 +102,9 @@ async function init() {
   if (q.get('tag')) $('q').value = q.get('tag');
   $('mode').checked = q.get('mode') === 'any';
   $('manual').checked = q.get('manual') === '1';
+  $('exact').checked = q.get('exact') === '1';
   near = q.get('near');
+  setUpKinds(filters.types || [], q.get('type'));
   $('q').addEventListener('input', () => {
     showSuggestions();
     clearTimeout(searchTimer);
@@ -101,12 +115,13 @@ async function init() {
   $('q').addEventListener('blur', () => { $('suggest').hidden = true; });
   $('mode').addEventListener('change', reload);
   $('manual').addEventListener('change', reload);
+  $('exact').addEventListener('change', reload);
   $('otd').addEventListener('click', () => {
     $('q').value = /on this day/i.test($('q').value) ? $('q').value.replace(/on this day/i, '').trim() : `${$('q').value.trim()} on this day`.trim();
     reload();
   });
   $('surprise').addEventListener('click', surprise);
-  $('clear').addEventListener('click', () => { near = null; $('q').value = ''; $('mode').checked = false; $('manual').checked = false; reload(); });
+  $('clear').addEventListener('click', () => { near = null; $('q').value = ''; $('mode').checked = false; $('manual').checked = false; $('exact').checked = false; kind = ''; showKind(); reload(); });
   $('more').addEventListener('click', loadMore);
   $('grow-toggle').addEventListener('click', () => setGrowing(!document.body.classList.contains('growing')));
   $('expand-all').addEventListener('click', () => {
@@ -118,6 +133,31 @@ async function init() {
   if (q.get('grow') === '1') setGrowing(true);
   else reload();
   backgroundCatchUp(); // on computers: look at photos nobody has scanned yet, so search can find what's in them
+}
+
+/**
+ * The "Show: All / Photos / Videos / PDFs" buttons. Only the kinds the site has are offered (a kind in the
+ * link stays offered, so an old link still shows what it's filtered to), and none when everything is photos.
+ */
+function setUpKinds(present, fromLink) {
+  kind = KIND_NAMES[fromLink] ? fromLink : '';
+  const offered = new Set([...present, kind].filter(Boolean));
+  const box = $('type-filter');
+  box.hidden = offered.size < 2 && !kind;
+  for (const btn of box.querySelectorAll('[data-type]')) {
+    btn.hidden = !!btn.dataset.type && !offered.has(btn.dataset.type);
+    btn.addEventListener('click', () => {
+      if (kind === btn.dataset.type) return;
+      kind = btn.dataset.type;
+      showKind();
+      reload();
+    });
+  }
+  showKind();
+}
+
+function showKind() {
+  for (const btn of $('type-filter').querySelectorAll('[data-type]')) btn.setAttribute('aria-pressed', String(btn.dataset.type === kind));
 }
 
 /** Switches between the timeline and the Growing up view (public/growing-up.js). */
@@ -159,7 +199,7 @@ function reload() {
   timelineLoaded = true;
   const q = params();
   history.replaceState(null, '', q.toString() ? `?${q}` : location.pathname);
-  $('clear').hidden = !$('q').value.trim() && !near;
+  $('clear').hidden = !$('q').value.trim() && !near && !kind;
   $('otd').setAttribute('aria-pressed', /on this day/i.test($('q').value));
   state.photos = []; state.nextOffset = 0;
   $('timeline').replaceChildren();
@@ -180,7 +220,7 @@ async function loadMore() {
   state.nextOffset = data.nextOffset;
   render();
   $('more').hidden = data.nextOffset === null;
-  const searching = !!$('q').value.trim() || !!near;
+  const searching = !!$('q').value.trim() || !!near || !!kind;
   $('empty').hidden = state.photos.length > 0 || searching;
   $('nomatch').hidden = state.photos.length > 0 || !searching;
   return data.nextOffset !== null;

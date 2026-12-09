@@ -325,6 +325,12 @@ export async function sharedRoutes(request, url, env, now = Date.now()) {
   if (isUpload(s) && photos.length === 1) return page(env, s.title || 'A photo for you', photoPage(token, photos[0]));
   if (isUpload(s) && !photos.length) return page(env, 'This link has ended', `<div class="gone"><h1>This link has ended</h1><p>Ask whoever sent it to send a new one.</p></div>`, 410);
   if (!photos) return page(env, 'This album is gone', `<div class="gone"><h1>This album isn't here any more</h1></div>`, 410);
+  // A hand-made album may have been renamed since the link was made.
+  const fam = s.kind === 'album' && /^family:(\d+)$/.exec(s.target);
+  if (fam) {
+    const a = await env.DB.prepare('SELECT title FROM albums WHERE id = ?').bind(Number(fam[1])).first();
+    if (a) s.title = a.title;
+  }
   return page(env, s.title || 'Photos for you', albumPage(token, s, photos));
 }
 

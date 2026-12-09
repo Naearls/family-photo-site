@@ -1,6 +1,8 @@
 // Photo book: picks the year's best photos for the Photo book page (public/book.js), which lays
 // them out as printable pages. The browser's Print > Save as PDF makes the file a print shop needs.
 
+import { cachedRead } from './read-cache.js';
+
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 export const BOOK_MAX = 300;
 
@@ -30,8 +32,9 @@ export function pickForBook(rows, count) {
 
 /** GET /api/book: the years that have photos; with ?year=2025&count=80, that year's picks. */
 export async function bookRoutes(url, env) {
-  const years = (await env.DB.prepare(`SELECT substr(taken_at, 1, 4) AS year, COUNT(*) AS count FROM photos
-    WHERE content_type LIKE 'image/%' GROUP BY year ORDER BY year DESC`).all()).results;
+  // Reads every photo, so kept an hour (src/read-cache.js).
+  const years = await cachedRead(env, 'book-years', 3600, async () => (await env.DB.prepare(`SELECT substr(taken_at, 1, 4) AS year, COUNT(*) AS count FROM photos
+    WHERE content_type LIKE 'image/%' GROUP BY year ORDER BY year DESC`).all()).results);
   const year = url.searchParams.get('year');
   if (!/^\d{4}$/.test(year || '')) return json({ years });
   const count = Math.min(BOOK_MAX, Math.max(4, Number(url.searchParams.get('count')) || 80));

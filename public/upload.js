@@ -5,6 +5,7 @@
 import { summarize, summaryText, FINISHED } from './upload-queue.js';
 import { showThumb } from './upload-thumbs.js';
 import * as engine from './upload-engine.js';
+import { startHelper } from './photo-helper.js';
 import { openShareUpload } from './share-upload.js';
 
 const { up, events } = engine;
@@ -21,6 +22,7 @@ async function init() {
   if (me.role === 'admin' && me.adminName && !$('uploader').value.trim()) $('uploader').value = me.adminName;
 
   await engine.load();
+  startHelper(); // photos already in get their faces found and iPhone copies made meanwhile (photo-helper.js)
   events.addEventListener('item', (e) => showState(e.detail));
   events.addEventListener('change', () => { syncRows(); refresh(); });
   events.addEventListener('finished', onFinished);

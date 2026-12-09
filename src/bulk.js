@@ -4,6 +4,8 @@ import { cleanTag } from './ingest.js';
 import { confirmSuggestedStatements } from './photo-faces.js';
 
 export const BULK_LIMIT = 500;
+/** SQL for "now" when a photo is approved (photos.reviewed_at, migration 0027); milliseconds keep the order of quick approvals. */
+export const REVIEWED_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const CHUNK = 200; // statements per D1 batch
 
 const cleanPhotoIds = (list) => [...new Set((Array.isArray(list) ? list : []).map(String).filter((id) => /^[\w-]{1,80}$/.test(id)))];
@@ -46,7 +48,7 @@ export async function bulkEdit(db, body = {}) {
     for (const t of addTags) {
       stmts.push(db.prepare('INSERT OR IGNORE INTO tags (photo_id, tag) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?1)').bind(id, t));
     }
-    if (approve) stmts.push(db.prepare('UPDATE photos SET faces_processed = 1 WHERE id = ?').bind(id), ...confirmSuggestedStatements(db, id));
+    if (approve) stmts.push(db.prepare(`UPDATE photos SET faces_processed = 1, reviewed_at = ${REVIEWED_NOW} WHERE id = ?`).bind(id), ...confirmSuggestedStatements(db, id));
   }
   await runChunked(db, stmts);
   return { ok: true, count: photoIds.length };

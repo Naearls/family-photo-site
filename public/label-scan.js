@@ -141,7 +141,7 @@ export async function scanPhoto(p, { img = null, objects = null, chances = null 
   return shown;
 }
 
-/** Fetches the photos not looked at yet: { photos, left, total }. */
+/** Fetches the photos not looked at yet: { photos, left } (total is only counted for the admin page). */
 export async function pending(skip = [], limit = 10) {
   const res = await fetch(`/api/labels/pending?limit=${limit}&skip=${encodeURIComponent(skip.join(','))}`, { credentials: 'same-origin' });
   if (!res.ok) throw new Error('Couldn’t get the list of photos to scan');

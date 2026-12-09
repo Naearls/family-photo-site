@@ -37,6 +37,13 @@ describe('bulk edit', () => {
     expect(peopleOf('b')).toEqual([2]); // unknown person 99 ignored
     expect(rows('SELECT COUNT(*) AS n FROM photos WHERE faces_processed = 1')[0].n).toBe(3);
     expect(tagsOf('c')).toEqual(['lake']);
+    // Stamped for Review's "Recently reviewed".
+    expect(rows('SELECT COUNT(*) AS n FROM photos WHERE reviewed_at IS NOT NULL')[0].n).toBe(3);
+  });
+
+  it('only stamps reviewed_at when approving', async () => {
+    await bulkEdit(db, { photoIds: ['a'], addTags: ['lake'] });
+    expect(rows('SELECT reviewed_at FROM photos WHERE id = ?', 'a')[0].reviewed_at).toBeNull();
   });
 
   it('ignores face matches unless approving', async () => {

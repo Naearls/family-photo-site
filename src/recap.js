@@ -2,6 +2,8 @@
 // second or two each, and the Recaps page plays them as a short movie in the browser. The movie can
 // be saved as a video file from there. Nothing is rendered on the server; this only picks the clips.
 
+import { cachedRead } from './read-cache.js';
+
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
 export const MAX_CLIPS = { quarter: 45, year: 80 };
@@ -48,8 +50,9 @@ export function pickClips(rows, max) {
 export async function recapRoutes(url, env) {
   const period = url.searchParams.get('period');
   if (!period) {
-    const { results } = await env.DB.prepare(`SELECT substr(taken_at, 1, 4) AS y, (CAST(substr(taken_at, 6, 2) AS INTEGER) + 2) / 3 AS q, COUNT(*) AS n
-      FROM photos GROUP BY y, q ORDER BY y DESC, q DESC`).all();
+    // Reads every photo, so kept an hour (src/read-cache.js).
+    const results = await cachedRead(env, 'recap-quarters', 3600, async () => (await env.DB.prepare(`SELECT substr(taken_at, 1, 4) AS y, (CAST(substr(taken_at, 6, 2) AS INTEGER) + 2) / 3 AS q, COUNT(*) AS n
+      FROM photos GROUP BY y, q ORDER BY y DESC, q DESC`).all()).results);
     const years = new Map();
     const quarters = [];
     for (const r of results) {

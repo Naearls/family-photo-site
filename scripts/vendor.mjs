@@ -86,13 +86,14 @@ console.log('Demo database schema written to src/demo-schema.js');
 
 // Which GitHub repository and Worker this build came from, so Admin › Updates can link to the
 // right "Get updates" page (src/updates.js). Only the owner/name is kept, never any credentials.
+// It sits outside vendor/ so it stays behind the password (vendor/ is served without the Worker).
 try {
   const { execSync } = await import('node:child_process');
   const { readFileSync } = await import('node:fs');
   const remote = execSync('git remote get-url origin', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   const repo = remote.match(/github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] || null;
   const worker = readFileSync('wrangler.jsonc', 'utf8').match(/"name"\s*:\s*"([^"]+)"/)?.[1] || null;
-  writeFileSync('public/vendor/build-info.json', JSON.stringify({ repo, worker, builtAt: new Date().toISOString() }));
+  writeFileSync('public/build-info.json', JSON.stringify({ repo, worker, builtAt: new Date().toISOString() }));
 } catch {
-  writeFileSync('public/vendor/build-info.json', JSON.stringify({ repo: null, worker: null }));
+  writeFileSync('public/build-info.json', JSON.stringify({ repo: null, worker: null }));
 }

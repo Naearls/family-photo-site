@@ -49,6 +49,14 @@ export function demoEnv(env) {
   };
 }
 
+// Which tables the demo was built with. When a new migration changes them, the demo starts over
+// on the next visit instead of waiting for the nightly reset (its old tables would break pages).
+export const SCHEMA_STAMP = (() => {
+  let h = 5381;
+  for (let i = 0; i < SCHEMA_SQL.length; i++) h = ((h * 33) ^ SCHEMA_SQL.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+})();
+
 const q = (v) => (v == null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
 
 /**
@@ -81,7 +89,7 @@ export async function resetDemo(db, bucket, now = Date.now()) {
   await db.exec(SCHEMA_SQL + [
     'CREATE TABLE demo_meta (k TEXT PRIMARY KEY, v TEXT);',
     'CREATE TABLE demo_seeded (pexels_id TEXT PRIMARY KEY, ok INTEGER NOT NULL);',
-    `INSERT INTO demo_meta (k, v) VALUES ('reset_at', ${q(new Date(now).toISOString())});`,
+    `INSERT INTO demo_meta (k, v) VALUES ('reset_at', ${q(new Date(now).toISOString())}), ('schema', ${q(SCHEMA_STAMP)});`,
     `INSERT INTO people (name, birthday, pet) VALUES ${PEOPLE.map((p) => `(${q(p.name)}, ${q(p.birthday)}, ${p.pet ? 1 : 0})`).join(', ')};`,
     `INSERT INTO senders (email, name) VALUES ${SENDERS.map((s) => `(${q(s.email)}, ${q(s.name)})`).join(', ')};`,
   ].join('\n'));
@@ -136,6 +144,8 @@ export async function demoStatus(db) {
   const meta = await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'demo_meta'").first();
   const total = demoPhotos().length;
   if (!meta) return { ready: false, needsReset: true, done: 0, total, failed: 0 };
+  const stamp = await db.prepare("SELECT v FROM demo_meta WHERE k = 'schema'").first();
+  if (stamp?.v !== SCHEMA_STAMP) return { ready: false, needsReset: true, done: 0, total, failed: 0 };
   const r = await db.prepare('SELECT COUNT(*) AS done, SUM(ok = 0) AS failed FROM demo_seeded').first();
   const ready = !!(await db.prepare("SELECT v FROM demo_meta WHERE k = 'ready'").first());
   return { ready, needsReset: false, done: r.done, total, failed: r.failed || 0 };

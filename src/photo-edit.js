@@ -3,6 +3,7 @@ import { cleanTag } from './ingest.js';
 import { parseDateInput } from '../public/date-input.js';
 import { dateStatements } from './dates.js';
 import { LABELS_JSON } from './labels.js';
+import { unmarkGoneStatements } from './photo-faces.js';
 
 const cleanPersonIds = (list) => [...new Set((Array.isArray(list) ? list : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
 
@@ -37,8 +38,9 @@ export async function editPhoto(db, id, body = {}) {
     const ids = cleanPersonIds(body.personIds);
     const keep = ids.length ? `AND person_id NOT IN (${ids.join(',')})` : '';
     stmts.push(db.prepare(`DELETE FROM photo_people WHERE photo_id = ? ${keep}`).bind(id));
-    // A face (or pet) marked as someone who was just taken off this photo goes back to unmarked.
-    for (const t of ['photo_faces', 'photo_pets']) stmts.push(db.prepare(`UPDATE ${t} SET person_id = NULL WHERE photo_id = ? AND person_id IS NOT NULL ${keep}`).bind(id));
+    // A face (or pet) marked as someone who was just taken off this photo goes back to unmarked,
+    // and stops being one of their face samples.
+    stmts.push(...(await unmarkGoneStatements(db, id, ids)));
     ids.forEach((pid) => stmts.push(db.prepare('INSERT OR IGNORE INTO photo_people (photo_id, person_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM people WHERE id = ?2)').bind(id, pid)));
   }
   if (stmts.length) await db.batch(stmts);

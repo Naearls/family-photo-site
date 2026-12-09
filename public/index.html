@@ -26,6 +26,14 @@
     </details>
   </nav>
 
+  <div class="search-wrap">
+  <div class="type-filter" id="type-filter" role="group" aria-label="Show only" hidden>
+    <span class="type-label">Show</span>
+    <button type="button" class="chip-toggle" data-type="" aria-pressed="true">All</button>
+    <button type="button" class="chip-toggle" data-type="photo" aria-pressed="false">Photos</button>
+    <button type="button" class="chip-toggle" data-type="video" aria-pressed="false">Videos</button>
+    <button type="button" class="chip-toggle" data-type="pdf" aria-pressed="false">PDFs</button>
+  </div>
   <section class="search" aria-label="Search photos">
     <div class="search-box">
       <input id="q" type="search" placeholder="Search: Emma beach 2024, June to August, on this day…" autocomplete="off" enterkeyhint="search" aria-autocomplete="list" aria-controls="suggest">
@@ -42,10 +50,16 @@
         <button type="button" class="info" aria-label="What does Manual tags only do?">ⓘ</button>
         <span class="tip" id="manual-tip" role="tooltip">Removes all the automatically generated tags from the search, so only tags people added themselves count.</span>
       </span>
+      <span class="check-info">
+        <label class="check"><input type="checkbox" id="exact" aria-describedby="exact-tip"> Exact match only</label>
+        <button type="button" class="info" aria-label="What does Exact match only do?">ⓘ</button>
+        <span class="tip" id="exact-tip" role="tooltip">Search finds similar words too: hug finds hugs and hugging, pool finds swimming, pets finds dogs and cats. Tick this to find only the exact words you typed.</span>
+      </span>
       <span id="understood" class="muted"></span>
       <button type="button" id="clear" class="link" hidden>Clear</button>
     </div>
   </section>
+  </div>
 
   <main id="timeline" aria-live="polite"></main>
 

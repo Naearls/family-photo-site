@@ -2,6 +2,10 @@
 // after pressing Upload. It carries on with the upload here (see upload-engine.js) and links back
 // to the Upload page, or to Review once everything is in.
 import { saved, summarize, FINISHED } from './upload-queue.js';
+import { startHelper } from './photo-helper.js';
+
+// New photos get their faces found and iPhone copies made in the background, on any page (photo-helper.js).
+startHelper();
 
 async function start() {
   // Cheap check first: only load the uploader when something is actually waiting to go up.

@@ -254,7 +254,8 @@ export async function sha256(bytes) {
  * stores the original, and records it. Used by both email intake and the Upload page.
  */
 export async function saveMedia(store, { bytes, contentType, filename, caption = null, tags = [], personIds = [],
-  sender = null, batchId = null, fallbackDate = null, fallbackSource = 'email', now = new Date(), newId = () => crypto.randomUUID() }) {
+  sender = null, batchId = null, fallbackDate = null, fallbackSource = 'email', now = new Date(), newId = () => crypto.randomUUID(),
+  knownDate = null, knownSource = 'icloud', knownLat = null, knownLon = null }) {
   const hash = await sha256(bytes);
   const existing = await store.findByHash(hash);
   if (existing) {
@@ -263,6 +264,10 @@ export async function saveMedia(store, { bytes, contentType, filename, caption =
   }
   const meta = contentType.startsWith('image/') ? await readPhotoMeta(bytes) : { takenAt: null, lat: null, lon: null };
   let takenAt = meta.takenAt, source = 'exif';
+  // A date and place the photo came with from elsewhere (an iCloud album records both, with the
+  // time zone, even when the file itself doesn't say). Better than a video's own clock, which is UTC.
+  if (!takenAt && knownDate) { takenAt = knownDate; source = knownSource; }
+  if (meta.lat == null && knownLat != null && knownLon != null) { meta.lat = knownLat; meta.lon = knownLon; }
   if (!takenAt && contentType.startsWith('video/')) {
     const d = readVideoDate(bytes);
     if (d) { takenAt = naive(d); source = 'video'; }

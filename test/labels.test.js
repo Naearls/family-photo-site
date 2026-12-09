@@ -10,7 +10,7 @@ const chancesWith = (pairs) => { const c = new Float32Array(1001); for (const [i
 describe('thingLabels', () => {
   it('names one sure thing, and adds up breeds into "dog"', () => {
     const golden = IMAGENET_NAMES.indexOf('golden retriever'), lab = IMAGENET_NAMES.indexOf('labrador retriever');
-    const labels = thingLabels([{ chances: chancesWith([[golden, 0.55], [lab, 0.3]]) }]).map((l) => l.label);
+    const labels = thingLabels([{ chances: chancesWith([[golden, 0.62], [lab, 0.3]]) }]).map((l) => l.label);
     expect(labels).toContain('golden retriever');
     expect(labels).toContain('dog');
     expect(labels).not.toContain('labrador retriever'); // not sure enough on its own
@@ -20,12 +20,19 @@ describe('thingLabels', () => {
     expect(thingLabels([{ chances: chancesWith([[459, 0.9]]) }])).toEqual([]); // blocked class
   });
   it('uses the object detector, but never "person"', () => {
-    const labels = thingLabels([{ objects: [{ cls: 17, score: 0.8 }, { cls: 0, score: 0.99 }, { cls: 60, score: 0.4 }] }]);
+    const labels = thingLabels([{ objects: [{ cls: 17, score: 0.9 }, { cls: 0, score: 0.99 }, { cls: 60, score: 0.4 }] }]);
     expect(labels.map((l) => l.label)).toEqual(['dog']);
   });
-  it('keeps the best score across video frames', () => {
-    const labels = thingLabels([{ objects: [{ cls: 17, score: 0.62 }] }, { objects: [{ cls: 17, score: 0.9 }] }, { objects: [] }]);
-    expect(labels).toEqual([{ label: 'dog', kind: 'thing', score: 0.9 }]);
+  it('keeps the best score across video frames, but only for things seen in 2 or more frames', () => {
+    const labels = thingLabels([{ objects: [{ cls: 17, score: 0.88 }, { cls: 3, score: 0.8 }] }, { objects: [{ cls: 17, score: 0.95 }] }, { objects: [] }]);
+    expect(labels).toEqual([{ label: 'dog', kind: 'thing', score: 0.95 }]);
+  });
+  it('needs much more certainty for food and animals (bright bibs and puzzles look like pizza or cake)', () => {
+    const pizza = IMAGENET_NAMES.indexOf('pizza');
+    expect(thingLabels([{ chances: chancesWith([[pizza, 0.7]]) }])).toEqual([]);
+    expect(thingLabels([{ objects: [{ cls: 60, score: 0.8 }, { cls: 53, score: 0.75 }, { cls: 17, score: 0.72 }] }])).toEqual([]);
+    expect(thingLabels([{ objects: [{ cls: 60, score: 0.9 }] }]).map((l) => l.label)).toEqual(['cake']);
+    expect(thingLabels([{ objects: [{ cls: 3, score: 0.75 }] }]).map((l) => l.label)).toEqual(['motorcycle']);
   });
 });
 
@@ -79,7 +86,8 @@ describe('saving and searching labels', () => {
     expect((await labelsPending(db)).photos.map((p) => p.id)).toEqual(['a', 'b', 'v']);
     expect((await saveLabels(db, 'a', { labels: [], version: LABELS_VERSION - 1 })).status).toBe(409);
     await saveLabels(db, 'a', { labels: [{ label: 'dog', score: 0.9 }], version: LABELS_VERSION });
-    expect(await labelsPending(db)).toMatchObject({ left: 2, total: 3 });
+    expect(await labelsPending(db)).toMatchObject({ left: 2, total: null }); // counting all photos only for the admin page
+    expect(await labelsPending(db, { withTotal: true })).toMatchObject({ left: 2, total: 3 });
   });
 
   it('finds spotted labels by plain words and plurals, unless only manual tags are wanted', async () => {
@@ -109,5 +117,25 @@ describe('saving and searching labels', () => {
   it('does not show a label the photo already has as a tag', async () => {
     await saveLabels(db, 'b', { labels: [{ label: 'beach' }, { label: 'sand' }], version: LABELS_VERSION });
     expect((await shownLabels(db, 'b')).map((l) => l.label)).toEqual(['sand']);
+  });
+});
+
+describe('migration 0028 (stricter rules for labels already saved)', () => {
+  it('drops weak food, animal and video labels and keeps the rest', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(':memory:');
+    const dir = new URL('../migrations/', import.meta.url);
+    const files = readdirSync(dir).filter((n) => n.endsWith('.sql')).sort();
+    for (const f of files.filter((n) => n < '0028')) db.exec(readFileSync(new URL(f, dir), 'utf8'));
+    const add = db.prepare("INSERT INTO photos (id, r2_key, content_type, taken_at, taken_at_source, labels_version) VALUES (?, ?, ?, '2024-01-01', 'exif', 1)");
+    add.run('p', 'o/p', 'image/jpeg'); add.run('v', 'o/v', 'video/mp4');
+    const label = db.prepare('INSERT INTO photo_labels (photo_id, label, kind, score) VALUES (?, ?, ?, ?)');
+    for (const [id, l, k, sc] of [['p', 'pizza', 'thing', 0.6], ['p', 'cake', 'thing', 0.9], ['p', 'beach', 'thing', 0.45], ['p', 'chair', 'thing', 0.55],
+      ['p', 'motorcycle', 'thing', 0.7], ['p', 'happy', 'text', 0.8], ['v', 'dog', 'thing', 0.7], ['v', 'swing', 'thing', 0.7], ['v', 'tent', 'thing', 0.9]]) label.run(id, l, k, sc);
+    for (const f of files.filter((n) => n >= '0028')) db.exec(readFileSync(new URL(f, dir), 'utf8'));
+    const left = db.prepare("SELECT photo_id || ':' || label AS x FROM photo_labels ORDER BY x").all().map((r) => r.x);
+    expect(left).toEqual(['p:beach', 'p:cake', 'p:happy', 'p:motorcycle', 'v:tent']);
+    expect(db.prepare('SELECT DISTINCT labels_version AS v FROM photos').all()).toEqual([{ v: 2 }]);
   });
 });

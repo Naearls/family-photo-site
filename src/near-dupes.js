@@ -8,7 +8,7 @@
 //   - the sharper file (more pixels) is the one kept and shown;
 //   - the date comes from whichever copy has the camera's own date (then a typed-in one, then the
 //     earliest send date), and the place from whichever copy has one;
-//   - tags, people, captions, hearts and comments from both are kept.
+//   - tags, people, captions, hearts, comments and hand-made album places from both are kept.
 // The merged-away copy's files stay in storage and the admin page lists every merge, so a wrong one
 // can be split apart again.
 import { mergeStatements } from './duplicates.js';
@@ -145,7 +145,7 @@ export function mergeIntoStatements(db, keep, drop, { dropTags, dropPeople, keep
       .bind(date.taken_at, date.taken_at_source, date.date_precision, keep.id)] : []),
     ...(hasPlace(drop) && !hasPlace(keep) ? [db.prepare('UPDATE photos SET lat = ?, lon = ? WHERE id = ?').bind(drop.lat, drop.lon, keep.id)] : []),
     ...move('hearts', true), ...move('comments'), ...move('suggestions'), ...move('growing_picks'), ...move('face_sample_photos', true),
-    ...move('photo_hashes'),
+    ...move('photo_hashes'), ...move('album_photos', true),
     ...(drop.hash ? [db.prepare('INSERT OR REPLACE INTO photo_hashes (hash, photo_id) VALUES (?, ?)').bind(drop.hash, keep.id)] : []),
     db.prepare('UPDATE photo_merges SET kept_id = ? WHERE kept_id = ? AND split_at IS NULL').bind(keep.id, drop.id),
     ...deletePhotoFacesStatements(db, drop.id),
@@ -157,6 +157,28 @@ export function mergeIntoStatements(db, keep, drop, { dropTags, dropPeople, keep
 
 const tagsOf = async (db, id) => (await db.prepare('SELECT tag FROM tags WHERE photo_id = ? ORDER BY tag').bind(id).all()).results.map((r) => r.tag);
 const peopleOf = async (db, id) => (await db.prepare('SELECT person_id FROM photo_people WHERE photo_id = ? ORDER BY person_id').bind(id).all()).results.map((r) => r.person_id);
+
+/**
+ * The fingerprint cut into MATCH_BITS + 1 pieces, as [start, length] in hex digits (1-based, as SQL's substr).
+ * Two fingerprints at most MATCH_BITS bits apart differ in at most MATCH_BITS pieces, so they share at least
+ * one piece exactly. Each piece has its own index (migrations/0032_fingerprint_bands.sql): keep the two alike.
+ */
+export const FP_BANDS = [[1, 4], [5, 4], [9, 4], [13, 4], [17, 4], [21, 3], [24, 3], [27, 3], [30, 3]];
+const bandsOf = (fp) => FP_BANDS.map(([start, len]) => fp.slice(start - 1, start - 1 + len));
+
+// Photos that could be another copy of the photo with fingerprint `fp`: those sharing at least one piece of
+// it, read by index rather than every photo on the site for every new photo (FP_BANDS). When both photos have
+// a camera date, copies are taken within MAX_CAMERA_GAP_MS of each other (couldBeSameShot), so the rest are
+// left out here before their files are looked at.
+export async function lookAlikeCandidates(db, row, fp) {
+  const { results } = await db.prepare(`SELECT id, fp, taken_at, taken_at_source FROM photos
+    WHERE (${FP_BANDS.map(([start, len]) => `substr(fp, ${start}, ${len}) = ?`).join(' OR ')})
+    AND fp != 'flat' AND id != ? AND content_type LIKE 'image/%'`).bind(...bandsOf(fp), row.id).all();
+  const t = Date.parse(row.taken_at + 'Z');
+  if (row.taken_at_source !== 'exif' || Number.isNaN(t)) return results;
+  return results.filter((r) => r.taken_at_source !== 'exif'
+    || !(Math.abs(Date.parse(r.taken_at + 'Z') - t) > MAX_CAMERA_GAP_MS));
+}
 
 /**
  * Saves a photo's fingerprint (only the first one sent counts) and merges it with any photo that is the
@@ -171,8 +193,7 @@ export async function saveFingerprint(env, id, fp) {
   await db.prepare('UPDATE photos SET fp = ? WHERE id = ? AND fp IS NULL').bind(fp, id).run();
   if (fp === 'flat') return { ok: true };
 
-  const { results } = await db.prepare(`SELECT id, fp FROM photos WHERE fp IS NOT NULL AND fp != 'flat' AND id != ?
-    AND content_type LIKE 'image/%'`).bind(id).all();
+  const results = await lookAlikeCandidates(db, row, fp);
   const close = results.map((r) => ({ id: r.id, dist: distance(fp, r.fp) })).filter((r) => r.dist <= MATCH_BITS).sort((a, b) => a.dist - b.dist);
   if (!close.length) return { ok: true };
   const apart = new Set((await db.prepare('SELECT a, b FROM not_duplicates WHERE a = ? OR b = ?').bind(id, id).all())

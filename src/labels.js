@@ -2,6 +2,7 @@
 // Anyone signed in can send them (like fingerprints), take one off, or make one a real tag.
 import { LABELS_VERSION } from '../public/labels.js';
 import { cleanTag } from './ingest.js';
+import { cachedRead } from './read-cache.js';
 
 const MAX_LABELS = 60;
 const KINDS = new Set(['thing', 'text']);
@@ -10,15 +11,19 @@ export const cleanLabel = (raw) => cleanTag(`${String(raw).slice(0, 38)} x`).rep
 const SCANNABLE = "(content_type LIKE 'image/%' OR content_type LIKE 'video/%')";
 
 /** Photos (and videos) not yet looked at by the current rules, oldest first, for a browser to scan. */
-export async function labelsPending(db, { limit = 10, skip = [] } = {}) {
+export async function labelsPending(db, { limit = 10, skip = [], withTotal = false, env = null } = {}) {
   const notIn = skip.length ? `AND id NOT IN (${skip.map(() => '?').join(',')})` : '';
   const where = `(labels_version IS NULL OR labels_version < ?) AND ${SCANNABLE}`;
   const [{ results }, count] = await Promise.all([
-    db.prepare(`SELECT id, r2_key, thumb_key, content_type FROM photos WHERE ${where} ${notIn} ORDER BY created_at, id LIMIT ?`)
+    db.prepare(`SELECT id, r2_key, thumb_key, content_type FROM photos WHERE ${where} ${notIn}
+      ORDER BY +created_at, id LIMIT ?`) // "+": sort the few to do, rather than walk every photo by date
       .bind(LABELS_VERSION, ...skip, limit).all(),
     db.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${where}`).bind(LABELS_VERSION).first(),
   ]);
-  const total = (await db.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${SCANNABLE}`).first()).n;
+  // Counting every photo reads them all, so only the admin page asks for it (?total=1).
+  // With `env` it's kept ten minutes (src/read-cache.js).
+  const countAll = async () => (await db.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${SCANNABLE}`).first()).n;
+  const total = !withTotal ? null : env ? await cachedRead(env, 'scannable-count', 600, countAll) : await countAll();
   return { photos: results, left: count.n, total, version: LABELS_VERSION };
 }
 
@@ -81,7 +86,7 @@ export async function labelRoutes(request, url, env) {
   if (url.pathname === '/api/labels/pending' && request.method === 'GET') {
     const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 10));
     const skip = (url.searchParams.get('skip') || '').split(',').filter((s) => /^[\w-]{1,80}$/.test(s)).slice(0, 200);
-    return json(await labelsPending(db, { limit, skip }));
+    return json(await labelsPending(db, { limit, skip, withTotal: url.searchParams.get('total') === '1', env }));
   }
   let m = url.pathname.match(/^\/api\/photos\/([\w-]+)\/labels$/);
   if (m && request.method === 'PUT') {

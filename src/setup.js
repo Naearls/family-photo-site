@@ -2,6 +2,7 @@
 // sets up their copy of the site. Each step is checked from what the site can see for itself, so
 // nobody has to remember what they've done. See SETUP.md for the whole walk-through.
 import { loadSettings, saveSetting, EDITABLE, isOwnDomainHost } from './settings.js';
+import { cachedRead } from './read-cache.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const count = async (db, sql) => (await db.prepare(sql).first().catch(() => null))?.n || 0;
@@ -19,6 +20,13 @@ export async function setupStatus(env, url) {
     // Only worth showing while that address still isn't allowed in.
     if (t?.from && !(await db.prepare('SELECT 1 FROM senders WHERE email = ?').bind(t.from).first())) turnedAway = t;
   } catch { /* ignore */ }
+  // Counting the photos reads every one, and the Admin page asks each time it opens: counted once, kept 10 minutes.
+  // Whether there are any is checked fresh, so a new site's first photo ticks its step off at once.
+  const countPhotos = () => count(db, 'SELECT COUNT(*) AS n FROM photos');
+  const anyPhotos = !!(await db.prepare('SELECT 1 FROM photos LIMIT 1').first().catch(() => null));
+  let photoCount = anyPhotos ? await cachedRead(env, 'photo-count', 600, countPhotos) : 0;
+  if (anyPhotos && !photoCount) photoCount = await countPhotos();
+  const peopleCount = await count(db, 'SELECT COUNT(*) AS n FROM people');
   const backup = await db.prepare("SELECT value FROM backup_settings WHERE key = 'refresh_token'").first().catch(() => null);
 
   const steps = {
@@ -27,11 +35,11 @@ export async function setupStatus(env, url) {
     email: { done: !!saved.photo_address, address: saved.photo_address || null, mailDomain: env.MAIL_DOMAIN || null },
     senders: { done: senders > 0, count: senders, turnedAway },
     people: {
-      done: (await count(db, 'SELECT COUNT(*) AS n FROM people')) > 0,
-      count: await count(db, 'SELECT COUNT(*) AS n FROM people'),
+      done: peopleCount > 0,
+      count: peopleCount,
       withFaces: await count(db, "SELECT COUNT(*) AS n FROM people WHERE descriptors <> '[]'"),
     },
-    photos: { done: (await count(db, 'SELECT COUNT(*) AS n FROM photos')) > 0, count: await count(db, 'SELECT COUNT(*) AS n FROM photos') },
+    photos: { done: photoCount > 0, count: photoCount },
     // Nice to have; the site works without them.
     adminEmail: { done: !!env.ADMIN_EMAIL, optional: true },
     weekly: { done: (await count(db, 'SELECT COUNT(*) AS n FROM weekly_subscribers')) > 0, optional: true },

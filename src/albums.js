@@ -4,9 +4,11 @@
 //   holiday:christmas            Christmas, Thanksgiving, Halloween… every year
 //   tag:beach                    any tag on enough photos
 //   memory:all, memory:3         photos of family members who have passed away (marked by the admin)
+//   family:12                    an album someone in the family made by hand (src/family-albums.js)
 // Each album is a WHERE clause on photos, so the timeline list, the slideshow and the
 // albums page all show the same photos for it.
 
+import { cachedRead } from './read-cache.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -122,6 +124,11 @@ export function albumWhere(key, ctx) {
     if (!ids.length) return null;
     return { where: [`p.id IN (SELECT photo_id FROM photo_people WHERE person_id IN (${ids.map(() => '?').join(',')}))`], args: ids };
   }
+  if (kind === 'family') {
+    const a = (ctx.family || []).find((x) => x.id === Number(value));
+    if (!a) return null;
+    return { where: ['p.id IN (SELECT photo_id FROM album_photos WHERE album_id = ?)'], args: [a.id] };
+  }
   if (kind === 'tag') {
     if (!value) return null;
     return { where: ['p.id IN (SELECT photo_id FROM tags WHERE tag = ?)'], args: [value] };
@@ -130,10 +137,13 @@ export function albumWhere(key, ctx) {
 }
 
 /** What albumWhere needs to know: people with birthdays and the years that have photos. */
-export async function albumContext(db) {
+export async function albumContext(db, env = null) {
   const people = (await db.prepare('SELECT id, name, birthday, deceased, passed_on FROM people').all()).results;
-  const years = (await db.prepare('SELECT DISTINCT CAST(substr(taken_at, 1, 4) AS INTEGER) AS y FROM photos').all()).results;
-  return { people, years: years.map((r) => r.y) };
+  // The years read every photo, so with `env` they're kept up to three hours (src/read-cache.js).
+  const readYears = async () => (await db.prepare('SELECT DISTINCT CAST(substr(taken_at, 1, 4) AS INTEGER) AS y FROM photos').all()).results;
+  const years = env ? await cachedRead(env, 'album-years', 3 * 3600, readYears) : await readYears();
+  const family = (await db.prepare('SELECT id, title, note FROM albums ORDER BY updated_at DESC, id DESC').all()).results;
+  return { people, years: years.map((r) => r.y), family };
 }
 
 const fmtDay = (d, withYear) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
@@ -145,32 +155,57 @@ export function tripDates(from, to) {
   return `${fmtDay(from)} – ${fmtDay(to)}, ${to.slice(0, 4)}`;
 }
 
-const COVER = `(SELECT json_object('id', c.id, 'r2_key', c.r2_key, 'thumb_key', c.thumb_key, 'content_type', c.content_type)
-  FROM photos c WHERE c.id IN (SELECT p.id FROM photos p WHERE %W)
-  ORDER BY (c.content_type NOT LIKE 'image/%' AND c.thumb_key IS NULL), (SELECT COUNT(*) FROM hearts WHERE photo_id = c.id) DESC,
-    (SELECT COUNT(*) FROM photo_people WHERE photo_id = c.id) DESC, c.taken_at LIMIT 1)`;
+// The cover is the album's best photo: a picture (or a video with a thumbnail) first, then the most hearts,
+// then the most people, then the earliest.
+const coverRank = (r) => [r.no_thumb, -r.hearts, -r.people, r.taken_at];
+const better = (a, b) => {
+  const x = coverRank(a), y = coverRank(b);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i];
+  return false;
+};
+// D1 takes at most 100 values per query, so albums are looked at in groups that stay under that.
+const MAX_ARGS = 90;
 
-/** Count and cover photo for each album; drops albums with too few photos. */
+/**
+ * Count, newest date and cover photo for each album; drops albums with too few photos. Every album is
+ * worked out in one pass over the photos (a yes/no column per album), rather than three passes per album:
+ * the site's database has a daily limit on rows read.
+ */
 async function summarize(db, albums, ctx) {
-  const out = [];
-  // One query per album keeps it simple; a family site has a few dozen albums at most.
-  const stmts = [], kept = [];
+  const items = [];
   for (const a of albums) {
     const w = albumWhere(a.key, ctx);
-    if (!w) continue;
-    const where = w.where.join(' AND ');
-    stmts.push(db.prepare(`SELECT (SELECT COUNT(*) FROM photos p WHERE ${where}) AS count, ${COVER.replace('%W', where)} AS cover,
-      (SELECT MAX(p.taken_at) FROM photos p WHERE ${where}) AS latest`).bind(...w.args, ...w.args, ...w.args));
-    kept.push(a);
+    if (w) items.push({ a, where: w.where.join(' AND '), args: w.args, count: 0, latest: null, cover: null });
   }
-  if (!stmts.length) return out;
-  const results = [];
-  for (const s of stmts) results.push(await s.first());
-  kept.forEach((a, i) => {
-    const r = results[i];
-    if (!r || r.count < (a.min || MIN_ALBUM)) return;
-    out.push({ ...a, count: r.count, latest: r.latest, cover: r.cover ? JSON.parse(r.cover) : null });
-  });
+  const groups = [];
+  for (const it of items) {
+    const g = groups[groups.length - 1];
+    if (g && g.args + it.args.length <= MAX_ARGS) { g.items.push(it); g.args += it.args.length; } else groups.push({ items: [it], args: it.args.length });
+  }
+  for (const g of groups) {
+    const flags = g.items.map((it, i) => `(CASE WHEN ${it.where} THEN 1 ELSE 0 END) AS f${i}`).join(',\n      ');
+    const { results } = await db.prepare(`SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at,
+        (p.content_type NOT LIKE 'image/%' AND p.thumb_key IS NULL) AS no_thumb,
+        (SELECT COUNT(*) FROM hearts WHERE photo_id = p.id) AS hearts,
+        (SELECT COUNT(*) FROM photo_people WHERE photo_id = p.id) AS people,
+        ${flags}
+      FROM photos p`).bind(...g.items.flatMap((it) => it.args)).all();
+    for (const row of results) {
+      g.items.forEach((it, i) => {
+        if (!row[`f${i}`]) return;
+        it.count++;
+        if (!it.latest || row.taken_at > it.latest) it.latest = row.taken_at;
+        if (!it.cover || better(row, it.cover)) it.cover = row;
+      });
+    }
+  }
+  const out = [];
+  for (const it of items) {
+    if (it.count < (it.a.min ?? MIN_ALBUM)) continue;
+    const c = it.cover;
+    out.push({ ...it.a, count: it.count, latest: it.latest,
+      cover: c ? { id: c.id, r2_key: c.r2_key, thumb_key: c.thumb_key, content_type: c.content_type } : null });
+  }
   return out;
 }
 
@@ -180,10 +215,19 @@ export function lifeYears(p) {
   return born && died ? `${born} – ${died}` : died ? `Until ${died}` : '';
 }
 
+// The album list counts the photos of every album (most of them by reading through all the photos), so it
+// is kept for ALBUMS_SECONDS; making or changing a hand-made album clears it (src/family-albums.js).
+export const ALBUMS_CACHE_KEY = 'albums';
+const ALBUMS_SECONDS = 3 * 3600;
+
 /** GET /api/albums: every album worth showing, grouped by kind. */
 export async function listAlbums(env) {
+  return json({ albums: await cachedRead(env, ALBUMS_CACHE_KEY, ALBUMS_SECONDS, () => buildAlbums(env)) });
+}
+
+async function buildAlbums(env) {
   const db = env.DB;
-  const ctx = await albumContext(db);
+  const ctx = await albumContext(db, env);
   const points = (await db.prepare(`SELECT substr(taken_at, 1, 10) AS day, lat, lon FROM photos WHERE lat IS NOT NULL AND lon IS NOT NULL`).all()).results;
   const trips = findTrips(points);
   // Name a trip after its most used tag, if it has one ("Disney trip").
@@ -204,7 +248,10 @@ export async function listAlbums(env) {
   const tags = (await db.prepare('SELECT tag, COUNT(*) AS n FROM tags GROUP BY tag HAVING n >= ? ORDER BY n DESC, tag LIMIT 40').bind(MIN_TAG_ALBUM).all()).results;
   const tagAlbums = tags.map((t) => ({ key: `tag:${t.tag}`, kind: 'tag', title: `#${t.tag}`, subtitle: '', min: MIN_TAG_ALBUM }));
 
-  const all = await summarize(db, [...memoryAlbums, ...tripAlbums, ...birthdayAlbums, ...holidayAlbums, ...tagAlbums], ctx);
+  // Albums made by hand show even while empty, so whoever made one can start filling it.
+  const familyAlbums = ctx.family.map((a) => ({ key: `family:${a.id}`, kind: 'family', id: a.id, title: a.title, note: a.note || '', subtitle: a.note || '', min: 0 }));
+
+  const all = await summarize(db, [...familyAlbums, ...memoryAlbums, ...tripAlbums, ...birthdayAlbums, ...holidayAlbums, ...tagAlbums], ctx);
   for (const a of all) {
     if (a.kind !== 'trip') a.subtitle = [a.subtitle, `${a.count} photo${a.count === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
     else a.subtitle = `${a.subtitle} · ${a.count} photo${a.count === 1 ? '' : 's'}`;
@@ -212,12 +259,12 @@ export async function listAlbums(env) {
   }
   // Newest trips first; the other kinds keep their order.
   all.sort((a, b) => (a.kind === 'trip' && b.kind === 'trip' ? b.key.localeCompare(a.key) : 0));
-  return json({ albums: all });
+  return all;
 }
 
 /** For the timeline list and the slideshow: adds an album's clause to `where`/`args`. False if unknown. */
-export async function addAlbumFilter(db, key, where, args) {
-  const w = albumWhere(key, await albumContext(db));
+export async function addAlbumFilter(db, key, where, args, env = null) {
+  const w = albumWhere(key, await albumContext(db, env));
   if (!w) return false;
   where.push(...w.where);
   args.push(...w.args);

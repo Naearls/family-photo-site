@@ -180,6 +180,14 @@ describe('demo logins', () => {
     return { status: res.status, headers: res.headers, text: await res.text() };
   }
 
+  it('search finds similar words, and exact=1 turns that off', async () => {
+    const loose = JSON.parse((await call('demo', 'GET', '/api/photos?q=pets')).text);
+    expect(loose.understood.similar.pets).toContain('dog');
+    const exact = JSON.parse((await call('demo', 'GET', '/api/photos?q=pets&exact=1')).text);
+    expect(exact.understood).toMatchObject({ exact: true, similar: {} });
+    expect(exact.photos.length).toBeLessThanOrEqual(loose.photos.length);
+  });
+
   it('the tester password logs in to the demo and marks the browser as in the demo', async () => {
     const form = new FormData(); form.set('password', 'try-it');
     const res = await worker.fetch(new Request('https://x.test/login', { method: 'POST', body: form }), env, {});
@@ -209,6 +217,22 @@ describe('demo logins', () => {
     expect(senders).not.toContain('grandma@family.test');
     expect((await call('demo', 'GET', '/media/originals/2024/real-1.jpg')).status).toBe(404);
     expect(JSON.parse((await call('demo', 'GET', '/api/me')).text)).toMatchObject({ role: 'admin', demo: true });
+  });
+
+  it('demo visitors can make their own albums, kept in the demo only', async () => {
+    const made = await call('demo', 'POST', '/api/family-albums', { title: 'Beach days', photoIds: ['demo-1450353', 'real-1'] });
+    expect(made.status).toBe(200);
+    const albums = JSON.parse((await call('demo', 'GET', '/api/albums')).text).albums;
+    expect(albums.find((a) => a.kind === 'family')?.title).toBe('Beach days');
+    expect(familyDb.raw.prepare('SELECT COUNT(*) AS n FROM albums').get().n).toBe(0);
+    expect(demoDb.raw.prepare("SELECT COUNT(*) AS n FROM album_photos WHERE photo_id = 'real-1'").get().n).toBe(0);
+  });
+
+  it('a demo built with older tables starts over on the next visit', async () => {
+    demoDb.raw.exec("UPDATE demo_meta SET v = 'old' WHERE k = 'schema'");
+    expect(await demoStatus(demoDb)).toMatchObject({ ready: false, needsReset: true });
+    const s = await demoStep(demoDb, demoBucket);
+    expect(s.needsReset).toBe(false);
   });
 
   it('changes made in the demo never reach the family’s photos', async () => {

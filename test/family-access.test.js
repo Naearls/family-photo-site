@@ -34,7 +34,7 @@ async function call(role, method, path, body) {
 
 describe('family access', () => {
   it('opens reviewing, tagging, dates and deleting, and keeps setup admin only', () => {
-    for (const [m, p] of [['GET', '/pending'], ['GET', '/undated'], ['POST', '/dates'], ['POST', '/bulk'], ['POST', '/bulk-delete'],
+    for (const [m, p] of [['GET', '/pending'], ['GET', '/undated'], ['GET', '/reviewed'], ['POST', '/dates'], ['POST', '/bulk'], ['POST', '/bulk-delete'],
       ['PATCH', '/photos/abc-1'], ['DELETE', '/photos/abc-1'], ['POST', '/photos/abc-1/people'], ['PUT', '/photos/abc-1/thumb'],
       ['POST', '/photos/abc-1/faces'], ['GET', '/people'], ['POST', '/people'], ['POST', '/trash/restore'], ['POST', '/redate']]) {
       expect(familyMayUse(m, p), `${m} ${p}`).toBe(true);
@@ -67,6 +67,32 @@ describe('family access', () => {
     expect(rows("SELECT name, pet, no_faces FROM people WHERE id > 1 ORDER BY name")).toEqual([
       { name: 'Rex', pet: 1, no_faces: 0 }, { name: 'Sam', pet: 0, no_faces: 1 },
     ]);
+  });
+
+  it('returns the person added, and finds someone already on the list whatever the capitals', async () => {
+    const added = JSON.parse((await call('admin', 'POST', '/api/admin/people', { name: '  Aunt   Sue ', noFaces: false })).text);
+    expect(added.person).toMatchObject({ name: 'Aunt Sue', pet: false, no_faces: false, descriptors: [] });
+    const again = JSON.parse((await call('family', 'POST', '/api/admin/people', { name: 'emma' })).text);
+    expect(again.person).toMatchObject({ id: 1, name: 'Emma' });
+    expect(rows('SELECT COUNT(*) AS n FROM people')[0].n).toBe(2);
+  });
+
+  it('saves who is in a photo without approving it, and forgets unticked face matches', async () => {
+    db.raw.exec(`INSERT INTO people (id, name) VALUES (2, 'Jack'), (3, 'Grandma');
+      INSERT INTO photo_faces (photo_id, idx, box, descriptor, person_id, suggested_id) VALUES
+        ('a', 0, '{}', '[]', NULL, 1), ('a', 1, '{}', '[]', NULL, 2), ('a', 2, '{}', '[]', 3, NULL);`);
+    expect((await call('family', 'POST', '/api/admin/photos/a/people', { personIds: [1, 3], approve: false })).status).toBe(200);
+    expect(rows("SELECT faces_processed FROM photos WHERE id = 'a'")[0].faces_processed).toBe(0);
+    expect(rows("SELECT idx, person_id, suggested_id FROM photo_faces WHERE photo_id = 'a' ORDER BY idx")).toEqual([
+      { idx: 0, person_id: null, suggested_id: 1 }, { idx: 1, person_id: null, suggested_id: null }, { idx: 2, person_id: 3, suggested_id: null },
+    ]);
+    // Still on Needs review, with only the guesses left that weren't unticked.
+    const pending = JSON.parse((await call('family', 'GET', '/api/admin/pending')).text).photos.find((p) => p.id === 'a');
+    expect(pending.person_ids.sort()).toEqual([1, 3]);
+    // Save and approve: reviewed, and the remaining guess counts as marked.
+    await call('family', 'POST', '/api/admin/photos/a/people', { personIds: [1, 3] });
+    expect(rows("SELECT faces_processed FROM photos WHERE id = 'a'")[0].faces_processed).toBe(1);
+    expect(rows("SELECT person_id FROM photo_faces WHERE photo_id = 'a' AND idx = 0")[0].person_id).toBe(1);
   });
 
   it('lets family undo a delete only for a short while', async () => {

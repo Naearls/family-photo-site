@@ -10,6 +10,7 @@ import {
   MAX_TRIES, backoffSeconds, isRetryable, uploadSettings, partPlan, sameFile, FINISHED, saved,
 } from './upload-queue.js';
 import { heicToJpeg, isHeic } from './heic.js';
+import { becomeHelper, wakeHelpers } from './photo-helper.js';
 
 const IS_PHONE = matchMedia('(pointer: coarse)').matches || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
 const CFG = uploadSettings(IS_PHONE);
@@ -231,6 +232,7 @@ export async function pause() {
 /** Puts the files `pick` chooses in line and starts uploading if it isn't already. */
 export function queue(pick) {
   up.paused = false;
+  becomeHelper(); // this browser also gets the new photos ready for Review in the background (photo-helper.js)
   saved.setSetting('batchId', up.batchId);
   for (const i of up.items) {
     if (pick(i) && i.state !== 'needs-file' && !FINISHED.has(i.state) && i.state !== 'working') {
@@ -292,7 +294,7 @@ async function loop() {
       try {
         const r = await uploadOne(item);
         item.state = r.state;
-        if (r.state === 'done' && r.id) { item.photoId = r.id; item.needsDate = !!r.needsDate; item.needsCopy = r.needsCopy; }
+        if (r.state === 'done' && r.id) { item.photoId = r.id; item.needsDate = !!r.needsDate; item.needsCopy = r.needsCopy; wakeHelpers(); }
         item.sent = item.size;
         item.multipart = null;
         item.netFail = false;

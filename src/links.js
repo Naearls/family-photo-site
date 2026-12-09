@@ -1,4 +1,5 @@
 // Finds share links in an email (Google Drive, Dropbox, iCloud Mail Drop) and downloads them.
+import { parseAlbumLink } from './icloud.js';
 // Gmail turns attachments over 25 MB into Google Drive links; iPhone Mail does the same with Mail Drop.
 
 const MAX_LINKS = 40;
@@ -27,6 +28,10 @@ export function classify(raw) {
   let u;
   try { u = new URL(raw); } catch { return null; }
   const host = u.hostname.toLowerCase();
+
+  // A whole iCloud shared album: too many photos to fetch while answering an email, so the reply
+  // points to "Add from a link" on the Upload page (src/link-import.js).
+  if (parseAlbumLink(raw)) return { provider: 'iCloud shared album', key: `album:${raw}`, url: raw, album: true };
 
   if (host === 'drive.google.com' || host === 'docs.google.com' || host === 'drive.usercontent.google.com') {
     if (/\/drive\/(u\/\d+\/)?folders\//.test(u.pathname)) {
@@ -59,6 +64,7 @@ export function classify(raw) {
  * plain-language reason that goes into the confirmation email.
  */
 export async function fetchLink(link, fetchImpl = fetch) {
+  if (link.album) return { error: 'is a whole album. To add every photo in it, open the Upload page on the site, paste the link into “Add from a link”, and press Get photos.' };
   if (link.folder) return { error: `is a shared ${link.provider} folder. Please send links to the individual photos, or use the Upload button.` };
   let res;
   try {

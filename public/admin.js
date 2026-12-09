@@ -39,7 +39,7 @@ document.getElementById('redate')?.addEventListener('click', redate);
 // Spotted labels for search (public/label-scan.js): how many photos are left, and scanning them all now.
 let scanStop = false;
 async function scanStatus() {
-  const { left, total } = await api('/api/labels/pending?limit=1');
+  const { left, total } = await api('/api/labels/pending?limit=1&total=1');
   $('scan-status').textContent = left ? `${left} of ${total} photos and videos not looked at yet` : `All ${total} photos and videos looked at`;
   return left;
 }

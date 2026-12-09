@@ -3,6 +3,7 @@
 // a different one.
 import { $, MONTHS, SHORT_MONTH, ageAt, api, asDate, noPicture, pad, tile } from './common.js';
 import { showPhotos } from './viewer.js';
+import { closeOnBackdrop } from './dialog-close.js';
 
 let people = [], person = null, photos = [], picks = {}, step = 'year', started = false;
 
@@ -95,7 +96,7 @@ export async function startGrowing() {
   }
   for (const b of $('steps').querySelectorAll('button')) b.addEventListener('click', () => { step = b.dataset.step; draw(); });
   $('choose-close').addEventListener('click', () => $('choose').close());
-  $('choose').addEventListener('click', (e) => { if (e.target === $('choose')) $('choose').close(); });
+  closeOnBackdrop($('choose'));
   const wanted = people.find((p) => String(p.id) === params.get('person')) || people[0];
   if (['age', 'year', 'month'].includes(params.get('by'))) step = params.get('by');
   else step = wanted.birthday ? 'age' : 'year';

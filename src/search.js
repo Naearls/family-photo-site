@@ -8,7 +8,11 @@
 //   "Emma age 2"               while Emma was 2 (needs her birthday)
 // Tags and words also find "spotted" labels (things a browser saw in the photo, public/labels.js), unless
 // the search is limited to tags people added (manualOnly).
+// Tags and words also find similar words (src/similar.js: hugs/hugging, pool/swimming, pets → dogs), unless
+// the search is exact.
 import { singular } from '../public/labels.js';
+import { similarTo, formsFor } from './similar.js';
+import { words as wordsOf, SEARCH_SRC } from './search-index.js';
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const monthOf = (w) => {
@@ -133,28 +137,44 @@ const addYears = (date, n) => {
   return `${y + n}-${pad(m)}-${pad(day)}`;
 };
 
-const likeEscape = (s) => s.replace(/[%_\\]/g, '\\$&');
+// Words are looked up in the search index (src/search-index.js), which reads only the rows for that word.
+const TOP = '\u{10FFFF}'; // sorts after every other character, so [word, word + TOP) is every word starting with word
+const MAX_PHRASE = 4;      // words in one phrase matched within a tag or label
 
 /**
- * SQL (and its arguments) for "a spotted label on the photo is this word or phrase", as a whole word,
- * singular or plural: "dogs" finds "dog", "retriever" finds "golden retriever", "cat" doesn't find "catamaran".
+ * Lookups for photos where any of `forms` (words or phrases) is a whole word or words of one tag, label or caption.
+ * Single words are looked up together; a phrase needs every word of it from the same tag, label or caption.
  */
-export function labelMatch(phrase) {
-  const forms = [...new Set([phrase, phrase.split(' ').map(singular).join(' ')])];
-  const parts = [], args = [];
-  for (const f of forms) {
-    const e = likeEscape(f);
-    parts.push("label = ?", "label LIKE ? ESCAPE '\\'", "label LIKE ? ESCAPE '\\'", "label LIKE ? ESCAPE '\\'");
-    args.push(f, `${e} %`, `% ${e}`, `% ${e} %`);
+function wholeWords(forms, srcs) {
+  const inSrc = `IN (${srcs.map(() => '?').join(',')})`;
+  const lists = forms.map((f) => wordsOf(f).slice(0, MAX_PHRASE)).filter((l) => l.length);
+  const single = [...new Set(lists.filter((l) => l.length === 1).map((l) => l[0]))];
+  const parts = [];
+  if (single.length) parts.push({ sql: `SELECT photo_id FROM search_words WHERE word IN (${single.map(() => '?').join(',')}) AND src ${inSrc}`, args: [...single, ...srcs] });
+  for (const list of lists.filter((l) => l.length > 1)) {
+    const joins = list.slice(1).map((_, i) => `JOIN search_words w${i + 1} ON w${i + 1}.word = ? AND w${i + 1}.photo_id = w0.photo_id AND w${i + 1}.src = w0.src AND w${i + 1}.origin = w0.origin`);
+    parts.push({ sql: `SELECT w0.photo_id FROM search_words w0 ${joins.join(' ')} WHERE w0.word = ? AND w0.src ${inSrc}`, args: [...list.slice(1), list[0], ...srcs] });
   }
-  return { sql: `p.id IN (SELECT photo_id FROM photo_labels WHERE hidden = 0 AND (${parts.join(' OR ')}))`, args };
+  return parts;
 }
+
+/** Photos with a word starting with `w` (what "contains" meant before the index: "beach" finds "beaches"). */
+function startsWith(w, srcs) {
+  const list = wordsOf(w);
+  if (list.length !== 1) return wholeWords([w], srcs);
+  return [{ sql: `SELECT photo_id FROM search_words WHERE word >= ? AND word < ? AND src IN (${srcs.map(() => '?').join(',')})`, args: [list[0], list[0] + TOP, ...srcs] }];
+}
+
+// The family's pets first (a handful of people rows), then their photos by person, not every photo_people row.
+const PETS_SQL = 'SELECT pp.photo_id FROM people pe CROSS JOIN photo_people pp ON pp.person_id = pe.id WHERE pe.pet = 1';
 
 /**
  * Builds the WHERE clause for a parsed query. `mode` is 'all' (default) or 'any' for people.
  * `manualOnly` leaves out spotted labels, so only tags people added count.
+ * `exact` turns off similar words: a tag must be that tag, a word that whole word.
+ * `knownTags` (every tag on the site) lets similar words find tags like "hugging" for "hugs".
  */
-export function buildWhere(parsed, { mode = 'all', birthdays = {}, manualOnly = false } = {}) {
+export function buildWhere(parsed, { mode = 'all', birthdays = {}, manualOnly = false, exact = false, knownTags = [] } = {}) {
   const where = [], args = [];
   const { personIds, ranges, monthDays, months, ages, tags, words } = parsed;
 
@@ -184,20 +204,48 @@ export function buildWhere(parsed, { mode = 'all', birthdays = {}, manualOnly = 
     where.push('(p.taken_at >= ? AND p.taken_at < ?)');
     args.push(addYears(bd, a.age), addYears(bd, a.age + 1));
   }
+  // Each tag or word becomes one condition: the photos found by looking up its own match and its similar words
+  // in the search index, together.
+  const { tag: T, caption: C, label: L } = SEARCH_SRC;
+  const term = (t, { tagEq = false, like = false, labels = false, words: forms = null, petsToo = false }) => {
+    const parts = [];
+    if (tagEq) parts.push({ sql: 'SELECT photo_id FROM tags WHERE tag = ?', args: [t] });
+    if (like) parts.push(...startsWith(t, [T, C]));
+    // A spotted label, singular or plural: "dogs" finds "dog", "retriever" finds "golden retriever".
+    if (labels) parts.push(...wholeWords([t, wordsOf(t).map(singular).join(' ')], [L]));
+    if (forms) parts.push(...wholeWords(forms, manualOnly ? [T, C] : [T, C, L]));
+    if (petsToo) parts.push({ sql: PETS_SQL, args: [] });
+    if (!parts.length) return; // nothing searchable left (only punctuation)
+    where.push(`p.id IN (${parts.map((p) => p.sql).join(' UNION ')})`);
+    for (const p of parts) args.push(...p.args);
+  };
+  // Similar words (whole words) for a tag or word, unless "Exact match only".
+  const similarWords = (t) => {
+    if (exact) return { words: null, petsToo: false };
+    const sim = similarTo(t, knownTags);
+    return { words: formsFor(sim), petsToo: !!sim.pets };
+  };
   for (const t of tags) {
-    const tagSql = 'p.id IN (SELECT photo_id FROM tags WHERE tag = ?)';
-    if (manualOnly) { where.push(tagSql); args.push(t); continue; }
-    const l = labelMatch(t);
-    where.push(`(${tagSql} OR ${l.sql})`); args.push(t, ...l.args);
+    if (manualOnly) { term(t, { tagEq: true, ...similarWords(t) }); continue; }
+    if (exact) { term(t, { tagEq: true, words: [t] }); continue; }
+    term(t, { tagEq: true, labels: true, ...similarWords(t) });
   }
   for (const w of words) {
-    const like = `%${likeEscape(w)}%`;
-    const base = `p.caption LIKE ? ESCAPE '\\' OR p.id IN (SELECT photo_id FROM tags WHERE tag LIKE ? ESCAPE '\\')`;
-    if (manualOnly) { where.push(`(${base})`); args.push(like, like); continue; }
-    const l = labelMatch(w);
-    where.push(`(${base} OR ${l.sql})`); args.push(like, like, ...l.args);
+    if (exact) { term(w, { words: [w] }); continue; }
+    term(w, { like: true, labels: !manualOnly, ...similarWords(w) });
   }
   return { where, args };
+}
+
+/** For showing the search back: the other words each tag or word also found ({ pool: ['swimming', …] }). */
+export function similarShown(parsed, knownTags = []) {
+  const out = {};
+  for (const t of [...parsed.tags, ...parsed.words]) {
+    const sim = similarTo(t, knownTags);
+    const also = [...new Set([...sim.words.slice(1), ...sim.tags])].filter((w) => w !== t);
+    if (also.length) out[t] = also;
+  }
+  return out;
 }
 
 /** "3 yrs 2 mo", "5 mo", "2 wks" — how old someone was on a date. */

@@ -1,12 +1,13 @@
 import { mergeDuplicate } from './duplicates.js';
 import { saveFingerprint, listMerges, splitMerge } from './near-dupes.js';
-import { parseQuery, buildWhere } from './search.js';
+import { parseQuery, buildWhere, similarShown } from './search.js';
 import { ingestEmail, bareAddress, cleanTag, saveMedia, mediaType, originalKey, naive } from './ingest.js';
 import { EmailMessage } from 'cloudflare:email';
 import { confirmationText, buildReplyMime } from './reply.js';
-import { bulkEdit } from './bulk.js';
+import { bulkEdit, REVIEWED_NOW } from './bulk.js';
 import { moveToTrash, purgeTrash, trashRoutes, TRASH_DAYS } from './trash.js';
-import { saveFaces, addFaces, getFaces, assignFace, faceCandidates, unscanned, confirmSuggestedStatements, forgetPersonFacesStatements, setPetStatements, setNoFacesStatements, KINDS } from './photo-faces.js';
+import { refreshStaleSamples, staleStatement } from './face-samples.js';
+import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, unscanned, confirmSuggestedStatements, dropGuessesStatements, forgetPersonFacesStatements, setPetStatements, setNoFacesStatements, fixRepeatedFaces, KINDS } from './photo-faces.js';
 import { editPhoto, viewerPhoto } from './photo-edit.js';
 import { datesAdminRoutes, uploadDates } from './dates.js';
 import { dateFromStored, redatePhotos } from './redate.js';
@@ -25,12 +26,17 @@ import { recapRoutes } from './recap.js';
 import { storyRoutes } from './stories.js';
 import { slideshowPhotos } from './slideshow.js';
 import { listAlbums, addAlbumFilter } from './albums.js';
+import { familyAlbumRoutes } from './family-albums.js';
 import { sharedRoutes, shareApiRoutes, removeEndedFiles, removeStrayFiles } from './share.js';
-import { withSettings, learnSiteUrl, noteEmail } from './settings.js';
+import { withSettings, learnSiteUrl, noteEmail, loadSettings, saveSetting } from './settings.js';
 import { setupRoutes } from './setup.js';
 import { updateRoutes } from './updates.js';
 import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
+import { checkRoutes, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
+import { lookLink, fetchLinkItem } from './link-import.js';
+import { cachedRead, allTags } from './read-cache.js';
+import { mediaKindParam, mediaKindSql, mediaKindsPresent } from './media-kind.js';
 
 // Sent on every response so nothing is indexed, archived, or shown in image search.
 const NO_INDEX = 'noindex, nofollow, noarchive, nosnippet, noimageindex';
@@ -49,6 +55,8 @@ const ADMIN_PAGES = new Map([
 // Pages everyone signed in can use, and the asset each one is served from.
 const FAMILY_PAGES = new Map([['/admin/review', '/review'], ['/review', '/review'], ['/review.html', '/review']]);
 const PENDING_LIMIT = 300;
+// How many recently approved photos Review's "Recently approved" shows.
+const RECENTLY_REVIEWED = 120;
 // Once a day: email the admin a summary of new suggested fixes (if there are any). Must match wrangler.jsonc.
 const DIGEST_CRON = '0 14 * * *';
 
@@ -66,9 +74,12 @@ export default {
       return json({ error: 'Something went wrong' }, 500);
     });
     // Something about photos or people changed: tag new birthday photos (cheap, one query when none).
+    // A change to one photo looks at that photo only; the background helper's to-do list isn't a change.
+    // Uploads are left to the hourly run: a few hundred files each looking through every birthday added up.
     const { pathname } = new URL(request.url);
-    if (request.method !== 'GET' && res.ok && /^\/api\/(admin\/|upload|photos\/)/.test(pathname)) {
-      const work = applyBirthdayTags(env.DB).catch((err) => console.error('Birthday tags failed', err));
+    if (request.method !== 'GET' && res.ok && /^\/api\/(admin\/|photos\/)/.test(pathname) && !pathname.startsWith('/api/admin/checks')) {
+      const one = pathname.match(/^\/api\/(?:admin\/)?photos\/([\w-]+)(\/|$)/);
+      const work = applyBirthdayTags(env.DB, one ? { photoIds: [one[1]] } : {}).catch((err) => console.error('Birthday tags failed', err));
       if (ctx?.waitUntil) ctx.waitUntil(work); else await work;
     }
     let out = new Response(res.body, res);
@@ -138,6 +149,8 @@ export default {
         .catch((err) => console.error('Demo reset failed', err)));
     }
     if (event.cron === HOURLY_CRON) {
+      // Once: a person guessed or marked on more than one face of a photo keeps only the closest face.
+      ctx.waitUntil(fixRepeatedFacesOnce(env.DB).catch((err) => console.error('Repeated faces clean-up failed', err)));
       // Also catches photos that came in by email or were tagged with someone since.
       ctx.waitUntil(applyBirthdayTags(env.DB).then((n) => n && console.log(`Birthday tags: ${n}`))
         .catch((err) => console.error('Birthday tags failed', err)));
@@ -148,6 +161,13 @@ export default {
     }
   },
 };
+
+async function fixRepeatedFacesOnce(db) {
+  if ((await loadSettings(db)).repeated_faces_fixed) return;
+  const n = await fixRepeatedFaces(db);
+  await saveSetting(db, 'repeated_faces_fixed', new Date().toISOString());
+  console.log(`Repeated faces: ${n} changed`);
+}
 
 function d1Store(env) {
   const tagStmts = (id, tags) => tags.map((t) => env.DB.prepare('INSERT OR IGNORE INTO tags (photo_id, tag) VALUES (?, ?)').bind(id, t));
@@ -271,6 +291,12 @@ async function handle(request, env) {
   if (path === '/api/recap' && request.method === 'GET') return recapRoutes(url, env);
   if (path === '/api/slideshow' && request.method === 'GET') return slideshowPhotos(url, env);
   if (path === '/api/albums' && request.method === 'GET') return listAlbums(env);
+  // Albums the family makes by hand (src/family-albums.js). Anyone signed in.
+  if (path === '/api/family-albums' || path.startsWith('/api/family-albums/')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = await familyAlbumRoutes(request, url, env);
+    if (res) return res;
+  }
   if (path === '/api/calendar' && request.method === 'GET') return calendar(url, env);
   if (path === '/api/growing' && request.method === 'GET') return growing(url, env);
   if (path === '/api/growing/pick' && request.method === 'PUT') {
@@ -398,10 +424,15 @@ export async function media(key, env, request = null) {
 
 const PAGE_SIZE = 60;
 const MAP_LIMIT = 5000;
+export const MAP_DETAILS_LIMIT = 100;
+
+const sha256 = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
+  .map((b) => b.toString(16).padStart(2, '0')).join('');
 
 async function listPhotos(url, env) {
   const peopleRows = (await env.DB.prepare('SELECT id, name, birthday FROM people').all()).results;
-  const tagRows = (await env.DB.prepare('SELECT DISTINCT tag FROM tags').all()).results.map((r) => r.tag);
+  // Every tag, for reading the search words: only needed with a search, and kept ten minutes (src/read-cache.js).
+  const tagRows = url.searchParams.get('q') || url.searchParams.get('tag') ? await allTags(env) : [];
   const today = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('today') || '') ? url.searchParams.get('today') : new Date().toISOString().slice(0, 10);
   const parsed = parseQuery(url.searchParams.get('q') || '', { people: peopleRows, tags: tagRows, today });
   // Links from tag chips and older bookmarks.
@@ -409,14 +440,23 @@ async function listPhotos(url, env) {
   if (url.searchParams.get('person')) parsed.personIds.push(Number(url.searchParams.get('person')));
   const birthdays = Object.fromEntries(peopleRows.filter((p) => p.birthday).map((p) => [p.id, p.birthday]));
   const manualOnly = url.searchParams.get('manual') === '1'; // "Only tags people added"
-  const { where, args } = buildWhere(parsed, { mode: url.searchParams.get('mode') === 'any' ? 'any' : 'all', birthdays, manualOnly });
+  const exact = url.searchParams.get('exact') === '1'; // "Exact match only": no similar words (src/similar.js)
+  const { where, args } = buildWhere(parsed, { mode: url.searchParams.get('mode') === 'any' ? 'any' : 'all', birthdays, manualOnly, exact, knownTags: tagRows });
   // The map asks for every photo with a location at once.
   const geo = url.searchParams.get('geo') === '1';
   if (geo) where.push('p.lat IS NOT NULL AND p.lon IS NOT NULL');
   // One themed album (src/albums.js).
-  if (url.searchParams.get('album') && !(await addAlbumFilter(env.DB, url.searchParams.get('album'), where, args))) return json({ error: 'Album not found' }, 404);
+  if (url.searchParams.get('album') && !(await addAlbumFilter(env.DB, url.searchParams.get('album'), where, args, env))) return json({ error: 'Album not found' }, 404);
+  // "Show: Photos / Videos / PDFs" on the timeline (src/media-kind.js), read from its own index.
+  const kind = mediaKindParam(url.searchParams.get('type'));
+  if (kind) { where.push(`${mediaKindSql()} = ?`); args.push(kind); }
   // One photo by id (links from the comments page).
   if (url.searchParams.get('id')) { where.push('p.id = ?'); args.push(url.searchParams.get('id')); }
+  // Several photos by id, in timeline order: the map fetches the photos behind the pins it opens.
+  if (url.searchParams.get('ids')) {
+    where.push('p.id IN (SELECT value FROM json_each(?))');
+    args.push(JSON.stringify(url.searchParams.get('ids').split(',').filter(Boolean).slice(0, MAP_DETAILS_LIMIT)));
+  }
   // Photos taken near one photo (src/nearby.js), that photo included.
   let near = null;
   if (url.searchParams.get('near')) {
@@ -426,9 +466,40 @@ async function listPhotos(url, env) {
   }
   // "Surprise me": one photo picked at random (from the search, if there is one).
   const random = url.searchParams.get('random') === '1';
-  const pageSize = geo ? MAP_LIMIT : random ? 1 : PAGE_SIZE;
+  const pageSize = geo ? MAP_LIMIT : random ? 1 : url.searchParams.get('ids') ? MAP_DETAILS_LIMIT : PAGE_SIZE;
 
   const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+  let sqlOffset = offset;
+  // The matching photos for a word search (looked up in the search index, src/search-index.js) or an album are
+  // worked out once and kept two minutes, so scrolling down for more doesn't search again each time.
+  const matchingIds = async () => cachedRead(env, `list:${await sha256(JSON.stringify([where, args]))}`, 120, async () => (await env.DB.prepare(`SELECT p.id FROM photos p
+      WHERE ${where.join(' AND ')} ORDER BY p.taken_at DESC, p.id`).bind(...args).all()).results.map((r) => r.id));
+  if (random && !geo) {
+    // Sorting every photo at random read them all for each tap. Without a search, a random row number is
+    // looked up instead; with one, a photo is picked from the matching ones (worked out once, kept two minutes).
+    let pick;
+    if (where.length) {
+      const ids = await matchingIds();
+      pick = ids[Math.floor(Math.random() * ids.length)];
+    } else pick = await randomPhotoId(env.DB);
+    where.length = 0; args.length = 0;
+    where.push('p.id = ?'); args.push(pick ?? '');
+  } else if (!url.searchParams.get('id') && !url.searchParams.get('ids') && (parsed.words.length || parsed.tags.length || url.searchParams.get('album'))) {
+    const ids = await matchingIds();
+    where.length = 0; args.length = 0;
+    where.push('p.id IN (SELECT value FROM json_each(?))');
+    args.push(JSON.stringify(ids.slice(offset, offset + pageSize + 1)));
+    sqlOffset = 0;
+  }
+  // The map draws pins only: where each photo was taken and its small picture, read from one index
+  // (migrations/0031_map_pins.sql). A tapped pin fetches the full photos with ids=.
+  if (geo) {
+    const { results } = await env.DB.prepare(`SELECT p.id, p.lat, p.lon, p.thumb_key, p.r2_key, p.content_type FROM photos p
+      WHERE ${where.join(' AND ')} ORDER BY p.taken_at DESC, p.id LIMIT ? OFFSET ?`).bind(...args, pageSize + 1, sqlOffset).all();
+    // The full file's name is only needed when there's no small picture to show.
+    const pins = results.slice(0, pageSize).map((r) => (r.thumb_key ? { ...r, r2_key: undefined } : r));
+    return json({ pins, nextOffset: results.length > pageSize ? offset + pageSize : null });
+  }
   const sql = `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.taken_at_source, p.date_precision, p.lat, p.lon, p.caption, p.batch_id,
       (p.fp IS NULL AND p.content_type LIKE 'image/%' AND p.content_type NOT LIKE 'image/hei%') AS needs_fp,
       ${NEEDS_LABELS}, ${LABELS_JSON},
@@ -441,14 +512,15 @@ async function listPhotos(url, env) {
     FROM photos p LEFT JOIN senders s ON s.email = p.sender
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY ${random ? 'random()' : 'p.taken_at DESC, p.id'} LIMIT ? OFFSET ?`;
-  const { results } = await env.DB.prepare(sql).bind(...args, pageSize + 1, offset).all();
+  const { results } = await env.DB.prepare(sql).bind(...args, pageSize + 1, sqlOffset).all();
   const photos = results.slice(0, pageSize).map((r) => ({
     ...r, tags: JSON.parse(r.tags || '[]'), labels: JSON.parse(r.labels || '[]'), people: JSON.parse(r.people || '[]'), hearts: JSON.parse(r.hearts || '[]'),
   }));
   // Tell the page what the search was understood as, so it can show it.
   const names = Object.fromEntries(peopleRows.map((p) => [p.id, p.name]));
   const understood = {
-    people: parsed.personIds.map((id) => names[id]).filter(Boolean), tags: parsed.tags, words: parsed.words, manualOnly,
+    people: parsed.personIds.map((id) => names[id]).filter(Boolean), tags: parsed.tags, words: parsed.words, manualOnly, exact,
+    similar: exact ? {} : similarShown(parsed, tagRows),
     ranges: parsed.ranges, monthDays: parsed.monthDays, months: parsed.months,
     ages: parsed.ages.map((a) => ({ name: names[a.personId], age: a.age, missingBirthday: !birthdays[a.personId] })),
     ...(url.searchParams.get('near') ? { near: { found: !!near, meters: NEARBY_METERS } } : {}),
@@ -456,11 +528,25 @@ async function listPhotos(url, env) {
   return json({ photos, nextOffset: !random && results.length > pageSize ? offset + pageSize : null, understood });
 }
 
+/**
+ * A photo picked at random without reading every photo: a random row number, then the first photo at or
+ * after it (or before it, past the end). Photos after a gap left by a deleted one come up a little more often.
+ */
+export async function randomPhotoId(db, random = Math.random) {
+  const { top } = (await db.prepare('SELECT MAX(rowid) AS top FROM photos').first()) || {};
+  if (!top) return null;
+  const at = 1 + Math.floor(random() * top);
+  return (await db.prepare('SELECT id FROM photos WHERE rowid >= ? ORDER BY rowid LIMIT 1').bind(at).first())?.id
+    ?? (await db.prepare('SELECT id FROM photos WHERE rowid < ? ORDER BY rowid DESC LIMIT 1').bind(at).first())?.id ?? null;
+}
+
 // Calendar page: how many photos each day of one month has, with one photo to show for it,
 // plus every month that has photos so the page can jump between them.
 async function calendar(url, env) {
   const month = url.searchParams.get('month');
-  const months = (await env.DB.prepare('SELECT substr(taken_at, 1, 7) AS month, COUNT(*) AS count FROM photos GROUP BY month ORDER BY month').all()).results;
+  // Counting every month reads every photo, and the page asks again for each month it shows, so it's kept an hour.
+  const months = await cachedRead(env, 'calendar-months', 3600, async () =>
+    (await env.DB.prepare('SELECT substr(taken_at, 1, 7) AS month, COUNT(*) AS count FROM photos GROUP BY month ORDER BY month').all()).results);
   if (!/^\d{4}-\d{2}$/.test(month || '')) return json({ months, days: [] });
   // For each day, up to 4 photos to show in its square: most people first (ties: earliest).
   const { results } = await env.DB.prepare(`
@@ -509,12 +595,22 @@ async function pickGrowing(request, env) {
 }
 
 async function filters(env) {
-  const [people, tags, years] = await env.DB.batch([
-    env.DB.prepare('SELECT pe.id, pe.name, pe.birthday, COUNT(pp.photo_id) AS count FROM people pe LEFT JOIN photo_people pp ON pp.person_id = pe.id GROUP BY pe.id ORDER BY pe.name'),
-    env.DB.prepare('SELECT tag, COUNT(*) AS count FROM tags GROUP BY tag ORDER BY count DESC, tag LIMIT 200'),
-    env.DB.prepare("SELECT substr(taken_at, 1, 4) AS year, COUNT(*) AS count FROM photos GROUP BY year ORDER BY year DESC"),
+  // Names come fresh (someone just added stays listed); the counts, top tags and years read every photo,
+  // so they're kept up to three hours (src/read-cache.js).
+  const [people, types, counts] = await Promise.all([
+    env.DB.prepare('SELECT id, name, birthday FROM people ORDER BY name').all(),
+    // Which kinds of file there are (photos, videos, PDFs) for the timeline's Show filter: a few rows, fresh.
+    mediaKindsPresent(env.DB),
+    cachedRead(env, 'filter-counts', 3 * 3600, async () => {
+      const [perPerson, tags, years] = await Promise.all([
+        env.DB.prepare('SELECT person_id, COUNT(*) AS count FROM photo_people GROUP BY person_id').all(),
+        env.DB.prepare('SELECT tag, COUNT(*) AS count FROM tags GROUP BY tag ORDER BY count DESC, tag LIMIT 200').all(),
+        env.DB.prepare("SELECT substr(taken_at, 1, 4) AS year, COUNT(*) AS count FROM photos GROUP BY year ORDER BY year DESC").all(),
+      ]);
+      return { perPerson: Object.fromEntries(perPerson.results.map((r) => [r.person_id, r.count])), tags: tags.results, years: years.results };
+    }),
   ]);
-  return json({ people: people.results, tags: tags.results, years: years.results });
+  return json({ people: people.results.map((p) => ({ ...p, count: counts.perPerson[p.id] || 0 })), tags: counts.tags, years: counts.years, types });
 }
 
 async function admin(request, url, env, role = 'admin') {
@@ -531,6 +627,10 @@ async function admin(request, url, env, role = 'admin') {
     return json(await redatePhotos(env, after));
   }
 
+  // New photos checked in the background by whichever browser has the site open (src/photo-checks.js).
+  const checks = await checkRoutes(request, path, env, json);
+  if (checks) return checks;
+
   // Photos still waiting for face review and a thumbnail, oldest first. ?count=1 gives just the number.
   // ?batch=<id>: everything from one upload (the Upload page sends people here when it finishes),
   // whether or not it has been reviewed yet.
@@ -541,13 +641,16 @@ async function admin(request, url, env, role = 'admin') {
     const { total } = await env.DB.prepare(`SELECT COUNT(*) AS total FROM photos WHERE ${where}`).bind(...args).first();
     if (url.searchParams.get('count')) return json({ total });
     const { results } = await env.DB.prepare(
-      `SELECT id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender,
-         (photos.fp IS NULL AND photos.content_type LIKE 'image/%' AND photos.content_type NOT LIKE 'image/hei%') AS needs_fp,
-         ${NEEDS_LABELS.replaceAll('p.', 'photos.')},
-         (SELECT json_group_array(tag) FROM tags WHERE photo_id = photos.id) AS tags,
-         (SELECT json_group_array(person_id) FROM photo_people WHERE photo_id = photos.id) AS person_ids
-       FROM photos WHERE ${where} ORDER BY created_at, id LIMIT ?`).bind(...args, PENDING_LIMIT).all();
-    return json({ total, photos: results.map((r) => ({ ...r, tags: JSON.parse(r.tags || '[]'), person_ids: JSON.parse(r.person_ids || '[]') })) });
+      `SELECT ${PENDING_COLUMNS} FROM photos WHERE ${where} ORDER BY created_at, id LIMIT ?`).bind(...args, PENDING_LIMIT).all();
+    return json({ total, photos: results.map(pendingRow) });
+  }
+
+  // Photos approved most recently (Review's "Recently approved"), newest first, so one can be reopened and fixed.
+  if (path === '/reviewed' && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      `SELECT ${PENDING_COLUMNS}, reviewed_at FROM photos WHERE reviewed_at IS NOT NULL AND faces_processed = 1
+        ORDER BY reviewed_at DESC, id DESC LIMIT ?`).bind(RECENTLY_REVIEWED).all();
+    return json({ photos: results.map(pendingRow) });
   }
 
   // Copies of the same picture that were merged into one, and splitting a wrong merge apart.
@@ -579,15 +682,21 @@ async function admin(request, url, env, role = 'admin') {
     return json({ ok: true, thumb_key: key });
   }
 
-  // Saves who is in a photo (confirmed by the admin) and marks it reviewed.
+  // Saves who is in a photo and marks it reviewed. With `approve: false` (Review page's plain Save) the photo
+  // stays waiting for review; either way, face matches for people who were unticked are forgotten.
   if ((m = path.match(/^\/photos\/([\w-]+)\/people$/)) && method === 'POST') {
-    const { personIds = [] } = await request.json();
+    const { personIds = [], approve = true } = await request.json();
     const ids = [...new Set(personIds.map(Number).filter(Number.isInteger))];
     await env.DB.batch([
       env.DB.prepare('DELETE FROM photo_people WHERE photo_id = ?').bind(m[1]),
       ...ids.map((pid) => env.DB.prepare('INSERT OR IGNORE INTO photo_people (photo_id, person_id) VALUES (?, ?)').bind(m[1], pid)),
-      env.DB.prepare('UPDATE photos SET faces_processed = 1 WHERE id = ?').bind(m[1]),
-      ...confirmSuggestedStatements(env.DB, m[1]),
+      // A face marked as someone who was just unticked was a wrong mark: it goes back to unmarked.
+      ...(await unmarkGoneStatements(env.DB, m[1], ids)),
+      ...dropGuessesStatements(env.DB, m[1]),
+      ...(approve === false ? [] : [
+        env.DB.prepare(`UPDATE photos SET faces_processed = 1, reviewed_at = ${REVIEWED_NOW} WHERE id = ?`).bind(m[1]),
+        ...confirmSuggestedStatements(env.DB, m[1]),
+      ]),
     ]);
     return json({ ok: true });
   }
@@ -608,12 +717,19 @@ async function admin(request, url, env, role = 'admin') {
     const result = await assignFace(env.DB, m[1], Number(m[3]), Number(personId), what(m[2]));
     return json(result, result.error ? (result.error === 'Not found' ? 404 : 409) : 200);
   }
+  // A wrong mark taken off ("Not <name>" on a face that was already marked).
+  if ((m = path.match(/^\/photos\/([\w-]+)\/(faces|pets)\/(\d+)\/assign$/)) && method === 'DELETE') {
+    const result = await unmarkFace(env.DB, m[1], Number(m[3]), what(m[2]));
+    return json(result, result.error ? 404 : 200);
+  }
   if ((m = path.match(/^\/(face|pet)-candidates$/)) && method === 'GET') {
     const kind = url.searchParams.get('kind') === 'others' ? 'others' : 'tagged';
     return json(await faceCandidates(env.DB, Number(url.searchParams.get('person')), kind, Math.max(0, Number(url.searchParams.get('offset')) || 0), m[1]));
   }
   // iPhone (HEIC) photos that still need a JPEG copy; the review page makes them in the background.
-  if (path === '/heic' && method === 'GET') return json(await heicPending(env.DB, Math.min(200, Number(url.searchParams.get('limit')) || 50)));
+  if (path === '/heic' && method === 'GET') {
+    return json(await heicPending(env.DB, Math.min(200, Number(url.searchParams.get('limit')) || 50), (url.searchParams.get('skip') || '').split(',').filter(Boolean)));
+  }
 
   if (path === '/unscanned' && method === 'GET') {
     const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20));
@@ -640,20 +756,34 @@ async function admin(request, url, env, role = 'admin') {
   }
 
   if (path === '/people' && method === 'GET') {
-    const { results } = await env.DB.prepare(`SELECT id, name, birthday, pet, no_faces, deceased, passed_on, descriptors,
-        (SELECT json_group_array(photo_id) FROM face_sample_photos WHERE person_id = people.id) AS sample_photo_ids,
-        (SELECT COUNT(*) FROM photo_people WHERE person_id = people.id) AS photo_count
+    // ?lite=1 (the background helper, every few minutes): just the face samples as saved, without
+    // rebuilding them or counting everyone's photos, which reads every tagged photo.
+    const lite = url.searchParams.get('lite') === '1';
+    if (!lite) await refreshStaleSamples(env.DB); // face samples rebuilt from the latest marks (src/face-samples.js)
+    const { results } = await env.DB.prepare(`SELECT id, name, birthday, pet, no_faces, deceased, passed_on, descriptors, sample_years,
+        ${lite ? "'[]'" : '(SELECT json_group_array(photo_id) FROM face_sample_photos WHERE person_id = people.id)'} AS sample_photo_ids,
+        ${lite ? 'NULL' : '(SELECT COUNT(*) FROM photo_people WHERE person_id = people.id)'} AS photo_count
       FROM people ORDER BY name`).all();
-    return json({ people: results.map((p) => ({ ...p, pet: !!p.pet, no_faces: !!p.no_faces, deceased: !!p.deceased, descriptors: JSON.parse(p.descriptors), sample_photo_ids: JSON.parse(p.sample_photo_ids || '[]') })) });
+    // The face samples are stored as JSON already and come to a few MB for a whole family. They're passed
+    // through as they are: reading them in and writing them out again took several times the Worker's CPU allowance.
+    const body = results.map(({ descriptors, sample_years, sample_photo_ids, ...p }) => JSON.stringify({ ...p, pet: !!p.pet, no_faces: !!p.no_faces, deceased: !!p.deceased }).slice(0, -1)
+      + `,"descriptors":${descriptors || '[]'},"sample_years":${sample_years || '[]'},"sample_photo_ids":${sample_photo_ids || '[]'}}`);
+    return new Response(`{"people":[${body.join(',')}]}`, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
   if (path === '/people' && method === 'POST') {
     let { name, pet, noFaces } = await request.json();
     // Anyone can add someone new to tag; only the admin sets them up for face recognition or as a pet.
     if (role !== 'admin') { pet = false; noFaces = true; }
-    const clean = String(name || '').trim().slice(0, 60);
+    const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
     if (!clean) return json({ error: 'Name required' }, 400);
-    await env.DB.prepare('INSERT OR IGNORE INTO people (name, pet, no_faces) VALUES (?, ?, ?)').bind(clean, pet ? 1 : 0, noFaces && !pet ? 1 : 0).run();
-    return json({ ok: true });
+    // Someone already on the list (whatever the capitals) is returned as they are rather than added twice.
+    const pick = 'SELECT id, name, pet, no_faces, deceased, descriptors FROM people WHERE name = ? COLLATE NOCASE';
+    let person = await env.DB.prepare(pick).bind(clean).first();
+    if (!person) {
+      await env.DB.prepare('INSERT OR IGNORE INTO people (name, pet, no_faces) VALUES (?, ?, ?)').bind(clean, pet ? 1 : 0, noFaces && !pet ? 1 : 0).run();
+      person = await env.DB.prepare(pick).bind(clean).first();
+    }
+    return json({ ok: true, person: person && { ...person, pet: !!person.pet, no_faces: !!person.no_faces, deceased: !!person.deceased, descriptors: JSON.parse(person.descriptors) } });
   }
   if ((m = path.match(/^\/people\/(\d+)$/)) && method === 'PATCH') {
     const body = await request.json();
@@ -689,12 +819,17 @@ async function admin(request, url, env, role = 'admin') {
     const K = person.pet ? KINDS.pet : KINDS.face;
     if (!Array.isArray(descriptor) || descriptor.length !== K.dims || !descriptor.every(Number.isFinite)) return json({ error: person.pet ? 'Bad pet data' : 'Bad face data' }, 400);
     const list = JSON.parse(person.descriptors);
-    list.push(descriptor.map((n) => Math.round(n * 1e5) / 1e5));
+    const rounded = descriptor.map((n) => Math.round(n * 1e5) / 1e5);
+    list.push(rounded);
+    const fromPhoto = typeof photoId === 'string' && /^[\w-]{1,80}$/.test(photoId) ? photoId : null;
     await env.DB.batch([
       env.DB.prepare('UPDATE people SET descriptors = ? WHERE id = ?').bind(JSON.stringify(list.slice(-K.keep)), Number(m[1])),
+      // Kept as an extra sample (with its photo's date, if it came from one), so rebuilding the list keeps it.
+      env.DB.prepare('INSERT INTO face_extra_samples (person_id, kind, descriptor, photo_id) VALUES (?, ?, ?, ?)')
+        .bind(Number(m[1]), person.pet ? 'pet' : 'face', JSON.stringify(rounded), fromPhoto),
+      staleStatement(env.DB, Number(m[1])),
       // Remember which photo it came from so the face picker can leave that photo out next time.
-      ...(typeof photoId === 'string' && /^[\w-]{1,80}$/.test(photoId)
-        ? [env.DB.prepare('INSERT OR IGNORE INTO face_sample_photos (person_id, photo_id) VALUES (?, ?)').bind(Number(m[1]), photoId)] : []),
+      ...(fromPhoto ? [env.DB.prepare('INSERT OR IGNORE INTO face_sample_photos (person_id, photo_id) VALUES (?, ?)').bind(Number(m[1]), fromPhoto)] : []),
     ]);
     return json({ ok: true, count: list.length });
   }
@@ -761,6 +896,18 @@ async function upload(request, url, env, role = 'family') {
   // Which of these files are already on the site? Lets the page skip them before uploading.
   // Dates for photos that came in without one, typed on the Upload page.
   if (path === '/date' && request.method === 'POST') return uploadDates(request, env);
+
+  // "Add from a link": an iCloud shared album, or a Drive, Dropbox or Mail Drop file (src/link-import.js).
+  if (path === '/link/look' && request.method === 'POST') {
+    const { url: link } = await request.json();
+    const r = await lookLink(env, String(link || '').slice(0, 2000));
+    return json(r, r.error ? 400 : 200);
+  }
+  if (path === '/link/fetch' && request.method === 'POST') {
+    const body = await request.json();
+    const r = await fetchLinkItem(env, store, { url: String(body.url || '').slice(0, 2000), item: body.item || {} }, uploadMeta(body.meta));
+    return json(r, r.error ? 422 : 200);
+  }
 
   if (path === '/check' && request.method === 'POST') {
     const { hashes = [], batchId = null, meta = null } = await request.json();

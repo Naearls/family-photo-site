@@ -147,6 +147,8 @@ dialog .next { right: 10px; }
 .review-form { display: grid; gap: 10px; align-content: start; }
 .review-form label:not(.check) { display: grid; gap: 4px; font-size: 0.9em; color: var(--muted); }
 .review-form .status { margin: 0; font-size: 0.9em; }
+.review-form .d-back { justify-self: start; font-weight: 600; }
+.review-form .d-reopened { margin: 0; padding: 6px 10px; border-radius: 8px; background: #fff4d6; color: #5c4400; }
 .who { border: 1px solid var(--line); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .who legend { font-size: 0.9em; color: var(--muted); }
 .check { display: inline-flex; gap: 6px; align-items: center; }
@@ -163,6 +165,15 @@ dialog .next { right: 10px; }
 }
 .drop p { margin: 0; }
 .drop.over { border-color: var(--accent); background: var(--chip); }
+/* "Or add from a link" (link-import.js) */
+.link-import { border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: var(--card); display: grid; gap: 8px; }
+.link-import p { margin: 0; }
+.link-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.link-row input { flex: 1 1 260px; min-width: 0; font-size: 1rem; }
+.link-status { font-size: 0.95em; }
+.link-status.problem { color: var(--danger); }
+.link-import progress { width: 100%; }
+.link-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .shared { border: 1px solid var(--line); border-radius: 14px; background: var(--card); display: grid; gap: 10px; max-width: none; }
 .shared h2 { margin: 4px 0 0; font-size: 1.1em; }
 .small-text { font-size: 0.85em; margin: 0; }
@@ -221,6 +232,14 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 
 /* Search */
 .search { padding: 14px 16px 4px; display: grid; gap: 8px; max-width: 900px; }
+/* Timeline: search on the left, "Show: All / Photos / Videos / PDFs" on the right under the top links */
+.search-wrap { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; }
+.search-wrap .search { flex: 1 1 520px; }
+.type-filter { order: 1; margin-left: auto; padding: 14px 16px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.type-filter[hidden], .type-filter .chip-toggle[hidden] { display: none; }
+.type-label { color: var(--muted); font-size: 0.9em; margin-right: 2px; }
+@media (max-width: 700px) { .type-filter { order: -1; padding: 10px 16px 0; } }
+body.growing .type-filter { display: none !important; }
 .search-box { position: relative; }
 .search-box input { width: 100%; font-size: 1.05rem; padding: 0.7em 0.9em; border-radius: 12px; }
 .suggest {
@@ -362,9 +381,18 @@ body.has-bulk main { padding-bottom: 50vh; }
 }
 .rtile .names:empty { display: none; }
 .rtile .play {
-  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 30px; height: 30px;
-  border-radius: 999px; background: rgba(0,0,0,0.55); color: #fff; display: grid; place-items: center; font-size: 13px;
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 38px; height: 38px;
+  border-radius: 999px; background: rgba(0,0,0,0.6); color: #fff; display: grid; place-items: center; font-size: 15px;
+  border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.5); padding-left: 3px; box-sizing: border-box;
 }
+.rtile.is-video { background: #2a2622; }
+.rtile .vid-badge {
+  position: absolute; top: 6px; right: 6px; padding: 1px 6px; border-radius: 4px;
+  background: rgba(0,0,0,0.72); color: #fff; font-size: 0.65em; font-weight: 700; letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.rtile.working .vid-badge { right: 22px; }
+.rtile.is-video.failed .rt-open::before { content: none; } /* the play button already says what it is */
 .rtile .rt-check {
   position: absolute; top: 5px; left: 5px; width: 26px; height: 26px; padding: 0; border-radius: 999px;
   border: 2px solid #fff; background: rgba(0,0,0,0.25); color: transparent; font-size: 14px; line-height: 1;
@@ -401,6 +429,18 @@ dialog.detail {
 dialog.detail[open] { display: grid; }
 dialog.detail::backdrop { background: rgba(0,0,0,0.75); }
 .d-media { background: #000; display: grid; place-items: center; min-height: 0; overflow: hidden; }
+.d-media > * { grid-area: 1 / 1; }
+.d-vid-cover {
+  place-self: center; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 18px 26px; border: 0; border-radius: 14px; background: rgba(0,0,0,0.55); color: #fff;
+  font-size: 1.05em; font-weight: 600; cursor: pointer; z-index: 1;
+}
+.d-vid-cover .big-play {
+  width: 76px; height: 76px; border-radius: 999px; border: 3px solid #fff; display: grid; place-items: center;
+  font-size: 30px; padding-left: 6px; box-sizing: border-box; background: rgba(0,0,0,0.35);
+}
+.d-vid-cover:hover .big-play, .d-vid-cover:focus-visible .big-play { background: var(--accent); }
+.d-vid-cover[hidden] { display: none; }
 .d-img { position: relative; max-width: 100%; max-height: 100%; }
 .d-img img { display: block; max-width: 100%; max-height: min(860px, 100vh); object-fit: contain; }
 .d-img img[hidden] + canvas { display: none; }
@@ -486,11 +526,25 @@ dialog.detail .next { right: auto; left: calc(62% - 58px); }
 canvas.pickable { pointer-events: auto !important; cursor: pointer; }
 .face-menu {
   position: fixed; z-index: 50; background: var(--card); color: var(--text); border: 1px solid var(--line);
-  border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.25); padding: 8px; display: grid; gap: 4px; min-width: 150px;
+  border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.25); padding: 8px; display: grid; gap: 4px; min-width: 150px; max-width: min(280px, calc(100vw - 16px));
 }
 .face-menu p { margin: 2px 6px 4px; font-size: 0.85em; color: var(--muted); }
 .face-menu button:not(.link) { background: var(--chip); color: var(--text); text-align: left; padding: 0.45em 0.8em; }
 .face-menu button.not-them { color: var(--danger); }
+.face-menu .fm-search { width: 100%; box-sizing: border-box; }
+.face-menu .fm-list { display: grid; gap: 4px; max-height: min(45vh, 320px); overflow-y: auto; }
+.face-menu .fm-list > span { padding: 2px 6px; }
+.face-menu .fm-row { display: flex; gap: 4px; }
+.face-menu .fm-row > button:first-child { flex: 1; }
+.face-menu .fm-after-pins { border-top: 1px solid var(--line); padding-top: 4px; }
+/* Pin a name so it comes first in the face menu and the name ticks (public/pins.js) */
+button.pin-btn, .face-menu button.pin-btn { background: none; border: 0; padding: 0 6px; min-width: 32px; color: var(--muted); font-size: 1.1em; line-height: 1; cursor: pointer; text-align: center; }
+button.pin-btn[aria-pressed="false"] { opacity: 0.45; }
+button.pin-btn[aria-pressed="true"] { color: #e0a800; }
+.pin-chip { display: inline-flex; align-items: center; }
+.face-menu .fm-add { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+.face-menu .fm-add[hidden] { display: none; }
+.face-menu .fm-add .check { display: flex; gap: 6px; align-items: center; padding: 0 4px; }
 dialog.picker {
   width: min(1000px, 100vw); max-width: 100vw; height: min(860px, 100vh); max-height: 100vh; padding: 0;
   border: 0; border-radius: 14px; background: var(--card); color: var(--text);
@@ -749,3 +803,46 @@ body.has-bulk .list-pill { display: none; }
   .admin-jump a { padding: 6px 10px; font-size: 0.9em; }
   .admin-page .panel { scroll-margin-top: calc(var(--top-h, 58px) + 50px); }
 }
+
+/* Albums the family makes (public/albums.js, public/album-picker.js) */
+.album-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 22px 0 10px; }
+.album-section-head h2 { margin: 0; }
+.new-album, .album-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.new-album input { flex: 1 1 220px; min-width: 0; }
+.new-album[hidden], .album-tools[hidden], .rename-form[hidden] { display: none; }
+.rename-form { max-width: 480px; margin: 8px 0; }
+.auto-intro { margin-top: 26px; }
+#family-grid:empty { display: none; }
+.album-grid.taking-out .tile::after, .grid.taking-out .tile::after {
+  content: '×'; position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; border-radius: 50%;
+  background: rgba(0,0,0,0.7); color: #fff; font-size: 22px; line-height: 30px; text-align: center;
+}
+.grid.taking-out .tile { position: relative; }
+.grid.taking-out .tile[disabled] { opacity: 0.4; }
+.ap-list { display: grid; gap: 6px; max-height: 45vh; overflow: auto; }
+.ap-album {
+  display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; text-align: left;
+  background: var(--chip); color: var(--text); border-radius: 12px; padding: 10px 12px;
+}
+.ap-album[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.ap-mark { font-size: 1.2em; text-align: center; }
+.ap-new { display: flex; flex-wrap: wrap; gap: 8px; }
+.ap-new input { flex: 1 1 200px; min-width: 0; }
+.pp-cell { border: 0; padding: 0; cursor: pointer; }
+.pp-cell.picked { outline: 4px solid var(--accent); outline-offset: -4px; }
+.pp-cell.in-album { opacity: 0.45; cursor: default; }
+.pp-mark { position: absolute; top: 4px; right: 4px; min-width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 15px; line-height: 24px; text-align: center; }
+.pp-mark:empty { display: none; }
+
+/* Background helper badge (public/photo-helper.js): new photos being got ready for Review */
+.helper-badge {
+  position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 49;
+  max-width: min(360px, calc(100vw - 28px)); padding: 7px 12px; border-radius: 999px;
+  background: var(--card, #fff); color: inherit; border: 1px solid var(--line); font-size: 0.85em;
+  text-decoration: none; box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.helper-badge[hidden] { display: none; }
+/* On narrow screens the upload badge sits bottom centre; keep this one above it. */
+@media (max-width: 700px) { .helper-badge { bottom: calc(64px + env(safe-area-inset-bottom)); } }
+@media print { .helper-badge { display: none; } }

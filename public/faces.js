@@ -1,13 +1,23 @@
 // Face recognition helpers shared by the admin and review pages.
 // Everything runs in this browser using face-api (bundled under /vendor), so faces never leave the computer.
+import { samplesNear } from './face-years.js';
+export { photoYear } from './face-years.js';
+
 export const MATCH_THRESHOLD = 0.5; // lower = stricter. 0.5 works well for a small family list.
 export const THUMB_MAX = 800;
 
 export let faceapi = null;
 const FACE_API = '/vendor/face-api.esm.js'; // a variable, so test tools don't try to bundle it
 
-/** Loads the face models. Resolves to true if face matching is available. */
-export async function loadModels() {
+let modelsLoading = null;
+
+/** Loads the face models (once per page). Resolves to true if face matching is available. */
+export function loadModels() {
+  modelsLoading ||= loadModelsOnce();
+  return modelsLoading;
+}
+
+async function loadModelsOnce() {
   try {
     faceapi = await import(/* @vite-ignore */ FACE_API);
     await faceapi.tf.ready();
@@ -44,18 +54,55 @@ export async function detect(img, { minConfidence = 0.5 } = {}) {
   });
 }
 
-/** Closest known person for a face descriptor, or null if nobody is close enough. */
-export function bestMatch(people, descriptor) {
+/**
+ * Closest known person for a face descriptor, or null if nobody is close enough. `year` is when the photo
+ * was taken (photoYear): each person's faces from around then are used when there are enough of them.
+ */
+export function bestMatch(people, descriptor, year = null) {
   if (!faceapi) return null;
   let best = null;
   for (const p of people) {
     if (p.pet) continue; // pets are matched by public/pets.js
-    for (const d of p.descriptors) {
+    for (const d of samplesNear(p, year)) {
       const dist = faceapi.euclideanDistance(descriptor, d);
       if (dist < MATCH_THRESHOLD && (!best || dist < best.dist)) best = { person: p, dist };
     }
   }
   return best;
+}
+
+/**
+ * Who each face in one photo is, with each person on at most one face. `descriptors` are the photo's faces;
+ * `taken` lists people already marked on a face of this photo, and `skip[i]` is true for faces already
+ * marked (both are left as they are). The closest face-and-person pair wins first, so when two faces both
+ * look most like the same person, the closer one gets them and the other gets its next-best match (or nobody).
+ * Returns one { person, dist } or null per face.
+ */
+export function matchFaces(people, descriptors, year = null, { taken = [], skip = [] } = {}) {
+  const out = descriptors.map(() => null);
+  if (!faceapi) return out;
+  const pairs = [];
+  descriptors.forEach((descriptor, i) => {
+    if (skip[i] || !descriptor?.length) return;
+    for (const p of people) {
+      if (p.pet || taken.includes(p.id)) continue; // pets are matched by public/pets.js
+      let dist = Infinity;
+      for (const d of samplesNear(p, year)) dist = Math.min(dist, faceapi.euclideanDistance(descriptor, d));
+      if (dist < MATCH_THRESHOLD) pairs.push({ i, person: p, dist });
+    }
+  });
+  return assignPairs(pairs, out, (a, b) => a.dist - b.dist);
+}
+
+/** Hands out face-and-person pairs best first, skipping faces and people already handed out. */
+function assignPairs(pairs, out, better) {
+  const used = new Set();
+  for (const { i, person, ...rest } of pairs.sort(better)) {
+    if (out[i] || used.has(person.id)) continue;
+    out[i] = { person, ...rest };
+    used.add(person.id);
+  }
+  return out;
 }
 
 /** A small JPEG of an image or video frame, for the timeline. */
@@ -86,8 +133,23 @@ export async function videoThumb(url) {
   }
 }
 
-/** Draws face boxes (green with a name when recognized, amber when not) over an image. */
-export function drawBoxes(canvas, width, height, faces, labels) {
+/** A green circle with a white ✓ centred on the box's top-right corner (kept inside the photo). */
+function drawCheck(ctx, b, lw, width) {
+  const r = lw * 4.5;
+  const cx = Math.min(b.x + b.width, width - r), cy = Math.max(b.y, r);
+  ctx.save();
+  ctx.fillStyle = '#2f9e6b';
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = lw * 0.9; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(cx - r * 0.45, cy); ctx.lineTo(cx - r * 0.1, cy + r * 0.38); ctx.lineTo(cx + r * 0.5, cy - r * 0.35); ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws face boxes (green with a name when recognized, amber when not) over an image. Faces whose
+ * `marked[i]` is true (someone already said who it is) get a ✓ in the box's top-right corner.
+ */
+export function drawBoxes(canvas, width, height, faces, labels, marked = []) {
   canvas.width = width; canvas.height = height;
   const ctx = canvas.getContext('2d');
   const lw = Math.max(3, width / 250);
@@ -103,5 +165,6 @@ export function drawBoxes(canvas, width, height, faces, labels) {
       ctx.fillStyle = '#fff';
       ctx.fillText(labels[i], b.x + lw * 1.5, y + lw * 6);
     }
+    if (marked[i]) drawCheck(ctx, b, lw, width);
   });
 }

@@ -66,8 +66,11 @@ export function attachTagComplete(input) {
       const li = Object.assign(document.createElement('li'), { textContent: `#${t}` });
       li.setAttribute('role', 'option');
       if (i === active) li.classList.add('active');
-      // pointerdown, not click, so the input doesn't lose focus first.
-      li.addEventListener('pointerdown', (e) => { e.preventDefault(); choose(t); });
+      // Stop the press taking focus from the input, but pick on click: picking on press hid the list
+      // mid-click, so the click landed on whatever was behind it (on Review, the photo window, which closed).
+      li.addEventListener('pointerdown', (e) => e.preventDefault());
+      li.addEventListener('mousedown', (e) => e.preventDefault());
+      li.addEventListener('click', (e) => { e.stopPropagation(); choose(t); });
       return li;
     }));
     list.hidden = !items.length;

@@ -1,5 +1,6 @@
 // Tap a face box on a photo to say who it is. Used by the admin page (choosing face samples
 // from photos already on the site) and the review page (naming a face the matcher missed).
+import { pinnedFirst, pinnedIds, pinButton } from './pins.js';
 
 /** Index of the face box under natural-size point (x, y), preferring the smallest box; -1 if none. */
 export function boxAt(faces, x, y, pad = 0.15) {
@@ -31,34 +32,94 @@ export function clickableFaces(canvas, state, onFace) {
   });
 }
 
+/** People whose name contains what was typed (any case), names starting with it first. */
+export function filterPeople(people, text) {
+  const q = String(text || '').trim().toLowerCase();
+  if (!q) return people;
+  const hits = people.filter((p) => p.name.toLowerCase().includes(q));
+  const starts = (p) => p.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || p.name.toLowerCase().startsWith(q);
+  return [...hits.filter(starts), ...hits.filter((p) => !starts(p))];
+}
+
+/** True when `text` is a name nobody on the list already has (any case), so it can be added. */
+export function isNewName(people, text) {
+  const q = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return !!q && !people.some((p) => p.name.toLowerCase() === q);
+}
+
 /**
- * A small "Who is this?" menu next to where the face was tapped. Resolves to a person or null.
- * With `current` (the name the matcher guessed), it also offers "Not <name>", which resolves to NOT_THEM.
+ * A small "Who is this?" menu next to where the face was tapped, with a search box over the names.
+ * Resolves to a person, null (cancelled), or:
+ *  - NOT_THEM, with `current` (the name the matcher guessed): the "Not <name>" choice;
+ *  - { add: name, faces }, with `addNew`: the typed name isn't on the list and should be added. `faces` is the
+ *    "Use face recognition" tick, shown only with `addNew.chooseFaces` (otherwise false).
  */
 export const NOT_THEM = Object.freeze({ notThem: true });
-export function askWho(event, people, { current } = {}) {
+export function askWho(event, people, { current, addNew } = {}) {
   document.querySelector('.face-menu')?.remove();
   return new Promise((resolve) => {
-    const menu = document.createElement('div');
-    menu.className = 'face-menu';
-    menu.setAttribute('role', 'menu');
-    menu.append(Object.assign(document.createElement('p'), { textContent: 'Who is this?' }));
+    const el = (tag, props) => Object.assign(document.createElement(tag), props);
+    const menu = el('div', { className: 'face-menu' });
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', 'Who is this?');
+    menu.append(el('p', { textContent: 'Who is this?' }));
     const done = (person) => { menu.remove(); document.removeEventListener('pointerdown', outside, true); resolve(person); };
     if (current) { // first, so it's easy to find in a long family list
-      const no = Object.assign(document.createElement('button'), { type: 'button', className: 'not-them', textContent: `Not ${current}` });
-      no.setAttribute('role', 'menuitem');
+      const no = el('button', { type: 'button', className: 'not-them', textContent: `Not ${current}` });
       no.addEventListener('click', () => done(NOT_THEM));
       menu.append(no);
     }
-    for (const p of people) {
-      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: p.name });
-      b.setAttribute('role', 'menuitem');
-      b.addEventListener('click', () => done(p));
-      menu.append(b);
-    }
-    const cancel = Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Cancel' });
+    const search = el('input', { type: 'search', className: 'fm-search', autocomplete: 'off', enterKeyHint: 'go',
+      placeholder: addNew ? 'Search, or type a new name' : 'Search names' });
+    search.setAttribute('aria-label', 'Search names');
+    const list = el('div', { className: 'fm-list' });
+    list.setAttribute('role', 'menu');
+    const add = el('div', { className: 'fm-add' });
+    add.hidden = true;
+    const addBtn = el('button', { type: 'button', className: 'fm-add-btn' });
+    const facesBox = el('input', { type: 'checkbox' });
+    const facesLabel = el('label', { className: 'check small-text' });
+    facesLabel.append(facesBox, ' Use face recognition for them');
+    add.append(addBtn);
+    if (addNew?.chooseFaces) add.append(facesLabel);
+    else if (addNew) add.append(el('span', { className: 'muted small-text', textContent: 'The admin can turn on face recognition for them on the People page.' }));
+    const typed = () => search.value.replace(/\s+/g, ' ').trim();
+    const addIt = () => done({ add: typed(), faces: !!addNew?.chooseFaces && facesBox.checked });
+    addBtn.addEventListener('click', addIt);
+
+    let shown = people;
+    const render = () => {
+      // Names pinned on this device first (★), then everyone else; typing still puts names starting with it first.
+      const pins = pinnedIds();
+      shown = filterPeople(pinnedFirst(people, pins), search.value);
+      const firstUnpinned = shown.findIndex((p) => !pins.has(Number(p.id)));
+      list.replaceChildren(...shown.map((p, i) => {
+        const row = el('div', { className: 'fm-row' });
+        if (i === firstUnpinned && i > 0 && !search.value.trim()) row.classList.add('fm-after-pins');
+        const b = el('button', { type: 'button', textContent: p.name });
+        b.setAttribute('role', 'menuitem');
+        b.addEventListener('click', () => done(p));
+        row.append(b, pinButton(p, () => { const top = list.scrollTop; render(); list.scrollTop = top; }));
+        return row;
+      }));
+      if (!shown.length) list.append(el('span', { className: 'muted small-text', textContent: `No one called “${typed()}”.` }));
+      add.hidden = !addNew || !isNewName(people, search.value);
+      addBtn.textContent = `＋ Add “${typed()}”`;
+    };
+    search.addEventListener('input', render);
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const exact = people.find((p) => p.name.toLowerCase() === typed().toLowerCase());
+      if (exact) done(exact);
+      else if (shown.length === 1 && typed()) done(shown[0]);
+      else if (!add.hidden) addIt();
+    });
+    render();
+    const cancel = el('button', { type: 'button', className: 'link', textContent: 'Cancel' });
     cancel.addEventListener('click', () => done(null));
-    menu.append(cancel);
+    menu.append(search, list, add, cancel);
     const outside = (e) => { if (!menu.contains(e.target)) done(null); };
     // Inside an open dialog so it shows above it.
     (event.target.closest('dialog') || document.body).append(menu);
@@ -66,6 +127,8 @@ export function askWho(event, people, { current } = {}) {
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(event.clientX, vw - r.width - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(event.clientY + 8, vh - r.height - 8))}px`;
+    // Straight into the search box with a mouse; on a phone, wait for a tap so the keyboard doesn't cover the names.
+    if (window.matchMedia?.('(pointer: fine)').matches) search.focus();
     setTimeout(() => document.addEventListener('pointerdown', outside, true));
   });
 }

@@ -1,0 +1,214 @@
+// The background helper: while any page of the site is open, this browser checks new photos one at a
+// time (thumbnail, JPEG copy of iPhone photos, faces and pets, tag ideas, "what's in it" for search) so
+// nobody has to keep the Review page open for that. The Review page then shows those photos ready.
+//
+// Who helps:
+//  - a browser that has uploaded photos or opened Review ("becomeHelper"): on every page, even while the
+//    tab is in the background, with a small badge saying how many are left;
+//  - any other computer (a mouse and at least 4 GB): quietly, only while the page is on screen and idle,
+//    like the "what's in it" catch-up on the timeline. Phones only help after they've uploaded or reviewed.
+//
+// The site hands each photo to one browser at a time (src/photo-checks.js), so computers don't repeat each
+// other. In one browser the "photo-helper" lock keeps a single tab working (the Review page takes it too).
+// When nothing is left, iPhone photos that never got their JPEG copy are converted the same way.
+
+export const HELPER_LOCK = 'photo-helper';
+const FLAG = 'fp_photo_helper';
+const IDLE_POLL_MS = 90_000;      // a helper looks for new photos this often when there's nothing to do
+const PEOPLE_REFRESH_MS = 15 * 60_000; // face samples added meanwhile are picked up after this long
+const LEFT_CAP = 100;             // the site counts photos left up to this many (src/photo-checks.js)
+const EXACT_REFRESH_MS = 10 * 60_000; // past LEFT_CAP, the exact count is asked for this often (counted down in between)
+
+/** A new channel to the other tabs (each tab's messages reach every other channel object, this one included). */
+export const helperChannel = () => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('photo-helper'));
+
+const flagged = () => { try { return localStorage.getItem(FLAG) === '1'; } catch { return false; } };
+
+/** This browser helps on every page from now on (it uploads or reviews photos). */
+export function becomeHelper() {
+  try { localStorage.setItem(FLAG, '1'); } catch { /* private mode: helps on this page only */ }
+  wakeHelpers();
+}
+
+/** New photos arrived: a helper waiting for work (in any tab) looks again now. */
+export function wakeHelpers() {
+  const ch = helperChannel();
+  ch?.postMessage({ type: 'wake' });
+  ch?.close();
+  wake?.();
+}
+
+let started = false;
+let wake = null;        // resolves the idle wait early
+let current = null;     // id of the photo being checked right now, to hand back if the page closes
+let badge = null;
+let computer = false;
+
+const sleep = (ms) => new Promise((r) => {
+  const t = setTimeout(done, ms);
+  function done() { clearTimeout(t); wake = null; r(); }
+  wake = done;
+});
+
+async function getJson(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', ...opts,
+    headers: opts.body ? { 'Content-Type': 'application/json' } : {} });
+  if (res.status === 401 || res.status === 403) throw Object.assign(new Error('Not signed in'), { stop: true });
+  if (!res.ok) throw new Error(`Request failed (${res.status})`);
+  return res.json();
+}
+
+/** Waits until the page is on screen and the browser has a quiet moment (for computers that didn't ask to help). */
+const visibleAndIdle = () => new Promise((r) => {
+  const go = () => (window.requestIdleCallback || setTimeout)(r, { timeout: 3000 });
+  if (document.visibilityState === 'visible') return go();
+  document.addEventListener('visibilitychange', function once() {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', once); go();
+  });
+});
+
+function showBadge(text) {
+  if (!flagged()) return;
+  if (!badge) {
+    badge = document.createElement('a');
+    badge.className = 'helper-badge';
+    badge.href = '/review';
+    badge.setAttribute('role', 'status');
+    badge.title = 'This browser is getting new photos ready for Review: making copies of iPhone photos every browser can show, finding faces and pets, suggesting tags, and noting what’s in each photo for search. You can keep using the site.';
+    document.body.append(badge);
+  }
+  badge.hidden = !text;
+  badge.textContent = text || '';
+}
+
+
+/** Starts the helper on this page, if this browser helps. Safe to call more than once. */
+export function startHelper({ delay = 4000 } = {}) {
+  if (started || typeof window === 'undefined' || typeof fetch === 'undefined') return;
+  computer = !!window.matchMedia?.('(pointer: fine)').matches && (navigator.deviceMemory || 8) >= 4;
+  if (!flagged() && !computer) return;
+  started = true;
+  const ch = helperChannel();
+  ch?.addEventListener('message', (e) => { if (e.data?.type === 'wake') wake?.(); });
+  // Closing or leaving the page mid-photo: hand it back so another browser can take it at once.
+  window.addEventListener('pagehide', () => {
+    if (current && navigator.sendBeacon) {
+      navigator.sendBeacon('/api/admin/checks/release', new Blob([JSON.stringify({ ids: [current] })], { type: 'text/plain' }));
+    }
+  });
+  setTimeout(() => run(computer).catch((err) => { if (!err.stop) console.warn('Background photo helper stopped', err); showBadge(''); }), delay);
+}
+
+/** True while this browser is uploading (upload-engine.js holds this lock while it works). */
+async function uploading() {
+  try { return !!(await navigator.locks?.query())?.held?.some((l) => l.name === 'fp-upload-runner'); } catch { return false; }
+}
+
+// iPhone photos this browser couldn't convert, remembered for a day so every page opened doesn't download
+// and try them again.
+const HEIC_SKIP = 'fp_heic_skip';
+const DAY_MS = 24 * 3600_000;
+function readHeicSkips() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HEIC_SKIP) || '{}');
+    return new Map(Object.entries(saved).filter(([, at]) => Date.now() - at < DAY_MS));
+  } catch { return new Map(); }
+}
+function saveHeicSkip(skips, id) {
+  skips.set(id, Date.now());
+  try { localStorage.setItem(HEIC_SKIP, JSON.stringify(Object.fromEntries([...skips].slice(-200)))); } catch { /* private mode */ }
+}
+
+async function run(computer) {
+  let tools = null, people = [], allTags = [], peopleAt = 0;
+  const skipHeic = readHeicSkips(); // iPhone photos this browser couldn't convert
+  let failed = 0;
+  const post = helperChannel();
+  // What's left to do. Asked for only when this browser runs out: while it works, each claim says how
+  // many photos are left, and iPhone photos come 20 at a time (every request reads the site's database,
+  // which has a daily limit).
+  let left = 0, heicQueue = [], heicTotal = 0;
+  // Exact number still to do when it's LEFT_CAP or more: fetched now and then, counted down in between.
+  let total = 0, totalAt = 0;
+  const refreshTotal = async () => {
+    const r = await getJson('/api/admin/checks?exact=1');
+    left = r.left; total = r.total || 0; totalAt = Date.now();
+  };
+
+  for (;;) {
+    if (!flagged()) await visibleAndIdle();
+    // On a phone, uploading comes first: wait while this browser is still sending photos.
+    if (!computer && await uploading()) { await sleep(20_000); continue; }
+    if (!left && !heicQueue.length) {
+      await refreshTotal();
+      if (!left) {
+        const heic = await getJson(`/api/admin/heic?limit=20&skip=${encodeURIComponent([...skipHeic.keys()].slice(-50).join(','))}`);
+        heicQueue = heic.photos.filter((p) => !skipHeic.has(p.id));
+        heicTotal = Math.max(0, heic.total - skipHeic.size);
+      }
+    }
+    if (!left && !heicQueue.length) {
+      showBadge('');
+      if (!flagged()) return;
+      await sleep(IDLE_POLL_MS);
+      continue;
+    }
+
+    // Load the face and picture models the first time there's work.
+    if (!tools) {
+      showBadge('Getting ready to find faces…');
+      const [check, faces, pets, tagsMod] = await Promise.all([
+        import('./photo-check.js'), import('./faces.js'), import('./pets.js'), import('./tag-complete.js')]);
+      await Promise.all([faces.loadModels(), pets.loadPetModels()]);
+      tools = { ...check, convertPhoto: (await import('./heic.js')).convertPhoto };
+      allTags = await tagsMod.loadTags().catch(() => []);
+    }
+    if (Date.now() - peopleAt > PEOPLE_REFRESH_MS) {
+      ({ people } = await getJson('/api/admin/people?lite=1'));
+      peopleAt = Date.now();
+    }
+
+    if (left >= LEFT_CAP && Date.now() - totalAt > EXACT_REFRESH_MS) await refreshTotal();
+    // Each new photo gets everything at once: iPhone copy, faces and pets, tag ideas, and what's in it for search.
+    const leftText = (n) => {
+      const count = n >= LEFT_CAP ? Math.max(total, n) : n;
+      return `Processing photos · ${count.toLocaleString()} left`;
+    };
+    const heicText = () => `Processing iPhone photos · ${heicTotal.toLocaleString()} left`;
+    showBadge(left ? leftText(left) : heicText());
+    // One photo per turn of the lock, so a Review tab that opens meanwhile gets its turn quickly.
+    let did = false;
+    const turn = async () => {
+      if (left) {
+        const { photos, left: now } = await getJson('/api/admin/checks/claim', { method: 'POST', body: JSON.stringify({ limit: 1 }) });
+        left = now;
+        const p = photos[0];
+        if (!p) return;
+        did = true;
+        showBadge(leftText(now));
+        current = p.id;
+        try {
+          const r = await tools.checkPhoto(p, { people, allTags, personIds: p.person_ids, tags: p.tags, waitForLabels: true });
+          post?.postMessage({ type: 'checked', id: p.id, p: { r2_key: p.r2_key, content_type: p.content_type, thumb_key: p.thumb_key },
+            matches: r.matches, suggested: r.suggested, merged: r.merged });
+        } catch (err) {
+          failed++;
+          console.warn('Checking a photo failed', p.id, err);
+        } finally { current = null; total = Math.max(0, total - 1); }
+        return;
+      }
+      const p = heicQueue.shift();
+      did = true;
+      showBadge(heicText());
+      await tools.convertPhoto(p).catch((err) => { console.warn('HEIC convert failed', err); saveHeicSkip(skipHeic, p.id); });
+      heicTotal = Math.max(0, heicTotal - 1);
+    };
+    if (navigator.locks) await navigator.locks.request(HELPER_LOCK, turn);
+    else await turn();
+    // Nothing could be claimed: another browser has the rest. Look again in a while.
+    if (!did) { showBadge(''); await sleep(flagged() ? 60_000 : IDLE_POLL_MS); continue; }
+    if (failed > 20) { showBadge(''); return; } // something is wrong in this browser; leave it to Review
+    await new Promise((r) => setTimeout(r, 50)); // let the page breathe between photos
+  }
+}

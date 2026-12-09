@@ -2,12 +2,14 @@
 // Admin tools that everyone signed in may also use: reviewing, tagging, captions, dates and deleting.
 // Teaching face recognition, the Trash, senders, backup, merges and family settings stay admin only.
 export const FAMILY_ADMIN_ROUTES = [
-  ['GET', /^\/pending$/], ['GET', /^\/undated$/], ['POST', /^\/dates$/], ['POST', /^\/redate$/],
+  ['GET', /^\/pending$/], ['GET', /^\/undated$/], ['GET', /^\/reviewed$/], ['POST', /^\/dates$/], ['POST', /^\/redate$/],
   ['POST', /^\/bulk$/], ['POST', /^\/bulk-delete$/],
   ['PUT', /^\/photos\/[\w-]+\/thumb$/], ['POST', /^\/photos\/[\w-]+\/people$/],
   ['GET', /^\/photos\/[\w-]+\/(faces|pets)$/], ['POST', /^\/photos\/[\w-]+\/(faces|pets)$/],
   ['PATCH', /^\/photos\/[\w-]+$/], ['DELETE', /^\/photos\/[\w-]+$/],
   ['GET', /^\/heic$/], ['GET', /^\/people$/],
+  // Background checks of new photos (src/photo-checks.js): any signed-in browser can help.
+  ['GET', /^\/checks$/], ['POST', /^\/checks\/(claim|release)$/], ['GET', /^\/photos\/[\w-]+\/check$/], ['PUT', /^\/photos\/[\w-]+\/check$/],
   ['POST', /^\/people$/],          // new people only, without face recognition (see admin())
   ['POST', /^\/trash\/restore$/],  // "Undo" right after deleting (see admin())
 ];

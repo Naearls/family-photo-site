@@ -1,6 +1,8 @@
 // Faces found in each photo and who they've been marked as. Face detection runs in the admin's
 // browser; this stores the results so the face picker can show only photos with faces left to mark.
 
+import { staleStatement, learnOnApproveStatements } from './face-samples.js';
+
 const PAGE = 60;
 const round = (n) => Math.round(n * 1e5) / 1e5;
 
@@ -35,6 +37,7 @@ export async function saveFaces(db, photoId, body = {}, kind = 'face') {
   if (!photo) return { error: 'Not found' };
   const existing = await db.prepare(`SELECT 1 FROM ${K.scans} WHERE photo_id = ?`).bind(photoId).first();
   if (!existing) {
+    await oneGuessEach(db, faces, K);
     await db.batch([
       db.prepare(`INSERT OR IGNORE INTO ${K.scans} (photo_id, width, height, face_count) VALUES (?, ?, ?, ?)`).bind(photoId, width, height, faces.length),
       ...faces.map((f, i) => db.prepare(`INSERT OR IGNORE INTO ${K.items} (photo_id, idx, box, descriptor, suggested_id)
@@ -57,8 +60,12 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
   const faces = (Array.isArray(body.faces) ? body.faces : []).slice(0, 60).map((f) => cleanFace(f, K.dims));
   if (faces.some((f) => !f)) return { error: 'Bad face data' };
   const sx = scan.width / width, sy = scan.height / height;
-  const { results } = await db.prepare(`SELECT idx, box FROM ${K.items} WHERE photo_id = ?`).bind(photoId).all();
+  const { results } = await db.prepare(`SELECT idx, box, person_id, suggested_id FROM ${K.items} WHERE photo_id = ?`).bind(photoId).all();
   const boxes = results.map((r) => JSON.parse(r.box));
+  // Someone already on a face here isn't guessed for a newly found one too.
+  const onPhoto = new Set(results.flatMap((r) => [r.person_id, r.suggested_id]).filter((x) => x != null));
+  await oneGuessEach(db, faces, K);
+  for (const f of faces) if (onPhoto.has(f.suggested)) f.suggested = null;
   let next = results.reduce((m, r) => Math.max(m, r.idx + 1), 0);
   const stmts = [];
   for (const f of faces) {
@@ -73,6 +80,59 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
     await db.batch(stmts);
   }
   return getFaces(db, photoId, kind);
+}
+
+/** How far a face (or pet) is from a person's samples: the closest one. Faces use distance, pets likeness. */
+function distance(d, samples, K) {
+  let best = Infinity;
+  for (const s of samples) {
+    if (!Array.isArray(s) || s.length !== d.length) continue;
+    if (K.pet) {
+      let dot = 0, na = 0, nb = 0;
+      for (let i = 0; i < d.length; i++) { dot += d[i] * s[i]; na += d[i] * d[i]; nb += s[i] * s[i]; }
+      best = Math.min(best, 1 - dot / (Math.sqrt(na * nb) || 1));
+    } else {
+      let sum = 0;
+      for (let i = 0; i < d.length; i++) sum += (d[i] - s[i]) ** 2;
+      best = Math.min(best, Math.sqrt(sum));
+    }
+  }
+  return best;
+}
+
+/**
+ * Of several faces (with `descriptor`) said to be the same person, the one that looks most like their
+ * samples. `samples` are the person's face data; any that is one of these faces is left out, so a face
+ * isn't picked just because it was once taught as them. Ties go to the first face.
+ */
+export function closestFace(faces, samples, K = KINDS.face) {
+  const own = faces.map((f) => f.descriptor).filter((d) => d?.length);
+  const others = (samples || []).filter((s) => !own.some((d) => sameDescriptor(d, s)));
+  let best = faces[0], bestDist = Infinity;
+  for (const f of faces) {
+    const dist = f.descriptor?.length ? distance(f.descriptor, others, K) : Infinity;
+    if (dist < bestDist) { best = f; bestDist = dist; }
+  }
+  return best;
+}
+
+/**
+ * A person is guessed for at most one face of a photo. Browsers already guess that way (public/faces.js
+ * matchFaces); this keeps it true for pages opened before that change. Of faces guessed as the same person,
+ * the closest to their samples keeps the guess. Reads the people only when there's a repeat.
+ */
+async function oneGuessEach(db, faces, K) {
+  const byPerson = new Map();
+  for (const f of faces) if (f.suggested != null) byPerson.set(f.suggested, [...(byPerson.get(f.suggested) || []), f]);
+  const repeats = [...byPerson].filter(([, list]) => list.length > 1);
+  if (!repeats.length) return;
+  const { results } = await db.prepare(`SELECT id, descriptors FROM people WHERE id IN (${repeats.map(() => '?').join(',')})`)
+    .bind(...repeats.map(([id]) => id)).all();
+  const samples = new Map(results.map((r) => [r.id, JSON.parse(r.descriptors || '[]')]));
+  for (const [id, list] of repeats) {
+    const keep = closestFace(list, samples.get(id), K);
+    for (const f of list) if (f !== keep) f.suggested = null;
+  }
 }
 
 /** How much two boxes overlap: shared area over the smaller box's area. */
@@ -92,45 +152,141 @@ export async function getFaces(db, photoId, kind = 'face') {
   return { scanned: true, width: scan.width, height: scan.height, faces: results.map((r) => ({ ...r, box: JSON.parse(r.box) })) };
 }
 
+/** True when two face descriptors are the same face data (stored ones are rounded, see cleanFace). */
+const sameDescriptor = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
+
+/**
+ * Statements that undo marking face `idx` of a photo as `personId` (it was a mistake): the face's data stops
+ * being one of their samples, and if no other face or pet in the photo is marked as them, the photo stops
+ * counting as one of their sample photos and (unless `keepTag`) is no longer tagged with them.
+ * The face itself is left for the caller to update.
+ */
+async function forgetMarkStatements(db, photoId, idx, personId, descriptor, K, { keepTag = false } = {}) {
+  const stmts = [];
+  const person = await db.prepare('SELECT descriptors FROM people WHERE id = ?').bind(personId).first();
+  const d = JSON.parse(descriptor || '[]');
+  if (person && d.length) {
+    const list = JSON.parse(person.descriptors || '[]');
+    const kept = list.filter((x) => !sameDescriptor(x, d));
+    if (kept.length !== list.length) stmts.push(db.prepare('UPDATE people SET descriptors = ? WHERE id = ?').bind(JSON.stringify(kept), personId));
+  }
+  stmts.push(staleStatement(db, personId));
+  const other = await db.prepare(`SELECT 1 FROM photo_faces WHERE photo_id = ?1 AND person_id = ?2 AND NOT (idx = ?3 AND ?4 = 'photo_faces')
+    UNION ALL SELECT 1 FROM photo_pets WHERE photo_id = ?1 AND person_id = ?2 AND NOT (idx = ?3 AND ?4 = 'photo_pets')`)
+    .bind(photoId, personId, idx, K.items).first();
+  if (!other) {
+    stmts.push(db.prepare('DELETE FROM face_sample_photos WHERE person_id = ? AND photo_id = ?').bind(personId, photoId));
+    if (!keepTag) stmts.push(db.prepare('DELETE FROM photo_people WHERE photo_id = ? AND person_id = ?').bind(photoId, personId));
+  }
+  return stmts;
+}
+
+/**
+ * Takes a wrong mark off face `idx` of a photo: it goes back to unmarked (and isn't guessed as them again),
+ * it stops being one of their samples, and the photo is untagged from them unless another face is theirs.
+ */
+export async function unmarkFace(db, photoId, idx, kind = 'face') {
+  const K = kindOf(kind);
+  const face = await db.prepare(`SELECT descriptor, person_id FROM ${K.items} WHERE photo_id = ? AND idx = ?`).bind(photoId, idx).first();
+  if (!face) return { error: 'Not found' };
+  if (!face.person_id) return { ok: true };
+  await db.batch([
+    ...(await forgetMarkStatements(db, photoId, idx, face.person_id, face.descriptor, K)),
+    db.prepare(`UPDATE ${K.items} SET person_id = NULL, suggested_id = NULL WHERE photo_id = ? AND idx = ?`).bind(photoId, idx),
+  ]);
+  return { ok: true };
+}
+
+/**
+ * Statements that unmark every face and pet in a photo marked as someone no longer on it (`personIds` is who
+ * is on it now), forgetting those faces as their samples. Used when the people on a photo are saved.
+ */
+export async function unmarkGoneStatements(db, photoId, personIds) {
+  const keep = new Set(personIds);
+  const stmts = [];
+  for (const kind of ['face', 'pet']) {
+    const K = kindOf(kind);
+    const { results } = await db.prepare(`SELECT idx, descriptor, person_id FROM ${K.items} WHERE photo_id = ? AND person_id IS NOT NULL`).bind(photoId).all();
+    for (const f of results) {
+      if (keep.has(f.person_id)) continue;
+      stmts.push(...(await forgetMarkStatements(db, photoId, f.idx, f.person_id, f.descriptor, K, { keepTag: true })),
+        db.prepare(`UPDATE ${K.items} SET person_id = NULL, suggested_id = NULL WHERE photo_id = ? AND idx = ?`).bind(photoId, f.idx));
+    }
+  }
+  return stmts;
+}
+
 /**
  * Marks face `idx` of a photo as `personId`: the face becomes one of their samples, the photo is tagged
- * with them, and the face no longer counts as unmarked.
+ * with them, and the face no longer counts as unmarked. A face already marked as someone else is moved:
+ * it stops being their sample (and the photo stops being tagged with them, unless another face is theirs).
+ * A person is on one face per photo: if another face here is marked as them, that mark moves to this face
+ * (the other face goes back to unmarked and stops being their sample), and other guesses of them are dropped.
  */
 export async function assignFace(db, photoId, idx, personId, kind = 'face') {
   const K = kindOf(kind);
   const face = await db.prepare(`SELECT descriptor, person_id FROM ${K.items} WHERE photo_id = ? AND idx = ?`).bind(photoId, idx).first();
   if (!face) return { error: 'Not found' };
-  if (face.person_id) return { error: kind === 'pet' ? 'That animal is already marked' : 'That face is already marked' };
+  if (face.person_id === personId) return { ok: true, count: null };
   const person = await db.prepare('SELECT descriptors, pet, no_faces FROM people WHERE id = ?').bind(personId).first();
   if (!person) return { error: 'Not found' };
   if (person.pet !== K.pet) return { error: kind === 'pet' ? 'Only pets can be marked on an animal' : 'Pets can’t be marked on a face' };
+  const unmark = face.person_id ? await forgetMarkStatements(db, photoId, idx, face.person_id, face.descriptor, K) : [];
+  // Their mark on another face of this photo (there should be one at most) moves here.
+  const { results: elsewhere } = await db.prepare(`SELECT idx, descriptor FROM ${K.items} WHERE photo_id = ? AND person_id = ? AND idx <> ?`)
+    .bind(photoId, personId, idx).all();
+  const moved = elsewhere.map((f) => JSON.parse(f.descriptor || '[]')).filter((d) => d.length);
+  unmark.push(
+    db.prepare(`UPDATE ${K.items} SET person_id = NULL, suggested_id = NULL WHERE photo_id = ? AND idx <> ? AND (person_id = ?3 OR suggested_id = ?3)`)
+      .bind(photoId, idx, personId),
+  );
   if (person.no_faces) {
     // No face recognition for them: the face counts as marked and the photo is tagged, but no sample is
     // kept and the face data for this face is wiped. Only the box stays, so it isn't offered again.
     await db.batch([
+      ...unmark,
       db.prepare(`UPDATE ${K.items} SET person_id = ?, descriptor = '[]', suggested_id = NULL WHERE photo_id = ? AND idx = ?`).bind(personId, photoId, idx),
       db.prepare('INSERT OR IGNORE INTO photo_people (photo_id, person_id) VALUES (?, ?)').bind(photoId, personId),
     ]);
     return { ok: true, count: 0 };
   }
-  const list = JSON.parse(person.descriptors);
+  const list = JSON.parse(person.descriptors).filter((x) => !moved.some((d) => sameDescriptor(x, d)));
   // A face whose data was wiped (it was once marked as someone without face recognition) tags them but teaches nothing.
   const d = JSON.parse(face.descriptor);
   if (d.length === K.dims) list.push(d);
   const kept = list.slice(-K.keep);
   await db.batch([
+    ...unmark,
     db.prepare('UPDATE people SET descriptors = ? WHERE id = ?').bind(JSON.stringify(kept), personId),
     db.prepare(`UPDATE ${K.items} SET person_id = ? WHERE photo_id = ? AND idx = ?`).bind(personId, photoId, idx),
     db.prepare('INSERT OR IGNORE INTO face_sample_photos (person_id, photo_id) VALUES (?, ?)').bind(personId, photoId),
     db.prepare('INSERT OR IGNORE INTO photo_people (photo_id, person_id) VALUES (?, ?)').bind(photoId, personId),
+    staleStatement(db, personId),
   ]);
   return { ok: true, count: kept.length };
 }
 
-/** When a photo is approved, the matcher's guesses for people now on it count as marked. */
-export const confirmSuggestedStatements = (db, photoId) => ['photo_faces', 'photo_pets'].map((t) => db.prepare(`UPDATE ${t} SET person_id = suggested_id
+/**
+ * When a photo is approved, the matcher's guesses for people now on it count as marked, and those faces
+ * become samples (see learnOnApproveStatements for the one-face, one-person case). A guess isn't confirmed
+ * when the person is already marked on another face of the photo, or guessed for an earlier one too.
+ */
+export const confirmSuggestedStatements = (db, photoId) => [
+  ...['photo_faces', 'photo_pets'].map((t) => db.prepare(`UPDATE ${t} SET person_id = suggested_id
   WHERE photo_id = ?1 AND person_id IS NULL AND suggested_id IN (SELECT person_id FROM photo_people WHERE photo_id = ?1)
-    AND suggested_id NOT IN (SELECT id FROM people WHERE no_faces = 1)`).bind(photoId));
+    AND suggested_id NOT IN (SELECT id FROM people WHERE no_faces = 1)
+    AND NOT EXISTS (SELECT 1 FROM ${t} o WHERE o.photo_id = ?1 AND o.idx <> ${t}.idx
+      AND (o.person_id = ${t}.suggested_id OR (o.idx < ${t}.idx AND o.suggested_id = ${t}.suggested_id)))`).bind(photoId)),
+  ...learnOnApproveStatements(db, photoId),
+];
+
+/**
+ * Forgets the matcher's guesses for people not on the photo (someone unticked a wrong match), so a photo
+ * saved without approving doesn't show them again. Faces someone marked by hand are left alone.
+ */
+export const dropGuessesStatements = (db, photoId) => ['photo_faces', 'photo_pets'].map((t) => db.prepare(`UPDATE ${t} SET suggested_id = NULL
+  WHERE photo_id = ?1 AND person_id IS NULL AND suggested_id IS NOT NULL
+    AND suggested_id NOT IN (SELECT person_id FROM photo_people WHERE photo_id = ?1)`).bind(photoId));
 
 const openFaces = (K) => `SELECT COUNT(*) FROM ${K.items} f WHERE f.photo_id = p.id AND f.person_id IS NULL`;
 const notDoneFor = (K) => `NOT EXISTS (SELECT 1 FROM face_sample_photos s WHERE s.person_id = ?1 AND s.photo_id = p.id)
@@ -148,11 +304,11 @@ export async function faceCandidates(db, personId, kind, offset = 0, what = 'fac
   if (off) return { photos: [], nextOffset: null };
   const NOT_DONE_FOR = notDoneFor(K);
   const sql = kind === 'tagged'
-    ? `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.caption, p.taken_at FROM photos p
+    ? `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.caption, p.taken_at, p.taken_at_source FROM photos p
         JOIN photo_people pp ON pp.photo_id = p.id AND pp.person_id = ?1
         WHERE p.content_type LIKE 'image/%' AND ${NOT_DONE_FOR}
         ORDER BY p.taken_at DESC, p.id LIMIT ?2 OFFSET ?3`
-    : `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.caption, p.taken_at FROM photos p
+    : `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.caption, p.taken_at, p.taken_at_source FROM photos p
         JOIN ${K.scans} fs ON fs.photo_id = p.id
         WHERE NOT EXISTS (SELECT 1 FROM photo_people pp WHERE pp.photo_id = p.id AND pp.person_id = ?1)
           AND ${NOT_DONE_FOR} AND (${openFaces(K)}) > 0
@@ -168,7 +324,7 @@ export async function unscanned(db, limit = 20, skip = [], kind = 'face') {
   const not = ids.length ? `AND p.id NOT IN (${ids.map(() => '?').join(',')})` : '';
   const where = `p.content_type LIKE 'image/%' AND NOT EXISTS (SELECT 1 FROM ${K.scans} fs WHERE fs.photo_id = p.id)`;
   const { total } = await db.prepare(`SELECT COUNT(*) AS total FROM photos p WHERE ${where}`).first();
-  const { results } = await db.prepare(`SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.caption, p.taken_at
+  const { results } = await db.prepare(`SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.caption, p.taken_at, p.taken_at_source
     FROM photos p WHERE ${where} ${not} ORDER BY p.taken_at DESC, p.id LIMIT ?`).bind(...ids, limit).all();
   return { total, photos: results };
 }
@@ -178,10 +334,14 @@ export const deletePhotoFacesStatements = (db, photoId) => ['photo_faces', 'face
   .map((t) => db.prepare(`DELETE FROM ${t} WHERE photo_id = ?`).bind(photoId));
 
 /** Statements that unmark a person's faces (when the person is removed). */
-export const forgetPersonFacesStatements = (db, personId) => ['photo_faces', 'photo_pets'].flatMap((t) => [
-  db.prepare(`UPDATE ${t} SET person_id = NULL WHERE person_id = ?`).bind(personId),
-  db.prepare(`UPDATE ${t} SET suggested_id = NULL WHERE suggested_id = ?`).bind(personId),
-]);
+export const forgetPersonFacesStatements = (db, personId) => [
+  ...['photo_faces', 'photo_pets'].flatMap((t) => [
+    db.prepare(`UPDATE ${t} SET person_id = NULL WHERE person_id = ?`).bind(personId),
+    db.prepare(`UPDATE ${t} SET suggested_id = NULL WHERE suggested_id = ?`).bind(personId),
+  ]),
+  db.prepare('DELETE FROM face_extra_samples WHERE person_id = ?').bind(personId),
+  staleStatement(db, personId),
+];
 
 /**
  * Statements that turn a family member into a pet (or back): their samples are of the wrong kind, so they're
@@ -190,7 +350,7 @@ export const forgetPersonFacesStatements = (db, personId) => ['photo_faces', 'ph
  */
 export const setPetStatements = (db, personId, pet) => [
   // Pets aren't recognized by face, so "no face recognition" doesn't apply to them.
-  db.prepare(`UPDATE people SET pet = ?1, descriptors = '[]', no_faces = CASE WHEN ?1 THEN 0 ELSE no_faces END WHERE id = ?2`).bind(pet ? 1 : 0, personId),
+  db.prepare(`UPDATE people SET pet = ?1, descriptors = '[]', sample_years = '[]', no_faces = CASE WHEN ?1 THEN 0 ELSE no_faces END WHERE id = ?2`).bind(pet ? 1 : 0, personId),
   db.prepare('DELETE FROM face_sample_photos WHERE person_id = ?').bind(personId),
   ...forgetPersonFacesStatements(db, personId),
 ];
@@ -202,10 +362,45 @@ export const setPetStatements = (db, personId, pet) => [
  * Their photo tags stay. Turning it back on starts with no samples.
  */
 export const setNoFacesStatements = (db, personId, off) => (off ? [
-  db.prepare("UPDATE people SET no_faces = 1, descriptors = '[]' WHERE id = ?").bind(personId),
+  db.prepare("UPDATE people SET no_faces = 1, descriptors = '[]', sample_years = '[]' WHERE id = ?").bind(personId),
   db.prepare('DELETE FROM face_sample_photos WHERE person_id = ?').bind(personId),
+  db.prepare('DELETE FROM face_extra_samples WHERE person_id = ?').bind(personId),
   ...['photo_faces', 'photo_pets'].flatMap((t) => [
     db.prepare(`UPDATE ${t} SET descriptor = '[]' WHERE person_id = ?`).bind(personId),
     db.prepare(`UPDATE ${t} SET suggested_id = NULL WHERE suggested_id = ?`).bind(personId),
   ]),
-] : [db.prepare('UPDATE people SET no_faces = 0 WHERE id = ?').bind(personId)]);
+] : [db.prepare('UPDATE people SET no_faces = 0, samples_stale = 1 WHERE id = ?').bind(personId)]);
+
+/**
+ * One-time tidy-up (run from the hourly job until done): photos where the same person was guessed or
+ * marked on more than one face, from before a person could only be on one face per photo. The face that
+ * looks most like them keeps them (a marked face beats a guess); the others go back to unnamed, and a wrong
+ * mark stops being one of their samples. Their tag on the photo stays. Returns how many faces were changed.
+ */
+export async function fixRepeatedFaces(db) {
+  let changed = 0;
+  for (const K of Object.values(KINDS)) {
+    const { results: groups } = await db.prepare(`SELECT photo_id, COALESCE(person_id, suggested_id) AS who FROM ${K.items}
+      WHERE person_id IS NOT NULL OR suggested_id IS NOT NULL GROUP BY photo_id, who HAVING COUNT(*) > 1`).all();
+    for (const { photo_id: photoId, who } of groups) {
+      const { results: rows } = await db.prepare(`SELECT idx, descriptor, person_id FROM ${K.items}
+        WHERE photo_id = ?1 AND (person_id = ?2 OR (person_id IS NULL AND suggested_id = ?2)) ORDER BY idx`).bind(photoId, who).all();
+      const person = await db.prepare('SELECT descriptors FROM people WHERE id = ?').bind(who).first();
+      const faces = rows.map((r) => ({ ...r, descriptor: JSON.parse(r.descriptor || '[]') }));
+      const marked = faces.filter((f) => f.person_id != null);
+      const keep = closestFace(marked.length ? marked : faces, JSON.parse(person?.descriptors || '[]'), K);
+      const stmts = [];
+      for (const f of faces) {
+        if (f === keep) continue;
+        if (f.person_id != null) {
+          stmts.push(...(await forgetMarkStatements(db, photoId, f.idx, who, JSON.stringify(f.descriptor), K, { keepTag: true })));
+        }
+        stmts.push(db.prepare(`UPDATE ${K.items} SET person_id = NULL, suggested_id = NULL WHERE photo_id = ? AND idx = ?`).bind(photoId, f.idx));
+        changed++;
+      }
+      // Run per photo: each one rewrites the person's sample list from what's saved now.
+      if (stmts.length) await db.batch(stmts);
+    }
+  }
+  return changed;
+}

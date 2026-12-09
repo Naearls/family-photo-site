@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { memoryD1 } from './d1.js';
-import { saveFaces, addFaces, getFaces, assignFace, faceCandidates, unscanned, confirmSuggestedStatements, setPetStatements, setNoFacesStatements } from '../src/photo-faces.js';
+import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, unscanned, confirmSuggestedStatements, setPetStatements, setNoFacesStatements } from '../src/photo-faces.js';
 import { bulkEdit } from '../src/bulk.js';
 
 let db;
@@ -33,14 +33,56 @@ describe('stored face scans', () => {
     expect((await saveFaces(db, 'b', { width: 1, height: 1, faces: [{ box: {}, descriptor: [] }] })).error).toBeTruthy();
   });
 
-  it('marking a face makes it a sample, tags the photo, and can only happen once', async () => {
+  it('marking a face makes it a sample and tags the photo', async () => {
     await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1), face(100, 2)] });
     expect(await assignFace(db, 'c', 1, 2)).toEqual({ ok: true, count: 1 });
-    expect((await assignFace(db, 'c', 1, 3)).error).toMatch(/already/);
+    expect(await assignFace(db, 'c', 1, 2)).toEqual({ ok: true, count: null }); // same person again: nothing changes
     expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 2 }]);
     expect(rows('SELECT person_id, photo_id FROM face_sample_photos')).toEqual([{ person_id: 2, photo_id: 'c' }]);
     expect(JSON.parse(rows('SELECT descriptors FROM people WHERE id = 2')[0].descriptors)[0][0]).toBe(2);
     expect((await getFaces(db, 'c')).faces[1].person_name).toBe('Jack');
+  });
+
+  it('a marked face can be changed to someone else: the wrong sample and tag go', async () => {
+    db.raw.exec(`UPDATE people SET descriptors = '[${JSON.stringify(d(9))}]' WHERE id = 2`);
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1), face(100, 2)] });
+    await assignFace(db, 'c', 1, 2);
+    expect(await assignFace(db, 'c', 1, 3)).toEqual({ ok: true, count: 1 });
+    expect((await getFaces(db, 'c')).faces[1].person_name).toBe('Grandma');
+    expect(JSON.parse(rows('SELECT descriptors FROM people WHERE id = 2')[0].descriptors).map((x) => x[0])).toEqual([9]);
+    expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 3 }]);
+    expect(rows('SELECT person_id FROM face_sample_photos')).toEqual([{ person_id: 3 }]);
+  });
+
+  it('changing a face to someone else keeps the first person on the photo when another face is theirs', async () => {
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1), face(100, 2)] });
+    await assignFace(db, 'c', 0, 2);
+    await assignFace(db, 'c', 1, 3);
+    await assignFace(db, 'c', 0, 3); // moves Grandma to face 0; Jack loses his face, so his tag goes too
+    expect(rows("SELECT idx, person_id FROM photo_faces WHERE photo_id = 'c' ORDER BY idx")).toEqual([{ idx: 0, person_id: 3 }, { idx: 1, person_id: null }]);
+    expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c' ORDER BY person_id")).toEqual([{ person_id: 3 }]);
+    expect(rows('SELECT person_id FROM face_sample_photos ORDER BY person_id')).toEqual([{ person_id: 3 }]);
+  });
+
+  it('a wrong mark can be taken off', async () => {
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1, 2)] });
+    await assignFace(db, 'c', 0, 2);
+    expect(await unmarkFace(db, 'c', 0)).toEqual({ ok: true });
+    expect(rows("SELECT person_id, suggested_id FROM photo_faces WHERE photo_id = 'c'")).toEqual([{ person_id: null, suggested_id: null }]);
+    expect(rows('SELECT descriptors FROM people WHERE id = 2')).toEqual([{ descriptors: '[]' }]);
+    expect(rows("SELECT * FROM photo_people WHERE photo_id = 'c'")).toEqual([]);
+    expect(rows('SELECT * FROM face_sample_photos')).toEqual([]);
+    expect((await unmarkFace(db, 'c', 5)).error).toBe('Not found');
+  });
+
+  it('unticking someone unmarks their faces in that photo and forgets them as samples, keeping other tags', async () => {
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1), face(100, 2)] });
+    await assignFace(db, 'c', 0, 1);
+    await assignFace(db, 'c', 1, 2);
+    await db.batch(await unmarkGoneStatements(db, 'c', [2]));
+    expect(rows("SELECT idx, person_id FROM photo_faces WHERE photo_id = 'c'")).toEqual([{ idx: 0, person_id: null }, { idx: 1, person_id: 2 }]);
+    expect(rows('SELECT descriptors FROM people WHERE id = 1')).toEqual([{ descriptors: '[]' }]);
+    expect(rows('SELECT person_id FROM face_sample_photos')).toEqual([{ person_id: 2 }]);
   });
 });
 
@@ -150,7 +192,8 @@ describe('people without face recognition', () => {
     expect(rows('SELECT descriptors FROM people WHERE id = 2')).toEqual([{ descriptors: '[]' }]);
     expect(rows('SELECT * FROM face_sample_photos WHERE person_id = 2')).toEqual([]);
     expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 2 }]);
-    expect((await assignFace(db, 'c', 1, 1)).error).toMatch(/already/);
+    expect(await assignFace(db, 'c', 1, 1)).toEqual({ ok: true, count: 0 }); // moved to Emma; no face data to learn from
+    expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 1 }]);
   });
 
   it('is never stored or confirmed as a matcher guess, and the face picker offers nothing for them', async () => {
@@ -192,5 +235,64 @@ describe('people without face recognition', () => {
   it('becoming a pet turns it off', async () => {
     await db.batch(setPetStatements(db, 2, true));
     expect(rows('SELECT pet, no_faces FROM people WHERE id = 2')).toEqual([{ pet: 1, no_faces: 0 }]);
+  });
+});
+
+describe('a person is on one face per photo', () => {
+  it('keeps only the closest of two guesses of the same person when a scan is saved', async () => {
+    db.raw.exec(`UPDATE people SET descriptors = '[${JSON.stringify(d(5))}]' WHERE id = 2`);
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1, 2), face(100, 4.9, 2), face(200, 3, 1)] });
+    expect(rows("SELECT idx, suggested_id FROM photo_faces WHERE photo_id = 'c' ORDER BY idx"))
+      .toEqual([{ idx: 0, suggested_id: null }, { idx: 1, suggested_id: 2 }, { idx: 2, suggested_id: 1 }]);
+  });
+
+  it('a closer look does not guess someone already on a face', async () => {
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1, 2)] });
+    const r = await addFaces(db, 'c', { width: 800, height: 600, faces: [face(400, 2, 2)] });
+    expect(r.faces).toHaveLength(2);
+    expect(rows("SELECT idx, suggested_id FROM photo_faces WHERE photo_id = 'c' ORDER BY idx"))
+      .toEqual([{ idx: 0, suggested_id: 2 }, { idx: 1, suggested_id: null }]);
+  });
+
+  it('marking someone on a second face moves the mark and drops other guesses of them', async () => {
+    db.raw.exec(`UPDATE people SET descriptors = '[${JSON.stringify(d(9))}]' WHERE id = 2`);
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1), face(100, 2), face(200, 3, 2)] });
+    await assignFace(db, 'c', 0, 2);
+    await assignFace(db, 'c', 1, 2);
+    expect(rows("SELECT idx, person_id, suggested_id FROM photo_faces WHERE photo_id = 'c' ORDER BY idx")).toEqual([
+      { idx: 0, person_id: null, suggested_id: null }, { idx: 1, person_id: 2, suggested_id: null }, { idx: 2, person_id: null, suggested_id: null }]);
+    // Face 0 no longer teaches Jack; face 1 does.
+    expect(JSON.parse(rows('SELECT descriptors FROM people WHERE id = 2')[0].descriptors).map((x) => x[0])).toEqual([9, 2]);
+    expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 2 }]);
+  });
+
+  it('approving confirms a repeated guess on one face only', async () => {
+    db.raw.exec("INSERT INTO photo_people VALUES ('c', 2)");
+    db.raw.exec(`INSERT INTO face_scans (photo_id, width, height, face_count) VALUES ('c', 8, 6, 3);
+      INSERT INTO photo_faces (photo_id, idx, box, descriptor, suggested_id) VALUES
+        ('c', 0, '{}', '${JSON.stringify(d(1))}', 2), ('c', 1, '{}', '${JSON.stringify(d(2))}', 2), ('c', 2, '{}', '${JSON.stringify(d(3))}', NULL);`);
+    await db.batch(confirmSuggestedStatements(db, 'c'));
+    expect(rows("SELECT idx, person_id FROM photo_faces WHERE photo_id = 'c' ORDER BY idx").map((r) => r.person_id)).toEqual([2, null, null]);
+  });
+
+  it('tidies up photos that already have someone on more than one face', async () => {
+    db.raw.exec(`UPDATE people SET descriptors = '[${JSON.stringify(d(1))},${JSON.stringify(d(7.5))}]' WHERE id = 2;
+      INSERT INTO photo_people VALUES ('c', 2), ('d', 1);
+      INSERT INTO face_scans (photo_id, width, height, face_count) VALUES ('c', 8, 6, 3), ('d', 8, 6, 2);
+      INSERT INTO face_sample_photos (person_id, photo_id) VALUES (2, 'c');
+      INSERT INTO photo_faces (photo_id, idx, box, descriptor, person_id, suggested_id) VALUES
+        ('c', 0, '{}', '${JSON.stringify(d(1))}', 2, 2), ('c', 1, '{}', '${JSON.stringify(d(6))}', 2, 2), ('c', 2, '{}', '${JSON.stringify(d(2))}', NULL, 2),
+        ('d', 0, '{}', '${JSON.stringify(d(4))}', NULL, 1), ('d', 1, '{}', '${JSON.stringify(d(8))}', NULL, 1);`);
+    db.raw.exec(`UPDATE people SET descriptors = '[${JSON.stringify(d(7.5))}]' WHERE id = 1`);
+    const { fixRepeatedFaces } = await import('../src/photo-faces.js');
+    expect(await fixRepeatedFaces(db)).toBe(3);
+    // c: two marks of Jack; leaving out the marked faces' own data, face 1 (6) is nearer his other sample (7.5). The guess on face 2 goes.
+    expect(rows("SELECT idx, person_id, suggested_id FROM photo_faces WHERE photo_id = 'c' ORDER BY idx")).toEqual([
+      { idx: 0, person_id: null, suggested_id: null }, { idx: 1, person_id: 2, suggested_id: 2 }, { idx: 2, person_id: null, suggested_id: null }]);
+    expect(JSON.parse(rows('SELECT descriptors FROM people WHERE id = 2')[0].descriptors).map((x) => x[0])).toEqual([7.5]);
+    expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 2 }]);
+    // d: two guesses of Emma; the one nearer her sample keeps it.
+    expect(rows("SELECT idx, suggested_id FROM photo_faces WHERE photo_id = 'd' ORDER BY idx")).toEqual([{ idx: 0, suggested_id: null }, { idx: 1, suggested_id: 1 }]);
+    expect(await fixRepeatedFaces(db)).toBe(0);
   });
 });

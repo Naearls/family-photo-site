@@ -8,8 +8,27 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    // Every request goes through the Worker first so the password check covers all pages.
-    "run_worker_first": true
+    // Every request goes through the Worker first, so the password check covers all pages, photos and
+    // data. The exceptions ("!") are the site's own code files (scripts, styles, the icon) and the
+    // libraries and models in vendor/: Cloudflare hands those out directly without running the Worker,
+    // so a page view costs one Worker request instead of ~26 (free limit 100k a day). They hold code
+    // only, the same as the public copy, never photos, names or passwords (test/static-assets.test.js
+    // checks). Each file is named on its own, not "*.js", so a photo or link whose name happens to end in
+    // .js, .css or .svg still goes through the Worker. A new script or style sheet must be added here
+    // (the test says which); until it is, it simply goes through the Worker. At most 100 entries.
+    // public/_headers keeps them out of search engines.
+    "run_worker_first": [
+      "/*", "!/admin.js", "!/album-picker.js", "!/albums.js", "!/app.js", "!/autotag.js",
+      "!/backup-admin.js", "!/book.js", "!/calendar.js", "!/comments.js", "!/common.js", "!/date-input.js",
+      "!/demo-banner.js", "!/dialog-close.js", "!/face-pick.js", "!/face-years.js", "!/faces.js",
+      "!/fingerprint.js", "!/fixes.js", "!/growing-up.js", "!/heic.js", "!/label-names.js",
+      "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/map.js", "!/pdf.js", "!/people.js",
+      "!/pets.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recap.js", "!/review.js",
+      "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js",
+      "!/stories.js", "!/style.css", "!/tag-chips.js", "!/tag-complete.js", "!/trash.js",
+      "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js",
+      "!/viewer.js", "!/weekly.js", "!/favicon.svg", "!/vendor/*"
+    ]
   },
   "r2_buckets": [
     { "binding": "PHOTOS", "bucket_name": "family-photos" },

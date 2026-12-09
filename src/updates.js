@@ -28,7 +28,7 @@ export const newerVersions = (latest, current) =>
 
 async function buildInfo(env) {
   try {
-    const res = await env.ASSETS.fetch(new Request('https://assets.local/vendor/build-info.json'));
+    const res = await env.ASSETS.fetch(new Request('https://assets.local/build-info.json'));
     return res.ok ? await res.json() : {};
   } catch { return {}; }
 }

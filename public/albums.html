@@ -27,9 +27,23 @@
   </nav>
 
   <main class="cal-main" id="list-view">
-    <p class="muted small-text">Albums the site puts together by itself: trips away from home, birthdays, holidays and popular tags. Tap one to see it or play it as a slideshow.</p>
+    <section class="album-section" id="family-section">
+      <div class="album-section-head">
+        <h2>Family albums</h2>
+        <button type="button" id="new-album-open">＋ New album</button>
+      </div>
+      <form id="new-album" class="row new-album" hidden>
+        <input id="new-album-name" maxlength="80" placeholder="Album name, e.g. Summer at the lake" autocomplete="off" aria-label="Album name">
+        <button type="submit" id="new-album-make">Make album</button>
+        <button type="button" class="link" id="new-album-cancel">Cancel</button>
+      </form>
+      <p class="muted small-text" id="family-intro">Albums anyone in the family can make. Make one here, then add photos to it, or open any photo and tap ＋ Album.</p>
+      <p class="muted small-text" id="new-album-msg" role="status"></p>
+      <div class="album-grid" id="family-grid"></div>
+    </section>
+    <p class="muted small-text auto-intro">Below are albums the site puts together by itself: trips away from home, birthdays, holidays and popular tags. Tap one to see it or play it as a slideshow.</p>
     <div id="sections"></div>
-    <p class="empty" id="none" hidden>No albums yet. They appear as photos with dates, places and tags come in.</p>
+    <p class="empty" id="none" hidden>No automatic albums yet. They appear as photos with dates, places and tags come in.</p>
   </main>
   <main class="cal-main" id="album-view" hidden>
     <div class="day-head">
@@ -37,7 +51,21 @@
       <h2 id="album-title"></h2>
       <p class="muted small-text" id="album-sub"></p>
       <p class="row"><a class="button" id="play" href="/slideshow">▶ Play as a slideshow</a><button type="button" class="secondary" id="share-album">🔗 Share link</button></p>
+      <div class="row album-tools" id="album-tools" hidden>
+        <button type="button" id="add-photos">＋ Add photos</button>
+        <button type="button" class="secondary" id="take-out">Take photos out</button>
+        <button type="button" class="link" id="rename-album">Rename</button>
+        <button type="button" class="link danger" id="delete-album">Delete album</button>
+      </div>
+      <form id="rename-form" class="sheet-form rename-form" hidden>
+        <label class="field">Name <input id="rename-title" maxlength="80" autocomplete="off" required></label>
+        <label class="field">A few words about it (optional) <input id="rename-note" maxlength="300" autocomplete="off"></label>
+        <div class="row"><button type="submit">Save</button><button type="button" class="link" id="rename-cancel">Cancel</button></div>
+      </form>
+      <p class="small-text" id="take-out-hint" hidden>Tap a photo to take it out of this album. It stays on the site. <button type="button" class="link" id="take-out-done">Done</button></p>
+      <p class="small-text" id="album-msg" role="status"></p>
     </div>
+    <p class="empty" id="album-empty" hidden>No photos in this album yet. Tap ＋ Add photos, or open any photo and tap ＋ Album.</p>
     <div class="grid" id="album-grid"></div>
     <button type="button" id="more" class="more" hidden>Show more</button>
   </main>

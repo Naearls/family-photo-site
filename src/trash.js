@@ -1,8 +1,10 @@
 // The Trash. Deleting a photo moves it here: its row and everything attached to it (tags, people,
-// faces, hearts, comments, suggestions, merged copies) are saved in one `trash` row and taken off
+// faces, hearts, comments, suggestions, album places, merged copies) are saved in one `trash` row and taken off
 // the site, while its files stay in storage. The admin can put it back for TRASH_DAYS days; after
 // that the daily clean-up removes the files and the saved row for good.
 // The hourly Dropbox backup never deletes, so a photo already backed up stays in Dropbox.
+
+import { stalePhotoStatement } from './face-samples.js';
 
 export const TRASH_DAYS = 30;
 export const TRASH_LIMIT = 500;     // photos per request
@@ -11,7 +13,7 @@ const BATCH = 200;                  // statements per D1 batch
 
 // Tables whose rows belong to one photo through a photo_id column.
 const PHOTO_TABLES = ['tags', 'photo_people', 'growing_picks', 'face_sample_photos', 'face_scans', 'photo_faces',
-  'pet_scans', 'photo_pets', 'hearts', 'comments', 'suggestions', 'photo_hashes', 'photo_stories', 'photo_labels'];
+  'pet_scans', 'photo_pets', 'hearts', 'comments', 'suggestions', 'photo_hashes', 'photo_stories', 'photo_labels', 'album_photos', 'photo_checks'];
 // Rows that point at a family member; left out (or unmarked) on restore if that person was removed meanwhile.
 const PERSON_ROWS = new Set(['photo_people', 'growing_picks', 'face_sample_photos']);
 const PERSON_MARKS = new Set(['photo_faces', 'photo_pets']);
@@ -52,6 +54,7 @@ export async function moveToTrash(db, body, { deletedBy = null } = {}) {
     const stmts = photos.map((p) => db.prepare(`INSERT OR REPLACE INTO trash
       (photo_id, r2_key, thumb_key, content_type, taken_at, caption, deleted_by, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.caption, deletedBy || null, JSON.stringify({ photo: p, rows: saved[p.id] })));
+    stmts.push(...found.map((id) => stalePhotoStatement(db, id))); // their faces stop being anyone's samples
     for (const t of PHOTO_TABLES) stmts.push(db.prepare(`DELETE FROM ${t} WHERE photo_id IN (${q})`).bind(...found));
     stmts.push(db.prepare(`DELETE FROM photo_merges WHERE kept_id IN (${q})`).bind(...found));
     stmts.push(db.prepare(`DELETE FROM photos WHERE id IN (${q})`).bind(...found));
@@ -67,6 +70,7 @@ export async function restoreFromTrash(db, body, { withinMinutes = null } = {}) 
   const { photoIds, error } = checkIds(body);
   if (error) return { error };
   const people = new Set((await db.prepare('SELECT id FROM people').all()).results.map((r) => r.id));
+  const albums = new Set((await db.prepare('SELECT id FROM albums').all()).results.map((r) => r.id));
   let count = 0;
   const alreadyBack = [];
   for (const ids of chunks(photoIds)) {
@@ -80,6 +84,7 @@ export async function restoreFromTrash(db, body, { withinMinutes = null } = {}) 
         if (table !== 'photo_merges' && !PHOTO_TABLES.includes(table)) continue;
         for (let r of list) {
           if (PERSON_ROWS.has(table) && !people.has(r.person_id)) continue;
+          if (table === 'album_photos' && !albums.has(r.album_id)) continue; // that album was deleted meanwhile
           if (PERSON_MARKS.has(table)) {
             r = { ...r };
             if (r.person_id != null && !people.has(r.person_id)) r.person_id = null;
@@ -88,6 +93,7 @@ export async function restoreFromTrash(db, body, { withinMinutes = null } = {}) 
           stmts.push(insert(db, table, r));
         }
       }
+      stmts.push(stalePhotoStatement(db, row.photo_id));
       stmts.push(db.prepare('DELETE FROM trash WHERE photo_id = ?').bind(row.photo_id));
       await runBatches(db, stmts); // the photo row goes first and the Trash row is removed last
       count++;
