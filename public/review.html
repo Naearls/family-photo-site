@@ -58,6 +58,7 @@
       </div>
       <div class="row bulk-actions">
         <button type="button" id="bulk-approve">Approve</button>
+        <button type="button" id="bulk-fav" class="secondary" title="Put the picked photos in the family's Favorites album">☆ Favorite</button>
         <button type="button" id="bulk-album" class="secondary">＋ Add to album</button>
         <button type="button" id="bulk-list" class="secondary">＋ Add to share list</button>
         <button type="button" id="bulk-delete" class="link danger">Move to Trash</button>
@@ -92,14 +93,34 @@
     <button type="button" class="nav next" id="d-next" aria-label="Next photo">›</button>
     <div class="d-media">
       <div class="d-img"><img id="d-img" alt=""><canvas id="d-boxes" class="boxes"></canvas></div>
-      <video id="d-video" controls playsinline preload="metadata" hidden></video>
+      <button type="button" class="d-full" id="d-full" title="Show the photo on the whole screen. Pinch or double-tap to zoom." hidden><span aria-hidden="true">⛶</span> Full screen</button>
+      <div class="d-vid" id="d-vid" hidden>
+        <video id="d-video" playsinline preload="metadata"></video>
+        <div class="vid-bar" id="d-vid-bar">
+          <button type="button" class="vb-play" aria-label="Play">▶</button>
+          <span class="vb-now">0:00</span>
+          <input type="range" class="vb-seek" min="0" max="0" step="any" value="0" aria-label="Move through the video">
+          <span class="vb-len"></span>
+          <button type="button" class="vb-mute" aria-label="Turn sound off">🔊</button>
+          <button type="button" class="vb-full" aria-label="Full screen">⛶</button>
+        </div>
+      </div>
       <button type="button" class="d-vid-cover" id="d-vid-cover" hidden><span class="big-play" aria-hidden="true">▶</span><span>Play video<span id="d-vid-len"></span></span></button>
     </div>
     <div class="d-form review-form">
       <button type="button" class="link d-back" id="d-back" hidden>‹ Back to the last photo</button>
       <p class="small-text d-reopened" id="d-reopened" hidden>Already approved. Fix anything, then press Save changes.</p>
       <p class="status muted" id="d-status"></p>
-      <fieldset class="who" id="d-who"><legend>Who is in this photo?</legend></fieldset>
+      <div class="row d-quick">
+        <button type="button" id="d-fav" class="fav" aria-pressed="false">☆ Favorite</button>
+        <button type="button" id="d-album" class="secondary" title="Put this photo in one of the family's albums">＋ Add to album</button>
+      </div>
+      <fieldset class="who" id="d-who"><legend>Who is in this photo?</legend>
+        <input type="search" id="d-who-q" class="who-q" placeholder="Search names, or type a new name" autocomplete="off" enterkeyhint="done" aria-label="Search names" aria-controls="d-who-list">
+        <div class="who-list" id="d-who-list"></div>
+        <div class="who-add" id="d-who-add" hidden><button type="button" id="d-who-add-btn"></button><label class="check small-text admin-only" hidden><input type="checkbox" id="d-who-faces"> Use face recognition for them</label></div>
+        <p class="muted small-text who-more" id="d-who-more" hidden></p>
+      </fieldset>
       <label>Caption <input id="d-caption"></label>
       <label>Tags <input id="d-tags" placeholder="beach, birthday"></label>
       <div class="suggested" id="d-suggest" hidden><span class="muted small-text">Suggested:</span> <span class="chips-row" id="d-suggest-chips"></span></div>
@@ -111,6 +132,14 @@
         <button type="button" id="d-delete" class="danger">Move to Trash</button>
       </div>
     </div>
+  </dialog>
+
+  <dialog id="zoom" class="zoom" aria-label="Photo on the whole screen">
+    <div class="zoom-stage"><img class="zoom-img" alt="" draggable="false"></div>
+    <button type="button" class="zoom-close" aria-label="Close full screen">✕ Close</button>
+    <button type="button" class="zoom-prev" aria-label="Previous photo">‹</button>
+    <button type="button" class="zoom-next" aria-label="Next photo">›</button>
+    <p class="zoom-hint">Pinch or double-tap to zoom</p>
   </dialog>
 
   <script src="/review.js" type="module"></script>

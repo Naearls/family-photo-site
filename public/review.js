@@ -1,10 +1,10 @@
 // Review page: new photos as a grid of small tiles. Faces are matched in the background,
 // one photo at a time. Pick many photos to approve them or add people and tags together.
 import { faceapi, loadModels, matchFaces, photoYear, drawBoxes } from './faces.js';
-import { localToday } from './common.js';
+import { localToday, whoAmI } from './common.js';
 import { parseDateInput, dateBoxValue, NEEDS_DATE_SOURCES, pickedDatesText } from './date-input.js';
-import { clickableFaces, askWho, NOT_THEM } from './face-pick.js';
-import { pinnedFirst, pinOrder, pinButton } from './pins.js';
+import { clickableFaces, askWho, NOT_THEM, filterPeople, isNewName } from './face-pick.js';
+import { pinnedFirst, pinnedIds, pinButton } from './pins.js';
 import { attachTagComplete } from './tag-complete.js';
 import { attachTagChips } from './tag-chips.js';
 import { closeOnBackdrop } from './dialog-close.js';
@@ -16,8 +16,11 @@ import { loadTags } from './tag-complete.js';
 import { isPdf } from './pdf.js';
 import { addToList, openList } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
+import { setFavorite, paintFavorite } from './favorite.js';
 import { showHeicFallback } from './heic.js';
 import { formatDuration, rememberLength, showLengthWhenVisible } from './video-length.js';
+import { videoBar } from './video-seek.js';
+import { photoZoom } from './photo-zoom.js';
 
 const $ = (id) => document.getElementById(id);
 const media = (key) => `/media/${encodeURI(key)}`;
@@ -52,6 +55,7 @@ export function rangeIds(list, from, to) {
 
 // ---- State ------------------------------------------------------------------
 let people = [];
+let recent = []; // person ids tagged lately on the site, newest first (src/recent-people.js)
 const names = new Map();
 let mode = 'review';          // 'review' = needs review, 'batch' = one upload, 'undated' = needs a date, 'all' = every photo,
                               // 'reviewed' = approved lately, newest first,
@@ -212,7 +216,8 @@ function renderTile(it) {
     showLengthWhenVisible(badge, media(it.p.r2_key));
   }
   if (isPdf(it.p)) { el.classList.add('is-pdf'); open.append(Object.assign(document.createElement('span'), { className: 'pdf-badge', textContent: 'PDF' })); }
-  open.append(Object.assign(document.createElement('span'), { className: 'names' }));
+  open.append(Object.assign(document.createElement('span'), { className: 'names' }),
+    Object.assign(document.createElement('span'), { className: 'fav-badge', textContent: '★', title: 'Favorite' }));
   open.addEventListener('click', () => openDetail(items.indexOf(it)));
   const check = document.createElement('button');
   check.type = 'button'; check.className = 'rt-check'; check.textContent = '✓';
@@ -230,6 +235,7 @@ function updateTile(it) {
   const on = selected.has(it.p.id);
   it.el.classList.toggle('selected', on);
   it.el.classList.toggle('working', it.state === 'working');
+  it.el.classList.toggle('is-fav', !!it.p.favorite);
   it.el.classList.toggle('failed', it.state === 'failed' && !it.p.thumb_key);
   it.el.querySelector('.rt-check').setAttribute('aria-checked', String(on));
   it.el.querySelector('.names').textContent = mode === 'undated'
@@ -370,6 +376,7 @@ function refreshSelection() {
     ? 'Tap people and/or type tags. Approve adds them too, or use Add to keep the photos waiting for review.'
     : 'Tap people and/or type tags, then choose Add or Take off.';
   $('select-all').textContent = n && n === items.length ? 'Clear selection' : 'Select all';
+  paintBulkFavorite();
   renderBulkSuggest();
   renderPickedDates();
 }
@@ -571,44 +578,46 @@ async function openDetail(i) {
   $('d-save').textContent = again ? 'Save changes' : reviewing() ? 'Save and approve' : 'Save';
   $('d-keep').hidden = !reviewing() || again; // Save without approving: fix names now, approve later
   $('d-reopened').hidden = !again;
+  paintFavorite($('d-fav'), p.favorite);
   updateBack();
   $('d-prev').disabled = i === 0 && !backHere();
   $('d-next').disabled = i === items.length - 1;
   const status = $('d-status');
 
-  const who = $('d-who');
-  who.querySelectorAll('label, p').forEach((n) => n.remove());
+  $('d-who-list').replaceChildren();
+  $('d-who-q').value = '';
   boxes = {};
   const start = new Set([...it.personIds, ...(reviewing() ? it.matches : [])]);
-  for (const person of pinnedFirst(people)) addWhoBox(it, person, start.has(person.id));
-  if (!people.length) who.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Add family members on the People page (Admin › People) to tag faces.' }));
+  for (const person of people) addWhoBox(it, person, start.has(person.id), false);
+  showWho();
 
   const img = $('d-img'), video = $('d-video'), canvas = $('d-boxes');
   canvas.width = 0; canvas.height = 0;
   if (isVideo(p)) {
     img.hidden = true; img.removeAttribute('src');
-    video.hidden = false; video.src = media(p.r2_key);
+    $('d-vid').hidden = false; video.src = media(p.r2_key);
     if (p.thumb_key) video.poster = media(p.thumb_key); else video.removeAttribute('poster');
+    $('d-full').hidden = true;
     status.textContent = 'Video. Tick who is in it, then save.';
     showVideoCover();
   } else if (isPdf(p)) {
-    video.pause(); video.removeAttribute('src'); video.hidden = true; $('d-vid-cover').hidden = true;
-    img.hidden = !p.thumb_key;
+    video.pause(); video.removeAttribute('src'); video.load(); $('d-vid').hidden = true; $('d-vid-cover').hidden = true;
+    img.hidden = !p.thumb_key; $('d-full').hidden = !p.thumb_key;
     if (p.thumb_key) img.src = media(p.thumb_key); else img.removeAttribute('src');
     status.replaceChildren('PDF. Add a caption, tags and who it’s about, then save. ',
       Object.assign(document.createElement('a'), { href: media(p.r2_key), target: '_blank', rel: 'noopener', textContent: 'Open the PDF' }));
   } else {
-    video.pause(); video.removeAttribute('src'); video.hidden = true; $('d-vid-cover').hidden = true;
-    img.hidden = false; img.src = media(p.r2_key);
+    video.pause(); video.removeAttribute('src'); video.load(); $('d-vid').hidden = true; $('d-vid-cover').hidden = true;
+    img.hidden = false; img.src = media(p.r2_key); $('d-full').hidden = false;
     status.textContent = it.state === 'done' ? '' : 'Looking for faces…';
   }
   if (!dlg.open) dlg.showModal();
 
   $('d-suggest').hidden = true;
-  if (isVideo(p)) return;
+  if (isVideo(p)) { await videoWho(it, i); return; }
   if (isPdf(p)) {
     if (!p.thumb_key) await ensureProcessed(it);
-    if (cur === i && dlg.open && p.thumb_key) { img.src = media(p.thumb_key); img.hidden = false; }
+    if (cur === i && dlg.open && p.thumb_key) { img.src = media(p.thumb_key); img.hidden = false; $('d-full').hidden = false; }
     return;
   }
   await ensureProcessed(it);
@@ -637,6 +646,31 @@ async function openDetail(i) {
     : `Found ${found}, recognized ${known}. Tap a box to name it or change a wrong name (✓ means it was already marked), check the names, then save.`;
 }
 
+/**
+ * A video has no face boxes: about ten of its frames are looked at (public/faces.js peopleInFrames) and the
+ * people recognized are ticked in the list. Waits for that if this video hasn't been looked at yet.
+ */
+async function videoWho(it, i) {
+  if (!reviewing() || modelsOk === false) return; // no face matching in this browser: tick by hand
+  const status = $('d-status');
+  if (it.state === 'waiting' || it.state === 'working') {
+    status.textContent = 'Video. Looking for people in it… You can tick names now.';
+    await ensureProcessed(it);
+    if (cur !== i || !$('detail').open) return;
+  }
+  if (!faceapi) { status.textContent = 'Video. Tick who is in it, then save.'; return; }
+  const found = it.matches.map((id) => people.find((x) => x.id === id && !x.pet)).filter(Boolean);
+  for (const person of found) {
+    const cb = boxes[person.id];
+    if (cb && !cb.dataset.touched) cb.checked = true;
+  }
+  const list = found.map((x) => x.name);
+  const said = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0];
+  status.textContent = it.state === 'failed' ? 'Video. This browser couldn’t look at it. Tick who is in it, then save.'
+    : said ? `Video. Recognized ${said} in it (ticked below). Check the names, then save.`
+    : 'Video. Nobody recognized in it. Tick who is in it, then save.';
+}
+
 /** Names for a photo's faces (or pets): the marked ones as marked, the rest guessed by `match`. */
 function guessNames(faces, taught, match) {
   const skip = faces.map((_, n) => !!taught?.[n]);
@@ -645,8 +679,8 @@ function guessNames(faces, taught, match) {
   return faces.map((_, n) => taught?.[n] || guesses[n]?.person.name || null);
 }
 
-/** One name to tick under "Who is in this photo?", kept in name order. */
-function addWhoBox(it, person, checked) {
+/** One name to tick under "Who is in this photo?". `show` redraws the list straight away (showWho). */
+function addWhoBox(it, person, checked, show = true) {
   const label = document.createElement('label');
   label.className = 'check';
   label.dataset.name = person.name;
@@ -657,20 +691,115 @@ function addWhoBox(it, person, checked) {
     if (!cb.checked) it.matches = it.matches.filter((id) => id !== person.id);
     else if (reviewing() && !it.matches.includes(person.id)) it.matches.push(person.id);
     updateTile(it);
+    // Picked from a search: clear it, ready for the next name. Otherwise rows stay put under the finger.
+    if ($('d-who-q').value.trim()) clearWhoSearch();
   });
   label.dataset.id = person.id;
-  // ☆ pins them to the top of these ticks and the "Who is this?" menu on this device.
-  label.append(cb, ` ${person.name}`, pinButton(person, () => { placeWhoBox(label, person); renderBulkPeople(); }));
-  placeWhoBox(label, person);
-  $('d-who').querySelector('p')?.remove();
+  // ☆ pins them to the top of this list and the "Who is this?" menu.
+  label.append(cb, ` ${person.name}`, pinButton(person, () => { showWho(); renderBulkPeople(); }));
+  $('d-who-list').append(label);
   boxes[person.id] = cb;
+  if (show) showWho();
 }
 
-/** Puts a name tick in its place: pinned names first, then the rest, each in name order. */
-function placeWhoBox(label, person) {
-  const after = [...$('d-who').querySelectorAll('label')]
-    .find((l) => l !== label && pinOrder(person, { id: l.dataset.id, name: l.dataset.name }) < 0);
-  after ? after.before(label) : $('d-who').append(label);
+/**
+ * "Who is in this photo?": a search box with at most WHO_ROWS names under it. With nothing typed: whoever is
+ * ticked, then pinned names (★), then people tagged lately, then everyone else by name. Typing narrows it to
+ * matching names, with "+ Add <name>" for someone new. The rest stay on the page, hidden, so saving sees every tick.
+ */
+const WHO_ROWS = 6;
+function showWho() {
+  const list = $('d-who-list');
+  const q = $('d-who-q').value;
+  const typed = q.replace(/\s+/g, ' ').trim();
+  const labels = new Map([...list.querySelectorAll('label[data-id]')].map((l) => [Number(l.dataset.id), l]));
+  const all = whoOrder(people.filter((p) => labels.has(Number(p.id))));
+  let shown;
+  if (typed) shown = filterPeople(all, typed).slice(0, WHO_ROWS);
+  else {
+    const ticked = all.filter((p) => boxes[p.id]?.checked);
+    shown = [...ticked, ...all.filter((p) => !boxes[p.id]?.checked)].slice(0, Math.max(WHO_ROWS, ticked.length));
+  }
+  const on = new Set(shown.map((p) => Number(p.id)));
+  for (const p of shown) { const l = labels.get(Number(p.id)); l.hidden = false; list.append(l); }
+  for (const [id, l] of labels) if (!on.has(id)) { l.hidden = true; list.append(l); }
+  list.querySelector('p')?.remove();
+  if (!people.length) list.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Type a name above to add someone, or add family on the People page (Admin › People).' }));
+  else if (typed && !shown.length) list.append(Object.assign(document.createElement('p'), { className: 'muted small-text', textContent: `No one called “${typed}”.` }));
+  const isNew = isNewName(people, typed);
+  $('d-who-add').hidden = !isNew;
+  $('d-who-add-btn').textContent = `＋ Add “${typed}”`;
+  const more = labels.size - shown.length;
+  $('d-who-more').hidden = !!typed || more <= 0;
+  $('d-who-more').textContent = `Type to find ${more === 1 ? 'the 1 other person' : `the other ${more} people`}.`;
+}
+
+/** Pinned first, then people tagged lately (this device's saves, then the site's), then by name. */
+function whoOrder(list) {
+  const pins = pinnedIds();
+  const rank = new Map();
+  [...localRecent(), ...recent].forEach((id) => { if (!rank.has(Number(id))) rank.set(Number(id), rank.size); });
+  const key = (p) => [pins.has(Number(p.id)) ? 0 : 1, rank.get(Number(p.id)) ?? Infinity];
+  return [...list].sort((a, b) => {
+    const [pa, ra] = key(a), [pb, rb] = key(b);
+    return pa - pb || (pa === 0 ? 0 : ra - rb) || a.name.localeCompare(b.name);
+  });
+}
+
+const RECENT_KEY = 'fp_recent_people';
+function localRecent() {
+  try { const l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l.map(Number).filter(Number.isFinite) : []; } catch { return []; }
+}
+/** Remembers who was just saved on a photo, so they come near the top of the list next time on this device. */
+function rememberRecent(ids) {
+  const list = [...new Set([...ids.map(Number), ...localRecent()])].slice(0, 30);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* private mode */ }
+}
+
+function clearWhoSearch() {
+  $('d-who-q').value = '';
+  showWho();
+  if (window.matchMedia?.('(pointer: fine)').matches) $('d-who-q').focus();
+}
+
+/** Ticks someone from the search box (Enter or "+ Add"), like ticking their box by hand. */
+function tickWho(person) {
+  const it = items[cur];
+  if (!it) return;
+  if (!boxes[person.id]) addWhoBox(it, person, false, false);
+  const cb = boxes[person.id];
+  const already = cb.checked;
+  if (!already) {
+    cb.checked = true;
+    cb.dispatchEvent(new Event('change')); // marks it touched, updates the tile, clears the search
+  } else clearWhoSearch();
+  $('d-status').textContent = already ? `${person.name} is already ticked.` : `Ticked ${person.name}. Press Save to keep it.`;
+}
+
+async function addWhoTyped() {
+  const it = items[cur];
+  const name = $('d-who-q').value.replace(/\s+/g, ' ').trim();
+  if (!it || !isNewName(people, name)) return;
+  const btn = $('d-who-add-btn');
+  btn.disabled = true;
+  try {
+    const person = await addPerson(name, isAdmin && $('d-who-faces').checked);
+    if (items[cur] === it) tickWho(person);
+  } catch (err) { $('d-status').textContent = err.message; }
+  finally { btn.disabled = false; $('d-who-faces').checked = false; }
+}
+
+function whoKeys(e) {
+  const typed = $('d-who-q').value.replace(/\s+/g, ' ').trim();
+  if (e.key === 'Escape' && typed) { e.preventDefault(); e.stopPropagation(); clearWhoSearch(); return; }
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  if (!typed) return;
+  const exact = people.find((p) => p.name.toLowerCase() === typed.toLowerCase());
+  const hits = filterPeople(people, typed);
+  if (exact) tickWho(exact);
+  else if (hits.length) tickWho(hits[0]); // the top name in the list
+  else addWhoTyped();
 }
 
 /** Adds someone typed into the "Who is this?" menu to the family list (or finds them if they're on it already). */
@@ -753,6 +882,7 @@ async function nameFace(index, event) {
     if (was && was !== person.name) untickIfGone(it, was); // the matcher guessed the wrong person
     if (boxes[person.id]) { boxes[person.id].checked = true; boxes[person.id].dataset.touched = '1'; }
     if (reviewing() && !it.matches.includes(person.id)) it.matches.push(person.id);
+    showWho();
     redrawBoxes(it);
     $('d-status').textContent = isAdmin ? `Saved that ${isPet ? 'pet' : 'face'} as ${person.name}, so it will be recognized next time.`
       : `Ticked ${person.name}. Press Save to keep it.`;
@@ -811,6 +941,7 @@ function syncTicks(it) {
     updateTile(it);
   }
   for (const id of ids) if (!handled(id)) boxes[id].checked = true;
+  showWho(); // a face guessed after opening shows in the list
 }
 
 /** Unticks a wrongly guessed person, unless another face or pet in the photo is still labeled as them. */
@@ -844,6 +975,7 @@ async function saveDetail(approve = true) {
       ...(dateChanged ? { takenAt: date } : {}),
     }, 'PATCH');
     await send(`/api/admin/photos/${p.id}/people`, { personIds: ids, approve });
+    rememberRecent(ids);
     if (!approve) { // still waiting for review: keep it on the page with the changes
       Object.assign(it, { personIds: ids, matches: it.matches.filter((id) => ids.includes(id)), tags: tags.map((t) => t.toLowerCase()) });
       p.caption = $('d-caption').value;
@@ -1026,7 +1158,50 @@ async function loadMerges() {
   }));
 }
 
+// ---- ☆ Favorite and albums (public/favorite.js, public/album-picker.js) ----
+// Saved straight away, not with Save: like "＋ Add to album", it doesn't wait for the photo to be approved.
+async function detailFavorite() {
+  const it = items[cur];
+  if (!it) return;
+  const on = !it.p.favorite;
+  const job = setFavorite([it.p], on);
+  paintFavorite($('d-fav'), on);
+  updateTile(it);
+  try {
+    await job;
+    $('d-status').textContent = on ? 'Added to Favorites.' : 'Taken out of Favorites.';
+  } catch (err) { $('d-status').textContent = err.message; }
+  if (items[cur] === it) paintFavorite($('d-fav'), it.p.favorite);
+  updateTile(it);
+}
+
+async function bulkFavorite() {
+  const picked = items.filter((it) => selected.has(it.p.id));
+  if (!picked.length) return;
+  // All favorites already: the button takes them out. Otherwise it adds the rest.
+  const on = !picked.every((it) => it.p.favorite);
+  $('bulk-fav').disabled = true;
+  try {
+    const r = await setFavorite(picked.map((it) => it.p), on);
+    $('bulk-msg').textContent = on
+      ? (r.added ? `Added ${plural(r.added, 'photo')} to Favorites.` : 'Those are already in Favorites.')
+      : `Took ${plural(r.removed, 'photo')} out of Favorites.`;
+  } catch (err) { $('bulk-msg').textContent = err.message; }
+  picked.forEach(updateTile);
+  paintBulkFavorite();
+  $('bulk-fav').disabled = false;
+}
+
+function paintBulkFavorite() {
+  const picked = items.filter((it) => selected.has(it.p.id));
+  const all = picked.length > 0 && picked.every((it) => it.p.favorite);
+  $('bulk-fav').textContent = all ? '★ Take out of Favorites' : '☆ Favorite';
+}
+
 function init() {
+  $('d-who-q').addEventListener('input', showWho);
+  $('d-who-q').addEventListener('keydown', whoKeys);
+  $('d-who-add-btn').addEventListener('click', addWhoTyped);
   $('tab-review').addEventListener('click', () => setMode('review'));
   $('tab-all').addEventListener('click', () => setMode('all'));
   $('tab-undated').addEventListener('click', () => setMode('undated'));
@@ -1052,7 +1227,17 @@ function init() {
   $('bulk-add').addEventListener('click', () => bulk('add'));
   $('bulk-remove').addEventListener('click', () => bulk('remove'));
   $('bulk-delete').addEventListener('click', () => bulk('delete'));
-  $('bulk-album').addEventListener('click', () => openAlbumPicker(items.filter((it) => selected.has(it.p.id)).map((it) => it.p)));
+  $('bulk-album').addEventListener('click', () => {
+    const picked = items.filter((it) => selected.has(it.p.id));
+    openAlbumPicker(picked.map((it) => it.p), { onChange: () => picked.forEach(updateTile) });
+  });
+  $('bulk-fav').addEventListener('click', bulkFavorite);
+  $('d-fav').addEventListener('click', detailFavorite);
+  $('d-album').addEventListener('click', () => {
+    const it = items[cur];
+    if (!it) return;
+    openAlbumPicker([it.p], { onChange: () => { updateTile(it); if (items[cur] === it) paintFavorite($('d-fav'), it.p.favorite); } });
+  });
   $('bulk-list').addEventListener('click', () => {
     const picked = items.filter((it) => selected.has(it.p.id)).map((it) => it.p);
     const added = addToList(picked);
@@ -1072,12 +1257,18 @@ function init() {
   const video = $('d-video');
   $('d-vid-cover').addEventListener('click', () => { $('d-vid-cover').hidden = true; video.play().catch(() => {}); });
   video.addEventListener('play', () => { $('d-vid-cover').hidden = true; });
+  videoBar(video, $('d-vid-bar'), { onSeek: () => { $('d-vid-cover').hidden = true; } });
   video.addEventListener('loadedmetadata', () => {
     if (cur < 0 || !items[cur] || !isVideo(items[cur].p)) return;
     rememberLength(media(items[cur].p.r2_key), video.duration);
     const t = formatDuration(video.duration);
     if (t && !$('d-vid-cover').hidden) $('d-vid-len').textContent = ` · ${t}`;
   });
+  const zoom = photoZoom($('zoom'), $('d-img'), {
+    onPrev: goPrev, onNext: () => openDetail(cur + 1),
+    canPrev: () => !$('d-prev').disabled, canNext: () => !$('d-next').disabled,
+  });
+  $('d-full').addEventListener('click', zoom.open);
   $('d-prev').addEventListener('click', goPrev);
   $('d-back').addEventListener('click', reopenLast);
   $('d-next').addEventListener('click', () => openDetail(cur + 1));
@@ -1085,6 +1276,7 @@ function init() {
   $('d-keep').addEventListener('click', () => saveDetail(false));
   $('d-delete').addEventListener('click', deleteDetail);
   dlg.addEventListener('close', () => {
+    if ($('zoom').open) $('zoom').close();
     $('d-video').pause(); cur = -1;
     const reopened = items.filter((it) => it.reopened && !it.el).map((it) => it.p.id);
     if (reopened.length) removeItems(reopened); // photos opened again with "‹ Back" were approved already
@@ -1101,14 +1293,14 @@ async function start() {
   init();
   becomeHelper(); // this browser keeps checking new photos in the background on the rest of the site
   modelsReady = loadModels().then((ok) => { modelsOk = ok; updateStatus(); });
-  isAdmin = (await api('/api/me')).role === 'admin';
+  isAdmin = (await whoAmI()).role === 'admin'; // also brings the admin's pins from the site
   document.querySelectorAll('.admin-only').forEach((el) => { el.hidden = !isAdmin; });
   $('tab-batch').hidden = !batch;
   // Merged copies: the chip only shows for the admin, and only once there are some (or when linked here from Admin).
   const show = new URLSearchParams(location.search).get('show');
   $('tab-merges').hidden = true;
   if (isAdmin) api('/api/admin/merges').then(({ merges }) => { mergesTotal = merges.length; $('tab-merges').hidden = !mergesTotal && show !== 'merges'; updateMergesCount(); }).catch(() => {});
-  ({ people } = await api('/api/admin/people'));
+  ({ people, recent = [] } = await api('/api/admin/people'));
   for (const p of people) names.set(p.id, p.name);
   [petsReady, allTags] = [loadPetModels(), await loadTags()];
   renderBulkPeople();

@@ -69,7 +69,7 @@ async function drawAlbums() {
     b.setAttribute('aria-pressed', String(on));
     b.append(
       Object.assign(document.createElement('span'), { className: 'ap-mark', textContent: on ? '✓' : '＋', ariaHidden: 'true' }),
-      Object.assign(document.createElement('strong'), { textContent: a.title }),
+      Object.assign(document.createElement('strong'), { textContent: a.special === 'favorites' ? `★ ${a.title}` : a.title }),
       Object.assign(document.createElement('span'), { className: 'muted small-text', textContent: plural(a.count, 'photo') }),
     );
     b.addEventListener('click', () => toggle(a, on, b));
@@ -82,6 +82,7 @@ async function toggle(a, on, b) {
   const ids = pick.photos.map((p) => p.id);
   try {
     const r = await send(`/api/family-albums/${a.id}/photos`, on ? { remove: ids } : { add: ids, name: myName() });
+    if (a.special === 'favorites') pick.photos.forEach((p) => { p.favorite = !on; }); // the ☆ Favorite buttons follow
     $('ap-status').textContent = on ? `Took it out of “${a.title}”.`
       : r.added ? `Added ${plural(r.added, 'photo')} to “${a.title}”.` : `${ids.length === 1 ? 'It was' : 'They were'} already in “${a.title}”.`;
     pick.onChange?.();

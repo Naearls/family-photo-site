@@ -53,16 +53,17 @@ export function isNewName(people, text) {
  *  - NOT_THEM, with `current` (the name the matcher guessed): the "Not <name>" choice;
  *  - { add: name, faces }, with `addNew`: the typed name isn't on the list and should be added. `faces` is the
  *    "Use face recognition" tick, shown only with `addNew.chooseFaces` (otherwise false).
+ * `title` replaces "Who is this?" at the top (the Review "Who is in this photo?" search uses it).
  */
 export const NOT_THEM = Object.freeze({ notThem: true });
-export function askWho(event, people, { current, addNew } = {}) {
+export function askWho(event, people, { current, addNew, title = 'Who is this?' } = {}) {
   document.querySelector('.face-menu')?.remove();
   return new Promise((resolve) => {
     const el = (tag, props) => Object.assign(document.createElement(tag), props);
     const menu = el('div', { className: 'face-menu' });
     menu.setAttribute('role', 'dialog');
-    menu.setAttribute('aria-label', 'Who is this?');
-    menu.append(el('p', { textContent: 'Who is this?' }));
+    menu.setAttribute('aria-label', title);
+    menu.append(el('p', { textContent: title }));
     const done = (person) => { menu.remove(); document.removeEventListener('pointerdown', outside, true); resolve(person); };
     if (current) { // first, so it's easy to find in a long family list
       const no = el('button', { type: 'button', className: 'not-them', textContent: `Not ${current}` });

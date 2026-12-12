@@ -21,12 +21,12 @@
       "/*", "!/admin.js", "!/album-picker.js", "!/albums.js", "!/app.js", "!/autotag.js",
       "!/backup-admin.js", "!/book.js", "!/calendar.js", "!/comments.js", "!/common.js", "!/date-input.js",
       "!/demo-banner.js", "!/dialog-close.js", "!/face-pick.js", "!/face-years.js", "!/faces.js",
-      "!/fingerprint.js", "!/fixes.js", "!/growing-up.js", "!/heic.js", "!/label-names.js",
-      "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/map.js", "!/pdf.js", "!/people.js",
+      "!/fingerprint.js", "!/favorite.js", "!/fixes.js", "!/growing-up.js", "!/heic.js", "!/label-names.js",
+      "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/link-queue.js", "!/map.js", "!/pdf.js", "!/people.js",
       "!/pets.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recap.js", "!/review.js",
       "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js",
       "!/stories.js", "!/style.css", "!/tag-chips.js", "!/tag-complete.js", "!/trash.js",
-      "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js",
+      "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js", "!/video-seek.js", "!/photo-zoom.js",
       "!/viewer.js", "!/weekly.js", "!/favicon.svg", "!/vendor/*"
     ]
   },
@@ -50,13 +50,14 @@
       "database_name": "family-photos-demo"
     }
   ],
-  // Scheduled jobs (see scheduled() in src/index.js); times are UTC.
-  //   0 14 * * *   daily: email the admin a summary of new suggested fixes, if any (DIGEST_CRON),
-  //                and remove photos that have been in the Trash for 30 days
-  //   23 * * * *   hourly: copy new photos and videos to Dropbox, and the database once a day
-  //   0 14 1 * *   1st of the month: email the monthly backup summary
-  //   0 14 * * SUN Sundays: the weekly "new photos" email to everyone on its list (src/weekly.js)
-  "triggers": { "crons": ["0 14 * * *", "23 * * * *", "0 14 1 * *", "0 14 * * SUN"] },
+  // Scheduled jobs (see scheduled() in src/index.js); times are UTC. Only two schedules, so the
+  // account stays well under a free Cloudflare account's limit of 5.
+  //   23 * * * *   hourly: copy new photos and videos to Dropbox (and the database once a day).
+  //                At 14:23 it also does the daily jobs (suggested-fixes summary, Trash clean-up),
+  //                on Sundays the weekly "new photos" email, and on the 1st the monthly backup summary.
+  //   * * * * *    every minute: bring in links queued on the Upload page (src/link-queue.js);
+  //                one quick look when nothing is queued.
+  "triggers": { "crons": ["23 * * * *", "* * * * *"] },
   // Lets the Worker send email: DIGEST for the daily summary (to the ADMIN_EMAIL variable),
   // BACKUP_MAIL for backup reports. Cloudflare only delivers to addresses verified under
   // Email Routing > Destination addresses.

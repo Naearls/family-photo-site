@@ -151,6 +151,15 @@ dialog .next { right: 10px; }
 .review-form .d-reopened { margin: 0; padding: 6px 10px; border-radius: 8px; background: #fff4d6; color: #5c4400; }
 .who { border: 1px solid var(--line); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .who legend { font-size: 0.9em; color: var(--muted); }
+.who .who-q { flex-basis: 100%; box-sizing: border-box; font-size: 1rem; }
+.who .who-list { flex-basis: 100%; display: grid; gap: 2px; }
+.who .who-list label { display: flex; align-items: center; gap: 8px; padding: 4px 2px; min-height: 32px; }
+.who .who-list label .pin-btn { margin-left: auto; }
+.who .who-list label[hidden], .who .who-add[hidden], .who .who-add .check[hidden], .who .who-more[hidden] { display: none; }
+.who .who-add { flex-basis: 100%; display: grid; gap: 4px; }
+.who .who-add button { background: var(--chip); color: var(--text); text-align: left; padding: 0.45em 0.8em; }
+.who .who-add .check { display: flex; gap: 6px; align-items: center; }
+.who .who-more { flex-basis: 100%; margin: 0; }
 .check { display: inline-flex; gap: 6px; align-items: center; }
 .check input { width: 20px; height: 20px; }
 
@@ -174,6 +183,13 @@ dialog .next { right: 10px; }
 .link-status.problem { color: var(--danger); }
 .link-import progress { width: 100%; }
 .link-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.link-jobs { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.link-jobs-head { font-weight: 600; }
+.link-job { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.link-job strong, .link-job .muted { grid-column: 1; font-size: 0.95em; overflow-wrap: anywhere; }
+.link-job .muted { font-size: 0.88em; }
+.link-job progress { grid-column: 1; width: 100%; }
+.link-job button, .link-job a { grid-column: 2; grid-row: 1 / span 3; white-space: nowrap; font-size: 0.9em; }
 .shared { border: 1px solid var(--line); border-radius: 14px; background: var(--card); display: grid; gap: 10px; max-width: none; }
 .shared h2 { margin: 4px 0 0; font-size: 1.1em; }
 .small-text { font-size: 0.85em; margin: 0; }
@@ -447,17 +463,95 @@ dialog.detail::backdrop { background: rgba(0,0,0,0.75); }
 .d-img img { display: block; max-width: 100%; max-height: min(860px, 100vh); object-fit: contain; }
 .d-img img[hidden] + canvas { display: none; }
 .d-img canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-#d-video { width: 100%; max-height: 100%; background: #000; }
+/* Video in the bigger view: the picture fills what's left above an always-on bar with a progress bar to drag. */
+.d-vid { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.d-vid[hidden] { display: none; }
+#d-video { flex: 1 1 auto; width: 100%; min-height: 0; object-fit: contain; background: #000; cursor: pointer; }
+.vid-bar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: #111; color: #fff; font-size: 0.9em; font-variant-numeric: tabular-nums;
+}
+.vid-bar button {
+  background: none; border: 0; color: #fff; padding: 6px; min-width: 36px; min-height: 36px; font-size: 1.05em;
+  cursor: pointer; border-radius: 8px; line-height: 1;
+}
+.vid-bar button:hover, .vid-bar button:focus-visible { background: rgba(255,255,255,0.15); }
+.vid-bar button[hidden] { display: none; }
+.vb-now, .vb-len { min-width: 3.2em; text-align: center; }
+.vb-seek {
+  --done: 0%; --loaded: 0%; flex: 1; min-width: 60px; height: 28px; margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent;
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+}
+.vb-seek:disabled { cursor: default; opacity: 0.5; }
+.vb-seek::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--done), rgba(255,255,255,0.45) var(--done) var(--loaded), rgba(255,255,255,0.2) var(--loaded));
+}
+.vb-seek::-moz-range-track {
+  height: 8px; border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--done), rgba(255,255,255,0.45) var(--done) var(--loaded), rgba(255,255,255,0.2) var(--loaded));
+}
+.vb-seek::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; margin-top: -5px; border-radius: 50%; background: #fff; border: 0;
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.vb-seek::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 0 0 3px var(--accent); }
+.vb-seek:focus { outline: none; }
+.vb-seek:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent), 0 0 0 6px #fff; }
+.vb-seek:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--accent), 0 0 0 6px #fff; }
+/* Full screen button on the bigger view's photo, and the full-screen photo with its own pinch zoom. */
+.d-full {
+  place-self: end end; margin: 10px; z-index: 1; display: inline-flex; align-items: center; gap: 6px;
+  padding: 10px 14px; border: 0; border-radius: 999px; background: rgba(0,0,0,0.6); color: #fff;
+  font-size: 1em; font-weight: 600; cursor: pointer; box-shadow: 0 1px 6px rgba(0,0,0,0.4);
+}
+.d-full span { font-size: 1.2em; line-height: 1; }
+.d-full:hover, .d-full:focus-visible { background: var(--accent); }
+.d-full[hidden] { display: none; }
+dialog.zoom {
+  width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0;
+  border: 0; background: #000; color: #fff; overflow: hidden;
+}
+dialog.zoom::backdrop { background: #000; }
+.zoom-stage { position: absolute; inset: 0; display: grid; place-items: center; touch-action: none; overflow: hidden; cursor: zoom-in; }
+dialog.zoom.zoomed .zoom-stage { cursor: grab; }
+.zoom-img {
+  max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; user-select: none;
+  -webkit-user-select: none; -webkit-touch-callout: none; will-change: transform;
+}
+.zoom-close {
+  position: absolute; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+  padding: 12px 18px; border: 2px solid #fff; border-radius: 999px; background: rgba(0,0,0,0.6); color: #fff;
+  font-size: 1.1em; font-weight: 700; cursor: pointer; z-index: 2;
+}
+.zoom-close:hover, .zoom-close:focus-visible { background: var(--accent); }
+.zoom-prev, .zoom-next {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 52px; height: 52px; border: 0; border-radius: 999px;
+  padding: 0 0 4px; display: grid; place-items: center; background: rgba(0,0,0,0.5); color: #fff;
+  font-size: 34px; line-height: 1; cursor: pointer; z-index: 2;
+}
+.zoom-prev { left: calc(8px + env(safe-area-inset-left)); }
+.zoom-next { right: calc(8px + env(safe-area-inset-right)); }
+.zoom-prev:disabled, .zoom-next:disabled { display: none; }
+dialog.zoom.zoomed .zoom-prev, dialog.zoom.zoomed .zoom-next, dialog.zoom.zoomed .zoom-hint { display: none; }
+.zoom-hint {
+  position: absolute; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); margin: 0;
+  padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,0.6); color: #fff; font-size: 0.9em; pointer-events: none;
+  white-space: nowrap;
+  animation: zoom-hint 4s forwards;
+}
+@keyframes zoom-hint { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 .d-form { padding: 64px 18px 18px; overflow: auto; }
 dialog.detail .next { right: auto; left: calc(62% - 58px); }
 @media (max-width: 760px) {
   dialog.detail { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: 100vh; border-radius: 0; overflow: auto; }
-  .d-media { min-height: 45vh; }
-  .d-img img { max-height: 55vh; }
+  /* The photo's box is as tall as the photo may be, so a tall photo isn't cut off at the bottom. */
+  .d-media { min-height: 45vh; height: 60vh; height: 60dvh; }
+  .d-img img { max-height: 60vh; max-height: 60dvh; }
   #d-video { max-height: 55vh; }
   .d-form { padding-top: 14px; overflow: visible; }
   dialog.detail .next { left: auto; right: 10px; }
-  dialog.detail .nav { top: 22vh; }
+  dialog.detail .nav { top: calc(30vh - 24px); }
 }
 .bulk-more { display: grid; gap: 8px; padding-top: 6px; }
 .bulk-more-title { font-weight: 500; }
@@ -726,6 +820,10 @@ body.ss-running { overflow: hidden; }
 }
 .upload-badge[hidden] { display: none; }
 @media print { .upload-badge { display: none; } }
+/* Links coming in from the Upload page's queue (link-queue.js); sits above the uploads badge. */
+.upload-badge.link-badge { bottom: calc(64px + env(safe-area-inset-bottom)); background: var(--card, #fff); color: inherit; border: 1px solid var(--line); }
+.upload-badge.link-badge[data-done="true"] { background: var(--accent); color: #fff; border-color: transparent; }
+@media (max-width: 700px) { .upload-badge.link-badge { bottom: calc(114px + env(safe-area-inset-bottom)); } }
 .bulk-date-now { margin: 0; font-weight: 600; }
 .bulk-date-now:empty { display: none; }
 
@@ -855,3 +953,17 @@ body.has-bulk .list-pill { display: none; }
 /* On narrow screens the upload badge sits bottom centre; keep this one above it. */
 @media (max-width: 700px) { .helper-badge { bottom: calc(64px + env(safe-area-inset-bottom)); } }
 @media print { .helper-badge { display: none; } }
+/* ★ Favorite (public/favorite.js): a star in the corner of a favorite's tile, and the ☆ Favorite button. */
+.tile .fav-badge, .rtile .fav-badge {
+  display: none; position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; border-radius: 999px;
+  place-items: center; background: rgba(0,0,0,0.55); color: #ffc93c; font-size: 14px; line-height: 1; pointer-events: none;
+}
+.tile.is-fav .fav-badge, .rtile.is-fav .fav-badge { display: grid; }
+.tile.is-pdf .fav-badge, .rtile.is-pdf .fav-badge, .rtile.is-video .fav-badge { top: 28px; }
+.rtile.working .fav-badge { right: 22px; }
+.fav { background: rgba(255,255,255,0.12); color: #f2ebe4; }
+.fav[aria-pressed="true"] { background: #f4b400; color: #2a2014; }
+.d-quick { gap: 8px; margin: 2px 0 6px; }
+.d-quick button { font-size: 0.9em; padding: 0.4em 0.9em; }
+.d-quick .fav { background: var(--chip); color: inherit; }
+.d-quick .fav[aria-pressed="true"] { background: #f4b400; color: #2a2014; }

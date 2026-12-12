@@ -32,16 +32,18 @@ export const SENDERS = [
   { email: 'aunt.kate@example.com', name: 'Aunt Kate' },
 ];
 
+// [lat, lon, label, names]: the names are what the live site would look up for the spot (src/places.js),
+// so searching the demo for "Outer Banks" or "Colorado" works without asking OpenStreetMap.
 const PLACES = {
-  home: [40.0421, -83.0182],        // Clintonville, Columbus, Ohio
-  park: [40.0469, -83.0281],        // Whetstone Park, Columbus
-  school: [40.0398, -83.0105],
-  fields: [40.0702, -82.9803],      // soccer fields, Columbus
-  grandparents: [40.2987, -83.0680], // Delaware, Ohio (half an hour north)
-  farm: [39.8842, -82.7535],        // pumpkin farm near Pickerington, Ohio
-  beach: [35.9574, -75.6241],       // Nags Head, Outer Banks, North Carolina
-  smokies: [35.6542, -83.5800],     // Elkmont, Great Smoky Mountains
-  rockies: [40.3428, -105.6836],    // Rocky Mountain National Park, Colorado
+  home: [40.0421, -83.0182, 'Clintonville, Columbus, Ohio', ['Clintonville', 'Columbus', 'Franklin County', 'Ohio', 'United States']],
+  park: [40.0469, -83.0281, 'Whetstone Park, Columbus, Ohio', ['Whetstone Park', 'Clintonville', 'Columbus', 'Franklin County', 'Ohio', 'United States']],
+  school: [40.0398, -83.0105, 'Indianola Elementary, Columbus, Ohio', ['Indianola Elementary', 'Clintonville', 'Columbus', 'Franklin County', 'Ohio', 'United States']],
+  fields: [40.0702, -82.9803, 'Northern Lights Park, Columbus, Ohio', ['Northern Lights Park', 'Columbus', 'Franklin County', 'Ohio', 'United States']],
+  grandparents: [40.2987, -83.0680, 'Delaware, Ohio', ['Delaware', 'Delaware County', 'Ohio', 'United States']],
+  farm: [39.8842, -82.7535, 'Lynd Fruit Farm, Pickerington, Ohio', ['Lynd Fruit Farm', 'Pickerington', 'Fairfield County', 'Ohio', 'United States']],
+  beach: [35.9574, -75.6241, 'Jennette\'s Pier, Nags Head, North Carolina', ['Jennette\'s Pier', 'Outer Banks', 'Nags Head', 'Dare County', 'North Carolina', 'United States']],
+  smokies: [35.6542, -83.5800, 'Great Smoky Mountains National Park, Elkmont, Tennessee', ['Great Smoky Mountains National Park', 'Elkmont', 'Sevier County', 'Tennessee', 'United States']],
+  rockies: [40.3428, -105.6836, 'Rocky Mountain National Park, Colorado', ['Rocky Mountain National Park', 'Grand County', 'Colorado', 'United States']],
 };
 
 // Who sent each set in (the sender's name, as the Upload page or an approved address would give it).
@@ -365,7 +367,7 @@ export function demoPhotos() {
   const names = Object.fromEntries(PEOPLE.map((p) => [p.key, p.name]));
   const out = [];
   for (const set of SETS) {
-    const [lat, lon] = PLACES[set.place];
+    const [lat, lon, place_label, placeNames] = PLACES[set.place];
     const days = set.days || 1;
     set.photos.forEach(([pexelsId, who, caption, extra], i) => {
       const day = addDays(set.date, Math.floor((i * days) / set.photos.length));
@@ -376,7 +378,7 @@ export function demoPhotos() {
         id: `demo-${pexelsId}`, pexelsId, taken_at,
         lat: Math.round((lat + jitter(pexelsId + 'a') * 0.008) * 1e5) / 1e5,
         lon: Math.round((lon + jitter(pexelsId + 'o') * 0.008) * 1e5) / 1e5,
-        caption, sender: set.from,
+        caption, sender: set.from, place_label, place_names: JSON.stringify(placeNames),
         tags: [...new Set([...set.tags, ...(extra ? [extra] : [])])],
         people: keys.map((k) => names[k]),
         batch_id: `demo-${set.date}-${set.place}`,

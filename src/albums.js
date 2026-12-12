@@ -127,7 +127,7 @@ export function albumWhere(key, ctx) {
   if (kind === 'family') {
     const a = (ctx.family || []).find((x) => x.id === Number(value));
     if (!a) return null;
-    return { where: ['p.id IN (SELECT photo_id FROM album_photos WHERE album_id = ?)'], args: [a.id] };
+    return { where: ['p.id IN (SELECT photo_id FROM album_photos WHERE album_id = ?)'], args: [a.id], stamp: a.updated_at };
   }
   if (kind === 'tag') {
     if (!value) return null;
@@ -142,7 +142,8 @@ export async function albumContext(db, env = null) {
   // The years read every photo, so with `env` they're kept up to three hours (src/read-cache.js).
   const readYears = async () => (await db.prepare('SELECT DISTINCT CAST(substr(taken_at, 1, 4) AS INTEGER) AS y FROM photos').all()).results;
   const years = env ? await cachedRead(env, 'album-years', 3 * 3600, readYears) : await readYears();
-  const family = (await db.prepare('SELECT id, title, note FROM albums ORDER BY updated_at DESC, id DESC').all()).results;
+  // Favorites (migration 0039) first, then the newest changed.
+  const family = (await db.prepare('SELECT id, title, note, special, updated_at FROM albums ORDER BY special IS NULL, updated_at DESC, id DESC').all()).results;
   return { people, years: years.map((r) => r.y), family };
 }
 
@@ -249,7 +250,8 @@ async function buildAlbums(env) {
   const tagAlbums = tags.map((t) => ({ key: `tag:${t.tag}`, kind: 'tag', title: `#${t.tag}`, subtitle: '', min: MIN_TAG_ALBUM }));
 
   // Albums made by hand show even while empty, so whoever made one can start filling it.
-  const familyAlbums = ctx.family.map((a) => ({ key: `family:${a.id}`, kind: 'family', id: a.id, title: a.title, note: a.note || '', subtitle: a.note || '', min: 0 }));
+  const familyAlbums = ctx.family.map((a) => ({ key: `family:${a.id}`, kind: 'family', id: a.id, title: a.title, note: a.note || '', subtitle: a.note || '', min: 0,
+    ...(a.special ? { special: a.special } : {}) }));
 
   const all = await summarize(db, [...familyAlbums, ...memoryAlbums, ...tripAlbums, ...birthdayAlbums, ...holidayAlbums, ...tagAlbums], ctx);
   for (const a of all) {
@@ -262,11 +264,11 @@ async function buildAlbums(env) {
   return all;
 }
 
-/** For the timeline list and the slideshow: adds an album's clause to `where`/`args`. False if unknown. */
+/** For the timeline list and the slideshow: adds an album's clause to `where`/`args` and returns it ({ where, args, stamp? }). False if unknown. */
 export async function addAlbumFilter(db, key, where, args, env = null) {
   const w = albumWhere(key, await albumContext(db, env));
   if (!w) return false;
   where.push(...w.where);
   args.push(...w.args);
-  return true;
+  return w;
 }

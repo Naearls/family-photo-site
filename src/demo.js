@@ -109,8 +109,8 @@ export async function resetDemo(db, bucket, now = Date.now()) {
 /** The SQL that adds one stock photo, its tags and who is in it. */
 function photoSql(p) {
   return [
-    `INSERT OR IGNORE INTO photos (id, r2_key, thumb_key, content_type, taken_at, taken_at_source, lat, lon, caption, sender, faces_processed, batch_id, created_at)
-      VALUES (${[p.id, p.r2_key, p.thumb_key, 'image/jpeg', p.taken_at, 'exif', p.lat, p.lon, p.caption, p.sender, 1, p.batch_id, `${p.taken_at}Z`].map(q).join(', ')});`,
+    `INSERT OR IGNORE INTO photos (id, r2_key, thumb_key, content_type, taken_at, taken_at_source, lat, lon, place_label, place_names, place_at, caption, sender, faces_processed, batch_id, created_at)
+      VALUES (${[p.id, p.r2_key, p.thumb_key, 'image/jpeg', p.taken_at, 'exif', p.lat, p.lon, p.place_label, p.place_names, `${p.taken_at}Z`, p.caption, p.sender, 1, p.batch_id, `${p.taken_at}Z`].map(q).join(', ')});`,
     `INSERT OR IGNORE INTO tags (photo_id, tag) VALUES ${p.tags.map((t) => `(${q(p.id)}, ${q(t)})`).join(', ')};`,
     ...(p.people.length ? [`INSERT OR IGNORE INTO photo_people (photo_id, person_id) SELECT ${q(p.id)}, id FROM people WHERE name IN (${p.people.map(q).join(', ')});`] : []),
     `INSERT OR REPLACE INTO demo_seeded (pexels_id, ok) VALUES (${q(p.pexelsId)}, 1);`,

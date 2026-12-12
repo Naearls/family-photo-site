@@ -3,6 +3,7 @@
 // to the Upload page, or to Review once everything is in.
 import { saved, summarize, FINISHED } from './upload-queue.js';
 import { startHelper } from './photo-helper.js';
+import { marked, mark, loadJobs, onJobs, keepGoing, isOpen } from './link-queue.js';
 
 // New photos get their faces found and iPhone copies made in the background, on any page (photo-helper.js).
 startHelper();
@@ -43,3 +44,40 @@ async function start() {
 }
 
 start().catch((err) => console.warn('Upload badge failed', err));
+
+// Links queued on the Upload page come in on the server; this browser queued one, so show how far
+// they've got and lend a hand while a page is open (link-queue.js). The Upload page shows its own list.
+async function links() {
+  if (!marked() || location.pathname === '/upload') return;
+  const since = (() => { try { return Number(localStorage.getItem('fp_link_jobs')) || 0; } catch { return 0; } })();
+  const jobs = await loadJobs();
+  const mine = (list) => list.filter((j) => Date.parse(j.createdAt) >= since - 60000);
+  if (!mine(jobs).length) { mark(false); return; }
+  const badge = document.createElement('a');
+  badge.className = 'upload-badge link-badge';
+  badge.setAttribute('role', 'status');
+  badge.addEventListener('click', () => { if (badge.dataset.done === 'true') mark(false); });
+  document.body.append(badge);
+  onJobs((all) => {
+    const list = mine(all);
+    const open = list.filter(isOpen);
+    if (open.length) {
+      const left = open.reduce((n, j) => n + j.left, 0);
+      badge.textContent = `Adding from ${open.length === 1 ? 'a link' : `${open.length} links`} · ${left.toLocaleString()} left`;
+      badge.href = '/upload';
+      badge.dataset.done = 'false';
+      badge.hidden = false;
+      return;
+    }
+    const added = list.reduce((n, j) => n + j.added, 0);
+    if (!added) { badge.hidden = true; mark(false); return; }
+    const finished = list.filter((j) => j.added);
+    badge.textContent = `✓ ${added.toLocaleString()} added from ${finished.length === 1 ? 'a link' : 'links'} · tap to add names`;
+    badge.href = finished.length === 1 ? `/review?batch=${encodeURIComponent(finished[0].batchId)}` : '/review';
+    badge.dataset.done = 'true';
+    badge.hidden = false;
+  });
+  if (jobs.some(isOpen)) keepGoing();
+}
+
+links().catch((err) => console.warn('Link badge failed', err));

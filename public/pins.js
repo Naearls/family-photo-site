@@ -1,9 +1,32 @@
 // Pinned people: each person using the site can pin the names they tag most, so those come first
 // in the "Who is in this photo?" ticks, the "Who is this?" face menu and the tag-people buttons,
 // with everyone else in name order below. The site has one shared family password and no
-// personal accounts, so pins are kept on this device (like the name typed for comments).
+// personal accounts, so family pins are kept on this device (like the name typed for comments).
+// The admin login is one person, so the admin's pins are also saved on the site
+// and come back on every computer the admin logs in on (via /api/me; see usePins below).
 
 const KEY = 'fp_pinned_people';
+let syncToSite = false; // true once /api/me says this is the admin
+
+/**
+ * Called with the /api/me answer (common.js whoAmI). For the admin, the site's saved pins replace
+ * this device's; if the site has none saved yet, this device's pins are sent up to start it.
+ */
+export function usePins(me) {
+  if (me?.role !== 'admin') return;
+  syncToSite = true;
+  if (Array.isArray(me.pins)) writePins(new Set(me.pins.map(Number).filter(Number.isFinite)));
+  else if (pinnedIds().size) saveToSite(pinnedIds());
+}
+
+function writePins(pins) {
+  try { localStorage.setItem(KEY, JSON.stringify([...pins])); } catch { /* private mode: pins last this visit only */ }
+}
+
+function saveToSite(pins) {
+  fetch('/api/admin/pins', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: [...pins] }) }).catch(() => { /* kept on this device; sent again with the next pin */ });
+}
 
 /** Ids pinned on this device (numbers, as people ids are). */
 export function pinnedIds() {
@@ -20,7 +43,8 @@ export function togglePin(id) {
   const pins = pinnedIds();
   const n = Number(id);
   pins.has(n) ? pins.delete(n) : pins.add(n);
-  try { localStorage.setItem(KEY, JSON.stringify([...pins])); } catch { /* private mode: pins last this visit only */ }
+  writePins(pins);
+  if (syncToSite) saveToSite(pins);
   return pins.has(n);
 }
 

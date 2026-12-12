@@ -36,18 +36,16 @@
 
     <section id="link-import" class="link-import">
       <p><strong>Or add from a link</strong></p>
-      <p class="muted small-text">Paste an iCloud Shared Album link and every photo and video in it comes onto the site, with its date and place. No need to save them to your phone first. Google Drive and Dropbox links to a photo work too.</p>
+      <p class="muted small-text">Paste an iCloud Shared Album link and every photo and video in it comes onto the site, with its date and place. No need to save them to your phone first, and no need to stay on this page while they come in. Google Drive and Dropbox links to a photo work too.</p>
       <form id="link-form" class="link-row">
         <input id="link-url" type="url" inputmode="url" autocomplete="off" placeholder="https://photos.icloud.com/shared/album/…" aria-label="Link to an album or photo">
         <button type="submit" id="link-look">Get photos</button>
       </form>
       <p id="link-status" class="link-status" role="status" hidden></p>
-      <progress id="link-bar" max="100" value="0" hidden></progress>
       <div id="link-actions" class="link-actions" hidden>
         <button type="button" id="link-go">Add them</button>
-        <button type="button" id="link-stop" class="secondary" hidden>Stop</button>
-        <a id="link-review" class="button secondary" hidden>Add names and captions</a>
       </div>
+      <div id="link-jobs" class="link-jobs" aria-live="polite" hidden></div>
     </section>
 
     <p class="share-only-offer">

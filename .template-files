@@ -43,6 +43,10 @@ migrations/0034_media_kind.sql
 migrations/0035_review_media_kind.sql
 migrations/0036_face_guess_search.sql
 migrations/0037_face_sample_quality.sql
+migrations/0038_link_queue.sql
+migrations/0039_favorites.sql
+migrations/0040_video_people.sql
+migrations/0041_photo_places.sql
 package-lock.json
 package.json
 public/_headers
@@ -68,6 +72,7 @@ public/face-pick.js
 public/face-years.js
 public/faces.js
 public/favicon.svg
+public/favorite.js
 public/fingerprint.js
 public/fixes.html
 public/fixes.js
@@ -78,6 +83,7 @@ public/label-names.js
 public/label-scan.js
 public/labels.js
 public/link-import.js
+public/link-queue.js
 public/login.html
 public/map.html
 public/map.js
@@ -87,6 +93,7 @@ public/people.js
 public/pets.js
 public/photo-check.js
 public/photo-helper.js
+public/photo-zoom.js
 public/pins.js
 public/recap.js
 public/recaps.html
@@ -114,6 +121,7 @@ public/upload-thumbs.js
 public/upload.html
 public/upload.js
 public/video-length.js
+public/video-seek.js
 public/viewer.js
 public/weekly.html
 public/weekly.js
@@ -143,6 +151,7 @@ src/index.js
 src/ingest.js
 src/labels.js
 src/link-import.js
+src/link-queue.js
 src/links.js
 src/media-kind.js
 src/near-dupes.js
@@ -151,8 +160,10 @@ src/passwords.js
 src/photo-checks.js
 src/photo-edit.js
 src/photo-faces.js
+src/places.js
 src/read-cache.js
 src/recap.js
+src/recent-people.js
 src/redate.js
 src/reply.js
 src/search-index.js
@@ -167,6 +178,7 @@ src/stories.js
 src/trash.js
 src/updates.js
 src/weekly.js
+test/admin-pins.test.js
 test/albums.test.js
 test/auth.test.js
 test/autotag.test.js
@@ -201,9 +213,12 @@ test/passwords.test.js
 test/photo-checks.test.js
 test/photo-edit.test.js
 test/photo-faces.test.js
+test/photo-zoom.test.js
 test/picked-dates.test.js
 test/pins.test.js
+test/places.test.js
 test/recap.test.js
+test/recent-people.test.js
 test/review-search.test.js
 test/search-index.test.js
 test/search.test.js
@@ -218,6 +233,7 @@ test/stubs/cloudflare-email.js
 test/tag-chips.test.js
 test/trash.test.js
 test/upload-queue.test.js
+test/video-faces.test.js
 test/views.test.js
 test/weekly.test.js
 vitest.config.js

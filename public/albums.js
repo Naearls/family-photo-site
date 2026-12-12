@@ -22,7 +22,7 @@ function card(a) {
     showHeicFallback(img, a.cover, thumb);
     pic.append(img);
   }
-  link.append(pic, Object.assign(document.createElement('strong'), { textContent: a.title }),
+  link.append(pic, Object.assign(document.createElement('strong'), { textContent: a.special === 'favorites' ? `★ ${a.title}` : a.title }),
     Object.assign(document.createElement('span'), { className: 'muted small-text', textContent: a.subtitle }));
   return link;
 }
@@ -119,6 +119,10 @@ function setTakingOut(on) {
 function setUpFamilyTools() {
   const a = state.album;
   $('album-tools').hidden = false;
+  // Favorites (☆ Favorite on any photo) keeps its name and can't be deleted.
+  $('rename-album').hidden = !!a.special;
+  $('delete-album').hidden = !!a.special;
+  if (a.special === 'favorites') $('album-empty').textContent = 'No favorites yet. Open any photo and tap ☆ Favorite, or tap ＋ Add photos.';
   const addPhotos = () => openPhotoPicker(a, {
     have: state.nextOffset === null ? state.photos.map((p) => p.id) : [],
     onAdded: async (n) => { $('album-msg').textContent = n ? `Added ${n} photo${n === 1 ? '' : 's'}.` : 'Those were already in the album.'; await reloadAlbum(); },

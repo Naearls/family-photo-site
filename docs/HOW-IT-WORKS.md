@@ -81,7 +81,7 @@ Dates can be a day (`6/15/2024`), a month (`June 2024`) or just a year (`2024`).
 
 ## Daily summary of suggested fixes
 
-Once a day (14:00 UTC) the site emails the admin a short list of new suggestions, and only if there are any. To turn it on:
+Once a day (14:23 UTC) the site emails the admin a short list of new suggestions, and only if there are any. To turn it on:
 
 1. In Cloudflare, open **Email Routing → Destination addresses**, add the admin's email, and click the link in the verification email.
 2. Open **Workers & Pages → family-photos → Settings → Variables and Secrets**, add a plain-text variable `ADMIN_EMAIL` with that same address, and deploy.
@@ -90,7 +90,7 @@ Until both are done, suggestions still queue on `/fixes`; only the email is skip
 
 ## Sunday photo email
 
-Anyone signed in can add an email address on the **Sunday photo email** page (linked under the timeline and from the admin page). Every Sunday at 14:00 UTC, each address gets a short email with up to 6 of the week's new photos inside it, a photo from this week in an earlier year, and a button to the site. Nothing is sent in a week with no new photos, and each email has a one-tap unsubscribe link.
+Anyone signed in can add an email address on the **Sunday photo email** page (linked under the timeline and from the admin page). Every Sunday at 14:23 UTC, each address gets a short email with up to 6 of the week's new photos inside it, a photo from this week in an earlier year, and a button to the site. Nothing is sent in a week with no new photos, and each email has a one-tap unsubscribe link.
 
 The email can go to any address only once the domain is set up for sending: in the Cloudflare dashboard open **Compute › Email Service › Email Sending**, choose **Onboard Domain**, pick the site's domain and let it add the DNS records. Until then the page shows why sends didn't go through. The admin can press **Send this week's now** next to an address to try it.
 

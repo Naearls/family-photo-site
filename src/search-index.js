@@ -39,7 +39,8 @@ export function words(text) {
     .split(' ').filter(Boolean).map((w) => w.slice(0, MAX_WORD));
 }
 
-// One row per word, per photo, per place it came from: src is 't' (a tag), 'c' (the caption) or 'l' (a spotted
-// label that hasn't been taken off), origin is that tag or label ('' for the caption). Keeping the origin means
+// One row per word, per photo, per place it came from: src is 't' (a tag), 'c' (the caption), 'l' (a spotted
+// label that hasn't been taken off) or 'p' (a name of where it was taken, src/places.js), origin is that tag,
+// label or place name ('' for the caption). Keeping the origin means
 // taking one tag off removes only its own words, and a phrase ("golden retriever") can be matched within one tag.
-export const SEARCH_SRC = { tag: 't', caption: 'c', label: 'l' };
+export const SEARCH_SRC = { tag: 't', caption: 'c', label: 'l', place: 'p' };

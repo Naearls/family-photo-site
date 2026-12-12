@@ -9,7 +9,7 @@ const cleanPersonIds = (list) => [...new Set((Array.isArray(list) ? list : []).m
 
 /** One photo in the same shape the timeline gives the photo screen, or null. */
 export async function viewerPhoto(db, id) {
-  const r = await db.prepare(`SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.taken_at_source, p.date_precision, p.lat, p.lon, p.caption, p.batch_id,
+  const r = await db.prepare(`SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.taken_at_source, p.date_precision, p.lat, p.lon, p.place_label, p.caption, p.batch_id,
       (SELECT json_group_array(tag) FROM tags WHERE photo_id = p.id) AS tags, ${LABELS_JSON},
       (SELECT json_group_array(json_object('id', pe.id, 'name', pe.name, 'birthday', pe.birthday)) FROM photo_people pp JOIN people pe ON pe.id = pp.person_id WHERE pp.photo_id = p.id) AS people
     FROM photos p WHERE p.id = ?`).bind(id).first();

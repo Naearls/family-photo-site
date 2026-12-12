@@ -294,9 +294,15 @@ export const confirmSuggestedStatements = (db, photoId) => [
  * Forgets the matcher's guesses for people not on the photo (someone unticked a wrong match), so a photo
  * saved without approving doesn't show them again. Faces someone marked by hand are left alone.
  */
-export const dropGuessesStatements = (db, photoId) => ['photo_faces', 'photo_pets'].map((t) => db.prepare(`UPDATE ${t} SET suggested_id = NULL
-  WHERE photo_id = ?1 AND person_id IS NULL AND suggested_id IS NOT NULL
-    AND suggested_id NOT IN (SELECT person_id FROM photo_people WHERE photo_id = ?1)`).bind(photoId));
+export const dropGuessesStatements = (db, photoId) => [
+  ...['photo_faces', 'photo_pets'].map((t) => db.prepare(`UPDATE ${t} SET suggested_id = NULL
+    WHERE photo_id = ?1 AND person_id IS NULL AND suggested_id IS NOT NULL
+      AND suggested_id NOT IN (SELECT person_id FROM photo_people WHERE photo_id = ?1)`).bind(photoId)),
+  // Videos: people recognized in the frames (src/photo-checks.js saveCheck) who were unticked.
+  db.prepare(`UPDATE photo_checks SET people = (SELECT json_group_array(j.value) FROM json_each(photo_checks.people) j
+      WHERE j.value IN (SELECT person_id FROM photo_people WHERE photo_id = ?1))
+    WHERE photo_id = ?1 AND people IS NOT NULL AND people <> '[]'`).bind(photoId),
+];
 
 const openFaces = (K) => `SELECT COUNT(*) FROM ${K.items} f WHERE f.photo_id = p.id AND f.person_id IS NULL`;
 const notDoneFor = (K) => `NOT EXISTS (SELECT 1 FROM face_sample_photos s WHERE s.person_id = ?1 AND s.photo_id = p.id)

@@ -19,23 +19,26 @@ import { familyMayUse, FAMILY_UNDO_MINUTES } from './family-access.js';
 import { roleForPassword, hasPassword, passwordRoutes } from './passwords.js';
 import { makeSessionCookie, clearSessionCookie, sessionRole, modeCookie } from './auth.js';
 import { demoAvailable, demoEnv, demoRoutes, nightlyDemoReset, DEMO_RESET_HOUR_UTC, DEMO_PAGE_SCRIPT } from './demo.js';
-import { runBackup, sendMonthlyReport, backupAdmin, HOURLY_CRON, MONTHLY_CRON } from './backup.js';
-import { weeklyRoutes, unsubscribe, sendWeekly, WEEKLY_CRON } from './weekly.js';
+import { runBackup, sendMonthlyReport, backupAdmin, HOURLY_CRON } from './backup.js';
+import { weeklyRoutes, unsubscribe, sendWeekly } from './weekly.js';
 import { bookRoutes } from './book.js';
 import { recapRoutes } from './recap.js';
 import { storyRoutes } from './stories.js';
 import { slideshowPhotos } from './slideshow.js';
 import { listAlbums, addAlbumFilter } from './albums.js';
-import { familyAlbumRoutes } from './family-albums.js';
+import { familyAlbumRoutes, favoriteColumn } from './family-albums.js';
 import { sharedRoutes, shareApiRoutes, removeEndedFiles, removeStrayFiles } from './share.js';
 import { withSettings, learnSiteUrl, noteEmail, loadSettings, saveSetting } from './settings.js';
 import { setupRoutes } from './setup.js';
 import { updateRoutes } from './updates.js';
 import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
+import { recentlyTagged } from './recent-people.js';
 import { checkRoutes, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 import { lookLink, fetchLinkItem } from './link-import.js';
+import { queueLink, listJobs, stopJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
 import { cachedRead, allTags } from './read-cache.js';
+import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
 import { mediaKindParam, mediaKindSql, mediaKindsPresent } from './media-kind.js';
 
 // Sent on every response so nothing is indexed, archived, or shown in image search.
@@ -58,7 +61,7 @@ const PENDING_LIMIT = 300;
 // How many recently approved photos Review's "Recently approved" shows.
 const RECENTLY_REVIEWED = 120;
 // Once a day: email the admin a summary of new suggested fixes (if there are any). Must match wrangler.jsonc.
-const DIGEST_CRON = '0 14 * * *';
+const DAILY_HOUR_UTC = 14; // the hourly run at 14:23 UTC (morning in the US) does the daily, weekly and monthly jobs
 
 export default {
   async fetch(request, rawEnv, ctx) {
@@ -126,10 +129,29 @@ export default {
     }
   },
 
-  // Runs on the schedules in wrangler.jsonc ("triggers").
+  // Runs on the two schedules in wrangler.jsonc ("triggers"): every minute for queued links, and
+  // hourly for everything else, which picks its daily, weekly and monthly jobs by the time (UTC).
   async scheduled(event, rawEnv, ctx) {
     const env = await withSettings(rawEnv);
-    if (event.cron === DIGEST_CRON) {
+    if (event.cron === LINK_CRON) {
+      // Links queued on the Upload page carry on with no page open (src/link-queue.js). Most minutes: one index row.
+      if (await anyQueued(env.DB)) {
+        const r = await runLinkQueue(env, d1Store(env), { budgetMs: 50000 }).catch((err) => ({ error: String(err) }));
+        console.log('Link imports', JSON.stringify(r));
+        return;
+      }
+      // Names where new photos were taken, for search ("Michigan", "Holiday World"; src/places.js). Most minutes: one index row.
+      if (await anyPlacesWaiting(env.DB)) {
+        const r = await nameWaitingPlaces(env.DB, { budgetMs: 20000 }).catch((err) => ({ error: String(err) }));
+        console.log('Places', JSON.stringify(r));
+      }
+      return;
+    }
+    if (event.cron !== HOURLY_CRON) return;
+    const at = new Date(event.scheduledTime || Date.now());
+    const hour = at.getUTCHours();
+    if (hour === DAILY_HOUR_UTC) {
+      // Daily: email the admin a summary of new suggested fixes, if any.
       ctx.waitUntil(sendDigest(env).catch((err) => console.error('Daily summary failed', err)));
       // Photos in the Trash longer than TRASH_DAYS are removed for good, files and all.
       ctx.waitUntil(purgeTrash(env.DB, env.PHOTOS, { olderThanDays: TRASH_DAYS })
@@ -138,29 +160,34 @@ export default {
       // Files shared from Upload without adding them to the site go once their link has ended.
       ctx.waitUntil(removeEndedFiles(env).then(() => removeStrayFiles(env))
         .catch((err) => console.error('Shared file clean-up failed', err)));
+      // Sundays: the weekly "new photos" email to everyone on its list (src/weekly.js).
+      if (at.getUTCDay() === 0) {
+        const r = await sendWeekly(env).catch((err) => ({ error: String(err) }));
+        console.log('Weekly email', JSON.stringify(r));
+      }
+      // 1st of the month: the monthly backup summary.
+      if (at.getUTCDate() === 1) await sendMonthlyReport(env).catch((err) => console.error('Monthly report failed', err));
     }
-    if (event.cron === WEEKLY_CRON) {
-      const r = await sendWeekly(env).catch((err) => ({ error: String(err) }));
-      console.log('Weekly email', JSON.stringify(r));
-    }
-    if (event.cron === HOURLY_CRON && new Date(event.scheduledTime || Date.now()).getUTCHours() === DEMO_RESET_HOUR_UTC) {
+    if (hour === DEMO_RESET_HOUR_UTC) {
       // The demo site starts over every night (src/demo.js). Touches only the demo's own database and bucket.
       ctx.waitUntil(nightlyDemoReset(env).then((r) => r && console.log('Demo reset', JSON.stringify(r)))
         .catch((err) => console.error('Demo reset failed', err)));
     }
-    if (event.cron === HOURLY_CRON) {
-      // Once: a person guessed or marked on more than one face of a photo keeps only the closest face.
-      ctx.waitUntil(fixRepeatedFacesOnce(env.DB).catch((err) => console.error('Repeated faces clean-up failed', err)));
-      // Also catches photos that came in by email or were tagged with someone since.
-      ctx.waitUntil(applyBirthdayTags(env.DB).then((n) => n && console.log(`Birthday tags: ${n}`))
-        .catch((err) => console.error('Birthday tags failed', err)));
-      const r = await runBackup(env);
-      console.log(`Backup: copied ${r.copied}, waiting ${r.waiting}${r.error ? `, problem: ${r.error}` : ''}`);
-    } else if (event.cron === MONTHLY_CRON) {
-      await sendMonthlyReport(env);
-    }
+    // Once: a person guessed or marked on more than one face of a photo keeps only the closest face.
+    ctx.waitUntil(fixRepeatedFacesOnce(env.DB).catch((err) => console.error('Repeated faces clean-up failed', err)));
+    // Also catches photos that came in by email or were tagged with someone since.
+    ctx.waitUntil(applyBirthdayTags(env.DB).then((n) => n && console.log(`Birthday tags: ${n}`))
+      .catch((err) => console.error('Birthday tags failed', err)));
+    const r = await runBackup(env);
+    console.log(`Backup: copied ${r.copied}, waiting ${r.waiting}${r.error ? `, problem: ${r.error}` : ''}`);
   },
 };
+
+/** Carries on bringing in queued links after the answer has gone (Cloudflare allows ~30 s). */
+function keepLinksGoing(env, ctx, budgetMs) {
+  if (!ctx?.waitUntil) return;
+  ctx.waitUntil(runLinkQueue(env, d1Store(env), { budgetMs }).catch((err) => console.error('Link imports failed', err)));
+}
 
 async function fixRepeatedFacesOnce(db) {
   if ((await loadSettings(db)).repeated_faces_fixed) return;
@@ -203,7 +230,7 @@ async function envFor(request, env) {
   return (await sessionRole(request, env)) === 'demo' ? demoEnv(env) : env;
 }
 
-async function handle(request, env) {
+async function handle(request, env, ctx = null) {
   const url = new URL(request.url);
   const path = url.pathname;
 
@@ -238,7 +265,12 @@ async function handle(request, env) {
   }
 
   if (path.startsWith('/media/')) return media(path.slice('/media/'.length), env, request);
-  if (path === '/api/me') return json({ role, siteName: env.SITE_NAME || 'Family Photos', ...(role === 'admin' ? { adminName: adminName(env) } : {}), ...(env.DEMO ? { demo: true } : {}) });
+  if (path === '/api/me') {
+    // The admin's pinned people come along (from the settings already loaded for this request), so
+    // the same names are pinned on every computer the admin logs in on. Family pins stay per device.
+    const pins = role === 'admin' ? await adminPins(env) : undefined;
+    return json({ role, siteName: env.SITE_NAME || 'Family Photos', ...(role === 'admin' ? { adminName: adminName(env), pins } : {}), ...(env.DEMO ? { demo: true } : {}) });
+  }
   if (path.startsWith('/api/demo/')) {
     if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
     return demoRoutes(request, url, env);
@@ -291,8 +323,8 @@ async function handle(request, env) {
   if (path === '/api/recap' && request.method === 'GET') return recapRoutes(url, env);
   if (path === '/api/slideshow' && request.method === 'GET') return slideshowPhotos(url, env);
   if (path === '/api/albums' && request.method === 'GET') return listAlbums(env);
-  // Albums the family makes by hand (src/family-albums.js). Anyone signed in.
-  if (path === '/api/family-albums' || path.startsWith('/api/family-albums/')) {
+  // Albums the family makes by hand, and ☆ Favorite (src/family-albums.js). Anyone signed in.
+  if (path === '/api/family-albums' || path.startsWith('/api/family-albums/') || path === '/api/favorites') {
     if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
     const res = await familyAlbumRoutes(request, url, env);
     if (res) return res;
@@ -314,7 +346,7 @@ async function handle(request, env) {
   }
   if (path.startsWith('/api/upload')) {
     if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
-    return upload(request, url, env, role);
+    return upload(request, url, env, role, ctx);
   }
 
   // Growing up is now a view on the timeline; old links and bookmarks land there.
@@ -346,6 +378,14 @@ async function handle(request, env) {
         if (env.DEMO) return json({ error: 'Updates are turned off in the demo.' }, 403);
         return updateRoutes(request, url, env);
       }
+      if (path === '/api/admin/pins' && request.method === 'PUT') {
+        // Admin only (not in src/family-access.js): the admin's pinned people, kept for every computer.
+        const { ids } = await request.json().catch(() => ({}));
+        if (!Array.isArray(ids)) return json({ error: 'ids must be a list' }, 400);
+        const clean = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 200);
+        await saveSetting(env.DB, ADMIN_PINS_KEY, JSON.stringify(clean));
+        return json({ pins: clean });
+      }
       if (path === '/api/admin/passwords') {
         // Testers are admins inside the demo, but must never change the real site's passwords.
         if (env.DEMO) return json({ error: 'Passwords can’t be changed from the demo.' }, 403);
@@ -360,6 +400,16 @@ async function handle(request, env) {
   }
 
   return env.ASSETS.fetch(request);
+}
+
+const ADMIN_PINS_KEY = 'admin_pinned_people';
+
+/** The admin's saved pinned people ids, or null if none were ever saved (so the browser sends its own). */
+async function adminPins(env) {
+  let raw;
+  try { raw = (await loadSettings(env.DB))[ADMIN_PINS_KEY]; } catch { return null; }
+  if (raw == null) return null;
+  try { const list = JSON.parse(raw); return Array.isArray(list) ? list.map(Number).filter(Number.isFinite) : null; } catch { return null; }
 }
 
 function sameOrigin(request, url) {
@@ -424,7 +474,7 @@ export async function media(key, env, request = null) {
 
 const PAGE_SIZE = 60;
 const MAP_LIMIT = 5000;
-export const MAP_DETAILS_LIMIT = 100;
+const MAP_DETAILS_LIMIT = 100;
 
 const sha256 = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
   .map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -446,7 +496,12 @@ async function listPhotos(url, env) {
   const geo = url.searchParams.get('geo') === '1';
   if (geo) where.push('p.lat IS NOT NULL AND p.lon IS NOT NULL');
   // One themed album (src/albums.js).
-  if (url.searchParams.get('album') && !(await addAlbumFilter(env.DB, url.searchParams.get('album'), where, args, env))) return json({ error: 'Album not found' }, 404);
+  let albumStamp = null; // a hand-made album's last change: the kept list of its photos is redone after one
+  if (url.searchParams.get('album')) {
+    const w = await addAlbumFilter(env.DB, url.searchParams.get('album'), where, args, env);
+    if (!w) return json({ error: 'Album not found' }, 404);
+    albumStamp = w.stamp ?? null;
+  }
   // "Show: Photos / Videos / PDFs" on the timeline (src/media-kind.js), read from its own index.
   const kind = mediaKindParam(url.searchParams.get('type'));
   if (kind) { where.push(`${mediaKindSql()} = ?`); args.push(kind); }
@@ -472,7 +527,7 @@ async function listPhotos(url, env) {
   let sqlOffset = offset;
   // The matching photos for a word search (looked up in the search index, src/search-index.js) or an album are
   // worked out once and kept two minutes, so scrolling down for more doesn't search again each time.
-  const matchingIds = async () => cachedRead(env, `list:${await sha256(JSON.stringify([where, args]))}`, 120, async () => (await env.DB.prepare(`SELECT p.id FROM photos p
+  const matchingIds = async () => cachedRead(env, `list:${await sha256(JSON.stringify([where, args, albumStamp]))}`, 120, async () => (await env.DB.prepare(`SELECT p.id FROM photos p
       WHERE ${where.join(' AND ')} ORDER BY p.taken_at DESC, p.id`).bind(...args).all()).results.map((r) => r.id));
   if (random && !geo) {
     // Sorting every photo at random read them all for each tap. Without a search, a random row number is
@@ -500,13 +555,14 @@ async function listPhotos(url, env) {
     const pins = results.slice(0, pageSize).map((r) => (r.thumb_key ? { ...r, r2_key: undefined } : r));
     return json({ pins, nextOffset: results.length > pageSize ? offset + pageSize : null });
   }
-  const sql = `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.taken_at_source, p.date_precision, p.lat, p.lon, p.caption, p.batch_id,
+  const sql = `SELECT p.id, p.r2_key, p.thumb_key, p.content_type, p.taken_at, p.taken_at_source, p.date_precision, p.lat, p.lon, p.place_label, p.caption, p.batch_id,
       (p.fp IS NULL AND p.content_type LIKE 'image/%' AND p.content_type NOT LIKE 'image/hei%') AS needs_fp,
       ${NEEDS_LABELS}, ${LABELS_JSON},
       COALESCE(s.name, p.sender) AS sent_by,
       (SELECT json_group_array(tag) FROM tags WHERE photo_id = p.id) AS tags,
       (SELECT json_group_array(json_object('id', pe.id, 'name', pe.name, 'birthday', pe.birthday)) FROM photo_people pp JOIN people pe ON pe.id = pp.person_id WHERE pp.photo_id = p.id) AS people,
       (SELECT json_group_array(name) FROM hearts WHERE photo_id = p.id) AS hearts,
+      ${favoriteColumn('p.id')},
       (SELECT COUNT(*) FROM comments WHERE photo_id = p.id) AS comment_count,
       (SELECT COUNT(*) FROM photo_stories WHERE photo_id = p.id) AS story_count
     FROM photos p LEFT JOIN senders s ON s.email = p.sender
@@ -514,7 +570,7 @@ async function listPhotos(url, env) {
     ORDER BY ${random ? 'random()' : 'p.taken_at DESC, p.id'} LIMIT ? OFFSET ?`;
   const { results } = await env.DB.prepare(sql).bind(...args, pageSize + 1, sqlOffset).all();
   const photos = results.slice(0, pageSize).map((r) => ({
-    ...r, tags: JSON.parse(r.tags || '[]'), labels: JSON.parse(r.labels || '[]'), people: JSON.parse(r.people || '[]'), hearts: JSON.parse(r.hearts || '[]'),
+    ...r, tags: JSON.parse(r.tags || '[]'), labels: JSON.parse(r.labels || '[]'), people: JSON.parse(r.people || '[]'), hearts: JSON.parse(r.hearts || '[]'), favorite: !!r.favorite,
   }));
   // Tell the page what the search was understood as, so it can show it.
   const names = Object.fromEntries(peopleRows.map((p) => [p.id, p.name]));
@@ -803,7 +859,9 @@ async function admin(request, url, env, role = 'admin') {
     // through as they are: reading them in and writing them out again took several times the Worker's CPU allowance.
     const body = results.map(({ descriptors, sample_years, sample_photo_ids, ...p }) => JSON.stringify({ ...p, pet: !!p.pet, no_faces: !!p.no_faces, deceased: !!p.deceased }).slice(0, -1)
       + `,"descriptors":${descriptors || '[]'},"sample_years":${sample_years || '[]'},"sample_photo_ids":${sample_photo_ids || '[]'}}`);
-    return new Response(`{"people":[${body.join(',')}]}`, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    // Review orders its "Who is in this photo?" names by who was tagged lately (src/recent-people.js).
+    const recent = lite ? [] : await recentlyTagged(env.DB);
+    return new Response(`{"people":[${body.join(',')}],"recent":${JSON.stringify(recent)}}`, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
   if (path === '/people' && method === 'POST') {
     let { name, pet, noFaces } = await request.json();
@@ -922,7 +980,7 @@ function readUploadMeta(raw, fallbackName = 'Upload') {
   };
 }
 
-async function upload(request, url, env, role = 'family') {
+async function upload(request, url, env, role = 'family', ctx = null) {
   // Uploads from the admin login are from the admin (their name is set on /setup) unless another name was typed.
   const uploadMeta = (raw) => readUploadMeta(raw, role === 'admin' ? adminName(env) : 'Upload');
   const path = url.pathname.slice('/api/upload'.length);
@@ -937,6 +995,26 @@ async function upload(request, url, env, role = 'family') {
     const { url: link } = await request.json();
     const r = await lookLink(env, String(link || '').slice(0, 2000));
     return json(r, r.error ? 400 : 200);
+  }
+  // Pressing Add puts the link in a queue the server works through (src/link-queue.js), so the page can be left.
+  if (path === '/link/queue' && request.method === 'POST') {
+    const body = await request.json();
+    const tz = typeof body.timeZone === 'string' && /^[\w/+-]{1,60}$/.test(body.timeZone) ? body.timeZone : 'UTC';
+    const r = await queueLink(env, String(body.url || '').trim().slice(0, 2000), uploadMeta(body.meta), { timeZone: tz });
+    if (r.error) return json(r, 400);
+    if (r.job) keepLinksGoing(env, ctx, 25000);
+    return json(r);
+  }
+  if (path === '/link/jobs' && request.method === 'GET') return json({ jobs: await listJobs(env.DB) });
+  // An open site page lends a hand, so links come in faster than the every-minute timer alone.
+  if (path === '/link/work' && request.method === 'POST') {
+    const r = await runLinkQueue(env, store, { budgetMs: 20000 });
+    return json({ ...r, jobs: await listJobs(env.DB) });
+  }
+  if (path === '/link/stop' && request.method === 'POST') {
+    const { id } = await request.json();
+    const job = await stopJob(env.DB, String(id || ''));
+    return job ? json({ job }) : json({ error: 'Not found' }, 404);
   }
   if (path === '/link/fetch' && request.method === 'POST') {
     const body = await request.json();

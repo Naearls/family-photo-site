@@ -5,7 +5,7 @@
 // Sending to any address needs Cloudflare Email Service with the site's domain onboarded
 // (Compute > Email Service > Email Sending), and the WEEKLY send_email binding in wrangler.jsonc.
 
-export const WEEKLY_CRON = '0 14 * * SUN'; // Sundays, 14:00 UTC (morning in the US). Must match wrangler.jsonc. Cloudflare counts days 1-7 from Sunday, so 0 is refused; SUN is clear.
+// Sent by the hourly run at 14:23 UTC on Sundays (morning in the US); see scheduled() in src/index.js.
 const PICTURES = 6; // photos shown in the email
 const MAX_PICTURE_BYTES = 1_500_000; // per picture; thumbnails are much smaller
 const MAX_SUBSCRIBERS = 100;

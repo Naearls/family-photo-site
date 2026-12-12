@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { memoryD1 } from './d1.js';
-import { familyAlbumRoutes, createAlbum, changePhotos, editAlbum, deleteAlbum, listFamilyAlbums } from '../src/family-albums.js';
+import { familyAlbumRoutes, createAlbum, changePhotos, editAlbum, deleteAlbum, listFamilyAlbums, favoriteColumn, favoritesId } from '../src/family-albums.js';
 import { listAlbums, addAlbumFilter } from '../src/albums.js';
 import { slideshowPhotos } from '../src/slideshow.js';
 import { moveToTrash, restoreFromTrash } from '../src/trash.js';
@@ -37,14 +37,15 @@ describe('family albums', () => {
     const full = (await createAlbum(db, { title: 'Beach', note: 'Our week away', photoIds: ['a', 'b', 'c'] })).album;
     const { albums } = await (await listAlbums(env)).json();
     const fam = albums.filter((x) => x.kind === 'family');
-    expect(fam.map((x) => x.title).sort()).toEqual(['Beach', 'Empty one']);
+    expect(fam[0]).toMatchObject({ title: 'Favorites', special: 'favorites', count: 0 }); // always first
+    expect(fam.map((x) => x.title).sort()).toEqual(['Beach', 'Empty one', 'Favorites']);
     expect(fam.find((x) => x.key === empty.key).count).toBe(0);
     const beach = fam.find((x) => x.key === full.key);
     expect(beach.subtitle).toBe('Our week away · 3 photos');
     expect(beach.cover.id).toBeTruthy();
 
     const where = [], args = [];
-    expect(await addAlbumFilter(db, full.key, where, args)).toBe(true);
+    expect(await addAlbumFilter(db, full.key, where, args)).toBeTruthy();
     const ids = db.raw.prepare(`SELECT p.id FROM photos p WHERE ${where.join(' AND ')} ORDER BY p.taken_at`).all(...args).map((r) => r.id);
     expect(ids).toEqual(['b', 'c', 'a']);
 
@@ -58,9 +59,10 @@ describe('family albums', () => {
     const id = data.album.id;
     expect((await call('POST', `/api/family-albums/${id}/photos`, { add: ['a', 'd'] })).data.added).toBe(2);
     expect((await call('POST', `/api/family-albums/${id}/photos`, { add: ['a'] })).data.added).toBe(0);
-    expect((await call('GET', '/api/family-albums?photo=d')).data.albums[0]).toMatchObject({ title: 'Firsts', count: 2, has: true });
+    expect((await call('GET', '/api/family-albums?photo=d')).data.albums[0]).toMatchObject({ title: 'Favorites', special: 'favorites' });
+    expect((await call('GET', '/api/family-albums?photo=d')).data.albums[1]).toMatchObject({ title: 'Firsts', count: 2, has: true });
     expect((await call('POST', `/api/family-albums/${id}/photos`, { remove: ['d'] })).data.removed).toBe(1);
-    expect((await call('GET', '/api/family-albums?photo=d')).data.albums[0]).toMatchObject({ count: 1, has: false });
+    expect((await call('GET', '/api/family-albums?photo=d')).data.albums[1]).toMatchObject({ count: 1, has: false });
     expect((await call('PUT', `/api/family-albums/${id}`, { title: 'First steps' })).data.album.title).toBe('First steps');
     expect((await call('PUT', `/api/family-albums/${id}`, { title: '' })).status).toBe(400);
     expect((await call('DELETE', `/api/family-albums/${id}`)).status).toBe(200);
@@ -97,5 +99,44 @@ describe('family albums', () => {
     expect(s.title).toBe('Share me');
     expect((await editAlbum(db, al.id, { note: 'x' })).album.title).toBe('Share me');
     expect((await changePhotos(db, 999, { add: ['a'] })).status).toBe(404);
+  });
+});
+
+describe('favorites', () => {
+  it('☆ Favorite puts a photo in the Favorites album and takes it out again', async () => {
+    const on = await call('POST', '/api/favorites', { add: ['a', 'c'], name: 'Grandma' });
+    expect(on.data).toMatchObject({ ok: true, added: 2 });
+    const fav = on.data.album;
+    expect(fav.key).toBe(`family:${fav.id}`);
+    expect((await call('POST', '/api/favorites', { remove: ['c'] })).data.removed).toBe(1);
+    expect(db.raw.prepare('SELECT photo_id FROM album_photos WHERE album_id = ?').all(fav.id).map((r) => r.photo_id)).toEqual(['a']);
+    const get = new URL('https://x/api/favorites');
+    expect(await familyAlbumRoutes(new Request(get), get, env)).toBeNull(); // POST only
+  });
+
+  it('marks favorites in photo lists, cheaply', async () => {
+    await call('POST', '/api/favorites', { add: ['b'] });
+    const rows = db.raw.prepare(`SELECT p.id, ${favoriteColumn('p.id')} FROM photos p ORDER BY p.id`).all();
+    expect(rows.filter((r) => r.favorite).map((r) => r.id)).toEqual(['b']);
+    const plan = db.raw.prepare(`EXPLAIN QUERY PLAN SELECT ${favoriteColumn('p.id')} FROM photos p WHERE p.id = 'b'`).all().map((r) => r.detail).join('\n');
+    expect(plan).not.toMatch(/SCAN (albums|album_photos)/);
+  });
+
+  it("can't be renamed or deleted, and comes back if it's missing", async () => {
+    const id = await favoritesId(db);
+    expect((await call('PUT', `/api/family-albums/${id}`, { title: 'Mine' })).status).toBe(400);
+    expect((await call('DELETE', `/api/family-albums/${id}`)).status).toBe(400);
+    db.raw.prepare('DELETE FROM albums WHERE id = ?').run(id);
+    const again = await favoritesId(db);
+    expect(again).not.toBe(id);
+    expect(await favoritesId(db)).toBe(again);
+  });
+
+  it('a favorite added after the album page was read shows at once', async () => {
+    const fav = (await call('POST', '/api/favorites', { add: ['a'] })).data.album;
+    const w1 = await addAlbumFilter(db, fav.key, [], [], env);
+    db.raw.prepare("UPDATE albums SET updated_at = '2099-01-01T00:00:00Z' WHERE id = ?").run(fav.id);
+    const w2 = await addAlbumFilter(db, fav.key, [], [], env);
+    expect(w1.stamp).not.toBe(w2.stamp);
   });
 });

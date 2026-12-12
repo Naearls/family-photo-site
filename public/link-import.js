@@ -1,26 +1,29 @@
 // "Or add from a link" on the Upload page: paste an iCloud Shared Album link (or a Drive, Dropbox or
 // Mail Drop link to one photo) and the site fetches the photos itself (src/link-import.js), so nobody
-// has to save them to their phone and upload them again. Photos come in a few at a time; then the
-// Review screen opens for just these photos, like after an upload.
+// has to save them to their phone and upload them again.
+// Pressing Add puts the link in a queue that the server works through (src/link-queue.js): people
+// can leave the page or close the browser, and paste more links, which wait their turn.
 // Pasting the same album again later brings in only what's new, so a stopped import carries on.
 // Opening /upload?link=<link> fills the box and looks it up (the email reply can link there).
+import { loadJobs, onJobs, keepGoing, isOpen, mark } from './link-queue.js';
 
 const $ = (id) => document.getElementById(id);
-const AT_ONCE = 3;
-const TRIES = 3;
 
-let found = null;    // what /link/look said: { kind, title, total, already, items, utcDates }
-let running = false;
-let stopping = false;
-let batchId = null;
+let found = null;    // what /link/look said: { kind, title, total, already, items }
+let busy = false;
 
 function init() {
   $('link-form').addEventListener('submit', (e) => { e.preventDefault(); look(); });
-  $('link-go').addEventListener('click', run);
-  $('link-stop').addEventListener('click', () => { stopping = true; $('link-stop').disabled = true; say('Stopping after the ones on their way…'); });
-  $('link-url').addEventListener('input', () => { if (!running) { found = null; $('link-actions').hidden = true; $('link-status').hidden = true; } });
+  $('link-go').addEventListener('click', add);
+  $('link-url').addEventListener('input', () => { if (!busy) { found = null; $('link-actions').hidden = true; $('link-status').hidden = true; } });
+  $('link-jobs').addEventListener('click', (e) => {
+    const stop = e.target.closest('[data-stop]');
+    if (stop) stopJob(stop.dataset.stop, stop);
+  });
   const given = new URLSearchParams(location.search).get('link');
   if (given) { $('link-url').value = given; look(); }
+  onJobs(showJobs);
+  loadJobs().then((jobs) => { if (jobs.some(isOpen)) keepGoing(); }).catch(() => {});
 }
 
 function say(text, problem = false) {
@@ -38,12 +41,13 @@ function describe(items) {
   return [photos && plural(photos, 'photo'), videos && plural(videos, 'video')].filter(Boolean).join(' and ');
 }
 
+const nameOf = (data) => (data.title && data.kind === 'album' ? `“${data.title}”` : data.kind === 'album' ? 'This album' : `This ${data.title || ''} link`.replace('  ', ' '));
+
 async function look() {
   const url = $('link-url').value.trim();
-  if (!url || running) return;
+  if (!url || busy) return;
   $('link-look').disabled = true;
   $('link-actions').hidden = true;
-  $('link-review').hidden = true;
   say('Looking at the link…');
   try {
     const res = await fetch('/api/upload/link/look', { method: 'POST', credentials: 'same-origin',
@@ -52,7 +56,7 @@ async function look() {
     const data = await res.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
     if (data.error) { say(data.error, true); return; }
     found = { ...data, url };
-    const name = data.title ? `“${data.title}”` : data.kind === 'album' ? 'This album' : `This ${data.title} link`;
+    const name = nameOf(data);
     if (!data.items.length) {
       say(data.total ? `${name}: everything in it is already on the site.` : `${name} is empty.`);
       return;
@@ -69,88 +73,100 @@ async function look() {
   }
 }
 
-/** The local date and time for an old-style album's UTC date, in this person's time zone. */
-function localDate(iso) {
-  const d = new Date(iso);
-  if (isNaN(d)) return undefined;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-async function fetchOne(item) {
-  const body = {
-    url: found.url,
-    item: { ...item, localDate: found.utcDates && item.date ? localDate(item.date) : undefined },
-    meta: { uploader: $('uploader').value.trim(), batchId },
-  };
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const res = await fetch('/api/upload/link/fetch', { method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (res.status === 401) { location.href = '/login'; throw new Error('signed out'); }
-      const data = await res.json().catch(() => null);
-      if (res.ok && data) return data;
-      if (res.status === 422 && data?.error && attempt >= 2) return data;
-    } catch (err) {
-      if (attempt >= TRIES) return { error: 'The connection dropped.' };
-    }
-    if (attempt >= TRIES) return { error: 'It didn’t come through.' };
-    await new Promise((r) => setTimeout(r, 1500 * attempt));
+async function add() {
+  if (busy || !found?.items.length) return;
+  busy = true;
+  $('link-go').disabled = true;
+  say('Adding it to the list…');
+  try {
+    const res = await fetch('/api/upload/link/queue', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: found.url, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        meta: { uploader: $('uploader')?.value.trim() || '', batchId: crypto.randomUUID() } }) });
+    if (res.status === 401) { location.href = '/login'; return; }
+    const data = await res.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
+    if (data.error) { say(data.error, true); return; }
+    if (data.nothing) { say(`${nameOf(data)}: everything in it is already on the site.`); return; }
+    mark();
+    say(data.already
+      ? 'That link is already on its way in (see below).'
+      : 'On its way. You can leave this page or close it: the photos keep coming in, and they’ll be waiting on the Review screen. Paste another link to add more.');
+    $('link-url').value = '';
+    found = null;
+    $('link-actions').hidden = true;
+    await loadJobs().catch(() => {});
+    keepGoing();
+  } catch {
+    say('The site couldn’t be reached. Check your connection and try again.', true);
+  } finally {
+    busy = false;
+    $('link-go').disabled = false;
   }
 }
 
-async function run() {
-  if (running || !found?.items.length) return;
-  running = true; stopping = false;
-  batchId = crypto.randomUUID();
-  const items = found.items;
-  let next = 0, added = 0, dup = 0, failed = 0;
-  const problems = [];
-  $('link-go').hidden = true;
-  $('link-stop').hidden = false; $('link-stop').disabled = false;
-  $('link-look').disabled = true; $('link-url').disabled = true;
-  $('link-bar').hidden = false; $('link-bar').value = 0;
-  let lock = null;
-  try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not available */ }
+async function stopJob(id, btn) {
+  btn.disabled = true;
+  try {
+    await fetch('/api/upload/link/stop', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    await loadJobs();
+  } catch {
+    btn.disabled = false;
+  }
+}
 
-  const progress = () => {
-    const done = added + dup + failed;
-    $('link-bar').value = (done / items.length) * 100;
-    if (!stopping) say(`Adding ${Math.min(done + 1, items.length).toLocaleString()} of ${items.length.toLocaleString()}… Keep this page open until it finishes.`);
-  };
-  progress();
-  const worker = async () => {
-    while (!stopping && next < items.length) {
-      const item = items[next++];
-      const r = await fetchOne(item);
-      if (r.error) { failed++; problems.push(r.error); } else if (r.duplicate && !r.mine) dup++; else added++;
-      progress();
+function showJobs(jobs) {
+  const box = $('link-jobs');
+  box.replaceChildren();
+  box.hidden = !jobs.length;
+  if (!jobs.length) return;
+  const head = document.createElement('p');
+  head.className = 'link-jobs-head';
+  head.textContent = jobs.some(isOpen) ? 'Coming in from links (you can leave this page)' : 'Added from links';
+  box.append(head);
+  // The one being worked on at the top, then the ones waiting their turn, then finished ones (newest first).
+  const ordered = [...jobs.filter(isOpen).reverse(), ...jobs.filter((j) => !isOpen(j))];
+  let firstOpen = true;
+  for (const job of ordered) {
+    const row = document.createElement('div');
+    row.className = 'link-job';
+    row.dataset.status = job.status;
+    const title = document.createElement('strong');
+    title.textContent = job.title && job.kind === 'album' ? job.title : job.kind === 'album' ? 'Shared album' : `${job.title || 'Link'} photo`;
+    const done = job.added + job.dup + job.failed;
+    const line = document.createElement('span');
+    line.className = 'muted';
+    const parts = [];
+    if (isOpen(job)) {
+      parts.push(firstOpen ? `${done.toLocaleString()} of ${job.total.toLocaleString()} in` : `Waiting its turn · ${plural(job.total, 'item')}`);
+      firstOpen = false;
+    } else {
+      if (job.added) parts.push(`Added ${plural(job.added, 'item')}`);
+      if (job.dup) parts.push(`${job.dup.toLocaleString()} already on the site`);
+      if (job.failed) parts.push(`${job.failed.toLocaleString()} didn’t come through`);
+      if (job.status === 'stopped') parts.push(job.left ? `stopped with ${job.left.toLocaleString()} left` : 'stopped');
+      if (job.failed || job.left) parts.push('paste the link again to get the rest');
     }
-  };
-  await Promise.all(Array.from({ length: AT_ONCE }, worker));
-  lock?.release?.().catch(() => {});
-
-  running = false;
-  $('link-stop').hidden = true;
-  $('link-look').disabled = false; $('link-url').disabled = false;
-  $('link-bar').hidden = true;
-  const left = items.length - added - dup - failed;
-  const parts = [added && `Added ${plural(added, 'item')}`, dup && `${plural(dup, 'item')} ${dup === 1 ? 'was' : 'were'} already on the site`,
-    failed && `${plural(failed, 'item')} didn’t come through`, left && `${left.toLocaleString()} not started`].filter(Boolean);
-  let text = `${parts.join(', ')}.`;
-  if (failed || left) text += ' Press Get photos again to fetch the rest; what’s already in is skipped.';
-  if (failed && problems.length) text += ` (${[...new Set(problems)][0]})`;
-  say(text, !!failed && !added);
-  found = null;
-  $('link-actions').hidden = !added;
-  $('link-go').hidden = true;
-  const review = `/review?batch=${encodeURIComponent(batchId)}`;
-  $('link-review').href = review;
-  $('link-review').hidden = !added;
-  // Like after an upload: straight to Review to say who is in them, unless something needs a look here.
-  if (added && !failed && !left) {
-    say(`${text} Taking you to the Review screen to say who is in them…`);
-    setTimeout(() => { location.href = review; }, 2000);
+    if (job.by) parts.push(`by ${job.by}`);
+    line.textContent = parts.join(' · ');
+    row.append(title, line);
+    if (isOpen(job)) {
+      const bar = document.createElement('progress');
+      bar.max = job.total || 1;
+      bar.value = done;
+      const stop = document.createElement('button');
+      stop.type = 'button';
+      stop.className = 'link';
+      stop.dataset.stop = job.id;
+      stop.textContent = 'Stop';
+      row.append(bar, stop);
+    } else if (job.added) {
+      const a = document.createElement('a');
+      a.href = `/review?batch=${encodeURIComponent(job.batchId)}`;
+      a.textContent = 'Add names and captions';
+      row.append(a);
+    }
+    box.append(row);
   }
 }
 

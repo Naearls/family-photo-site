@@ -7,6 +7,11 @@
 //   PUT    /api/family-albums/<id>           { title?, note? } rename it
 //   DELETE /api/family-albums/<id>           delete it (the photos stay on the site)
 //   POST   /api/family-albums/<id>/photos    { add?: [...], remove?: [...], name? }
+//   POST   /api/favorites                    { add?: [...], remove?: [...], name? } ☆ Favorite on or off
+//
+// Favorites (migration 0039) is one of these albums, marked special = 'favorites': the ☆ Favorite button
+// on the photo screen and on Review puts a photo in it. It's shared by the whole family (the site has one
+// family password, so there's no "my" favorites), and it can't be renamed or deleted.
 import { forgetCached } from './read-cache.js';
 import { ALBUMS_CACHE_KEY } from './albums.js';
 
@@ -24,6 +29,22 @@ const CHUNK = 90; // ids per IN (...) list
 
 export const familyKey = (id) => `family:${id}`;
 
+export const FAVORITES = 'favorites';
+const FAVORITES_TITLE = 'Favorites';
+/**
+ * A column for photo lists: 1 when the photo (`idExpr`, e.g. "p.id") is a favorite. Reads at most two index
+ * rows per photo (the Favorites album's id once, then one album_photos key), never the whole table.
+ */
+export const favoriteColumn = (idExpr) => `EXISTS (SELECT 1 FROM album_photos WHERE album_id = (SELECT id FROM albums WHERE special = '${FAVORITES}') AND photo_id = ${idExpr}) AS favorite`;
+
+/** The Favorites album's id, made again if it's missing (it can't be deleted, but a copy of the site might lack it). */
+export async function favoritesId(db) {
+  const row = await db.prepare('SELECT id FROM albums WHERE special = ?').bind(FAVORITES).first();
+  if (row) return row.id;
+  return (await db.prepare('INSERT INTO albums (title, special) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING id').bind(FAVORITES_TITLE, FAVORITES).first())?.id
+    ?? (await db.prepare('SELECT id FROM albums WHERE special = ?').bind(FAVORITES).first()).id;
+}
+
 /** Photo ids from `ids` that are on the site (not in the Trash). */
 async function existing(db, ids) {
   const found = [];
@@ -37,10 +58,10 @@ async function existing(db, ids) {
 }
 
 export async function listFamilyAlbums(db, photoId = '') {
-  const { results } = await db.prepare(`SELECT a.id, a.title, a.note, a.created_by, a.created_at, a.updated_at,
+  const { results } = await db.prepare(`SELECT a.id, a.title, a.note, a.created_by, a.created_at, a.updated_at, a.special,
       (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id) AS count,
       EXISTS (SELECT 1 FROM album_photos WHERE album_id = a.id AND photo_id = ?) AS has
-    FROM albums a ORDER BY a.updated_at DESC, a.id DESC`).bind(String(photoId || '')).all();
+    FROM albums a ORDER BY a.special IS NULL, a.updated_at DESC, a.id DESC`).bind(String(photoId || '')).all();
   return results.map((a) => ({ ...a, key: familyKey(a.id), has: !!a.has }));
 }
 
@@ -59,8 +80,9 @@ export async function createAlbum(db, body = {}) {
 }
 
 export async function editAlbum(db, id, body = {}) {
-  const a = await db.prepare('SELECT id, title, note FROM albums WHERE id = ?').bind(id).first();
+  const a = await db.prepare('SELECT id, title, note, special FROM albums WHERE id = ?').bind(id).first();
   if (!a) return { error: 'That album is gone', status: 404 };
+  if (a.special) return { error: `“${a.title}” can’t be renamed` };
   const title = body.title === undefined ? a.title : oneLine(body.title, TITLE_MAX);
   if (!title) return { error: 'Give the album a name' };
   const note = body.note === undefined ? a.note : oneLine(body.note, NOTE_MAX) || null;
@@ -69,8 +91,9 @@ export async function editAlbum(db, id, body = {}) {
 }
 
 export async function deleteAlbum(db, id) {
-  const a = await db.prepare('SELECT id FROM albums WHERE id = ?').bind(id).first();
+  const a = await db.prepare('SELECT id, title, special FROM albums WHERE id = ?').bind(id).first();
   if (!a) return { error: 'That album is gone', status: 404 };
+  if (a.special) return { error: `“${a.title}” can’t be deleted. Take photos out of it instead.` };
   await db.batch([
     db.prepare('DELETE FROM album_photos WHERE album_id = ?').bind(id),
     db.prepare('DELETE FROM albums WHERE id = ?').bind(id),
@@ -119,6 +142,12 @@ async function familyAlbumRoute(request, url, env) {
   const path = url.pathname;
   const method = request.method;
   const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
+  if (path === '/api/favorites') {
+    if (method !== 'POST') return null;
+    const id = await favoritesId(db);
+    const r = await changePhotos(db, id, body);
+    return reply(r.error ? r : { ...r, album: { id, key: familyKey(id) } });
+  }
   if (path === '/api/family-albums') {
     if (method === 'GET') return json({ albums: await listFamilyAlbums(db, url.searchParams.get('photo')) });
     if (method === 'POST') return reply(await createAlbum(db, body));

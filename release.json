@@ -2,6 +2,12 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.11",
+      "notes": [
+        "Search finds photos by where they were taken. Type a state, town or place, like Michigan, Holiday World or Grand Rapids, and you get the photos taken there. The place name also shows on the photo screen. It works for photos that have a GPS location (most phone photos); the site looks the names up from OpenStreetMap a few places a minute, so a big site takes a while to catch up."
+      ]
+    },
+    {
       "version": "2026.12.09.2",
       "notes": [
         "Review photos has a search box. Type a name like Lena to see the photos where a face is labelled as them before anyone has approved it, as well as photos already tagged with them. Tags, words and dates work too, as on the Timeline.",

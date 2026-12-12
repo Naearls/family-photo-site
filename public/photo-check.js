@@ -2,7 +2,7 @@
 // "what's in it" labels for search, and look-alike merging. Used by the Review page for the photos it
 // shows, and by the background helper (photo-helper.js) on every other page. What it finds is saved on
 // the site (stored faces, and a finished "check" with the suggested tags), so the work is done once.
-import { faceapi, loadImage, detect, matchFaces, photoYear, makeThumb, videoThumb } from './faces.js';
+import { faceapi, loadImage, detect, matchFaces, photoYear, makeThumb, videoThumb, videoFrameFaces, peopleInFrames } from './faces.js';
 import { convertPhoto, isHeic } from './heic.js';
 import { petModelsLoaded, detectPets, matchPets, findObjects, sceneChances } from './pets.js';
 import { suggestTags } from './autotag.js';
@@ -49,6 +49,13 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
     }
     // What's in the video (a frame every few seconds), for search.
     if (p.needs_labels !== 0 && p.needs_labels !== false) labels = scanPhoto(p);
+    // Who is in it: about ten frames are looked at, and the people recognized are ticked (no face boxes).
+    if (faceapi) {
+      const frames = humans.some((x) => x.descriptors?.length)
+        ? await videoFrameFaces(media(p.r2_key)).catch((err) => { console.warn('Looking for faces in the video failed', err); return []; })
+        : [];
+      r.matches = peopleInFrames(humans, frames, photoYear(p)).map((m) => m.person.id);
+    } else complete = false;
   } else if (isPdf(p)) {
     // A PDF gets a picture of its first page. Faces aren't looked for in documents.
     if (!p.thumb_key) {
@@ -105,7 +112,8 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
   }
   // A merged-away copy is gone from the site; nothing to save for it.
   if (complete && !r.merged?.dropped?.includes(p.id)) {
-    r.saved = await send(`/api/admin/photos/${p.id}/check`, { width: r.size?.w || 0, height: r.size?.h || 0, tags: r.suggested }, 'PUT')
+    r.saved = await send(`/api/admin/photos/${p.id}/check`, { width: r.size?.w || 0, height: r.size?.h || 0, tags: r.suggested,
+      ...(isVideo(p) ? { people: r.matches } : {}) }, 'PUT')
       .then(() => true, () => false);
   }
   return r;

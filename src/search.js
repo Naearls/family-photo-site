@@ -8,6 +8,8 @@
 //   "Emma age 2"               while Emma was 2 (needs her birthday)
 // Tags and words also find "spotted" labels (things a browser saw in the photo, public/labels.js), unless
 // the search is limited to tags people added (manualOnly).
+// Tags and words also find where photos were taken (src/places.js: "Michigan", "Holiday World"), even with
+// manualOnly, since a place comes from the photo's own GPS position rather than a guess.
 // Tags and words also find similar words (src/similar.js: hugs/hugging, pool/swimming, pets → dogs), unless
 // the search is exact.
 import { singular } from '../public/labels.js';
@@ -145,15 +147,21 @@ const MAX_PHRASE = 4;      // words in one phrase matched within a tag or label
  * Lookups for photos where any of `forms` (words or phrases) is a whole word or words of one tag, label or caption.
  * Single words are looked up together; a phrase needs every word of it from the same tag, label or caption.
  */
+// Text as an SQL string literal (SQLite strings have no escapes besides a doubled quote).
+const sqlText = (v) => `'${String(v).replace(/\0/g, '').replace(/'/g, "''")}'`;
+const inline = (sql, args) => { let i = 0; return sql.replace(/\?/g, () => sqlText(args[i++])); };
+// The sources are written into the SQL too (see term() in buildWhere).
+const srcIn = (srcs) => `IN (${srcs.map((s) => `'${s.replace(/[^a-z]/g, '')}'`).join(',')})`;
+
 function wholeWords(forms, srcs) {
-  const inSrc = `IN (${srcs.map(() => '?').join(',')})`;
+  const inSrc = srcIn(srcs);
   const lists = forms.map((f) => wordsOf(f).slice(0, MAX_PHRASE)).filter((l) => l.length);
   const single = [...new Set(lists.filter((l) => l.length === 1).map((l) => l[0]))];
   const parts = [];
-  if (single.length) parts.push({ sql: `SELECT photo_id FROM search_words WHERE word IN (${single.map(() => '?').join(',')}) AND src ${inSrc}`, args: [...single, ...srcs] });
+  if (single.length) parts.push({ sql: `SELECT photo_id FROM search_words WHERE word IN (${single.map(() => '?').join(',')}) AND src ${inSrc}`, args: single });
   for (const list of lists.filter((l) => l.length > 1)) {
     const joins = list.slice(1).map((_, i) => `JOIN search_words w${i + 1} ON w${i + 1}.word = ? AND w${i + 1}.photo_id = w0.photo_id AND w${i + 1}.src = w0.src AND w${i + 1}.origin = w0.origin`);
-    parts.push({ sql: `SELECT w0.photo_id FROM search_words w0 ${joins.join(' ')} WHERE w0.word = ? AND w0.src ${inSrc}`, args: [...list.slice(1), list[0], ...srcs] });
+    parts.push({ sql: `SELECT w0.photo_id FROM search_words w0 ${joins.join(' ')} WHERE w0.word = ? AND w0.src ${inSrc}`, args: [...list.slice(1), list[0]] });
   }
   return parts;
 }
@@ -162,7 +170,7 @@ function wholeWords(forms, srcs) {
 function startsWith(w, srcs) {
   const list = wordsOf(w);
   if (list.length !== 1) return wholeWords([w], srcs);
-  return [{ sql: `SELECT photo_id FROM search_words WHERE word >= ? AND word < ? AND src IN (${srcs.map(() => '?').join(',')})`, args: [list[0], list[0] + TOP, ...srcs] }];
+  return [{ sql: `SELECT photo_id FROM search_words WHERE word >= ? AND word < ? AND src ${srcIn(srcs)}`, args: [list[0], list[0] + TOP] }];
 }
 
 // The family's pets first (a handful of people rows), then their photos by person, not every photo_people row.
@@ -215,18 +223,20 @@ export function buildWhere(parsed, { mode = 'all', birthdays = {}, manualOnly = 
   }
   // Each tag or word becomes one condition: the photos found by looking up its own match and its similar words
   // in the search index, together.
-  const { tag: T, caption: C, label: L } = SEARCH_SRC;
+  const { tag: T, caption: C, label: L, place: P } = SEARCH_SRC;
   const term = (t, { tagEq = false, like = false, labels = false, words: forms = null, petsToo = false }) => {
     const parts = [];
     if (tagEq) parts.push({ sql: 'SELECT photo_id FROM tags WHERE tag = ?', args: [t] });
-    if (like) parts.push(...startsWith(t, [T, C]));
+    if (like) parts.push(...startsWith(t, [T, C, P]));
     // A spotted label, singular or plural: "dogs" finds "dog", "retriever" finds "golden retriever".
     if (labels) parts.push(...wholeWords([t, wordsOf(t).map(singular).join(' ')], [L]));
-    if (forms) parts.push(...wholeWords(forms, manualOnly ? [T, C] : [T, C, L]));
+    if (forms) parts.push(...wholeWords(forms, manualOnly ? [T, C, P] : [T, C, L, P]));
     if (petsToo) parts.push({ sql: PETS_SQL, args: [] });
     if (!parts.length) return; // nothing searchable left (only punctuation)
-    where.push(`p.id IN (${parts.map((p) => p.sql).join(' UNION ')})`);
-    for (const p of parts) args.push(...p.args);
+    // The words go into the SQL as quoted text rather than bound values: D1 allows only 100 bound values in a
+    // query, and a few words with many similar words ("holiday vacation beach") went over that.
+    // Each lookup is its own IN (…) joined by OR, not one UNION: D1 allows only a few SELECTs in a compound one.
+    where.push(`(${parts.map((p) => `p.id IN (${inline(p.sql, p.args)})`).join(' OR ')})`);
   };
   // Similar words (whole words) for a tag or word, unless "Exact match only".
   const similarWords = (t) => {

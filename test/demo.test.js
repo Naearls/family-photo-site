@@ -223,8 +223,8 @@ describe('demo logins', () => {
     const made = await call('demo', 'POST', '/api/family-albums', { title: 'Beach days', photoIds: ['demo-1450353', 'real-1'] });
     expect(made.status).toBe(200);
     const albums = JSON.parse((await call('demo', 'GET', '/api/albums')).text).albums;
-    expect(albums.find((a) => a.kind === 'family')?.title).toBe('Beach days');
-    expect(familyDb.raw.prepare('SELECT COUNT(*) AS n FROM albums').get().n).toBe(0);
+    expect(albums.find((a) => a.kind === 'family' && !a.special)?.title).toBe('Beach days');
+    expect(familyDb.raw.prepare('SELECT COUNT(*) AS n FROM albums WHERE special IS NULL').get().n).toBe(0);
     expect(demoDb.raw.prepare("SELECT COUNT(*) AS n FROM album_photos WHERE photo_id = 'real-1'").get().n).toBe(0);
   });
 

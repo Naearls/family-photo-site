@@ -20,7 +20,6 @@ const CHUNK = 128 * 1024 * 1024;
 export const FETCH_BUDGET = 40;
 export const CALLBACK_PATH = '/api/admin/backup/callback';
 export const HOURLY_CRON = '23 * * * *';
-export const MONTHLY_CRON = '0 14 1 * *';
 const STALE_MS = 2 * 86400_000; // no successful run for 2 days = something is wrong
 const ALERT_EVERY_MS = 7 * 86400_000;
 

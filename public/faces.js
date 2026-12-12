@@ -144,6 +144,73 @@ export async function videoThumb(url) {
   }
 }
 
+// ---- Who is in a video ---------------------------------------------------------------
+// Videos get no face boxes: about ten frames, spread evenly through the video, are looked at, and the
+// people recognized are ticked in the "Who is in this photo?" list. Nothing from a video teaches the site
+// anyone's face.
+export const VIDEO_FACE_FRAMES = 10;
+const VIDEO_FACE_MAX = 1280;    // frames are looked at no bigger than this (long side)
+const VIDEO_FACE_MIN = 48;      // faces smaller than this (in pixels) are too blurry to guess from
+const VIDEO_SURE = 0.42;        // a face this close to someone counts even if they're in only one frame
+
+/** When to look at a video `duration` seconds long: `n` evenly spaced times (fewer for very short clips). */
+export function videoFaceTimes(duration, n = VIDEO_FACE_FRAMES) {
+  if (!(duration > 0) || !Number.isFinite(duration)) return [0];
+  const count = Math.max(1, Math.min(n, Math.ceil(duration)));
+  return Array.from({ length: count }, (_, i) => Math.round(((i + 0.5) * duration / count) * 100) / 100);
+}
+
+/**
+ * Who is in a video, from the faces found in its frames (`frames` is one list of { box, descriptor } per
+ * frame). Each frame is matched like a photo (one face per person, close calls left unnamed). Someone counts
+ * when they're recognized in two or more frames, or once very clearly, so one odd frame doesn't tick a
+ * cousin. Returns [{ person, frames, dist }], most frames first.
+ */
+export function peopleInFrames(people, frames, year = null) {
+  const seen = new Map();
+  for (const faces of frames) {
+    const usable = faces.filter((f) => f.box.width >= VIDEO_FACE_MIN && f.box.height >= VIDEO_FACE_MIN);
+    for (const m of matchFaces(people, usable.map((f) => f.descriptor), year)) {
+      if (!m) continue;
+      const s = seen.get(m.person.id) || { person: m.person, frames: 0, dist: Infinity };
+      s.frames++;
+      s.dist = Math.min(s.dist, m.dist);
+      seen.set(m.person.id, s);
+    }
+  }
+  return [...seen.values()].filter((s) => s.frames >= 2 || s.dist <= VIDEO_SURE)
+    .sort((a, b) => b.frames - a.frames || a.dist - b.dist);
+}
+
+/** Finds the faces in about ten frames of a video. Resolves to one list of faces per frame looked at. */
+export async function videoFrameFaces(url, n = VIDEO_FACE_FRAMES) {
+  if (!faceapi) return [];
+  const video = document.createElement('video');
+  video.muted = true; video.playsInline = true; video.preload = 'auto';
+  const frames = [];
+  const c = document.createElement('canvas');
+  try {
+    await new Promise((resolve, reject) => {
+      video.onloadeddata = resolve;
+      video.onerror = () => reject(new Error('This browser can’t play this video type.'));
+      video.src = url;
+    });
+    const scale = Math.min(1, VIDEO_FACE_MAX / Math.max(video.videoWidth, video.videoHeight, 1));
+    c.width = Math.round(video.videoWidth * scale); c.height = Math.round(video.videoHeight * scale);
+    for (const t of videoFaceTimes(video.duration, n)) {
+      video.currentTime = t;
+      await new Promise((r) => { video.onseeked = r; setTimeout(r, 8000); });
+      await new Promise((r) => { video.requestVideoFrameCallback?.(r); setTimeout(r, 500); }); // the new frame is drawn
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      frames.push(await detect(c));
+    }
+  } finally {
+    c.width = 0; c.height = 0;
+    video.removeAttribute('src'); video.load();
+  }
+  return frames;
+}
+
 /** A green circle with a white ✓ centred on the box's top-right corner (kept inside the photo). */
 function drawCheck(ctx, b, lw, width) {
   const r = lw * 4.5;

@@ -10,6 +10,7 @@ import { convertPhoto, isHeic } from './heic.js';
 import { openShare } from './share.js';
 import { inList, toggleInList, listItems } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
+import { setFavorite, paintFavorite } from './favorite.js';
 import { pinnedFirst, pinButton } from './pins.js';
 
 const HTML = `
@@ -38,6 +39,7 @@ const HTML = `
     <p><a id="v-download" download>Download full size</a></p>
     <div class="v-actions">
       <button type="button" id="v-heart" class="heart" aria-pressed="false"><span aria-hidden="true">♥</span> <span id="v-heart-n"></span></button>
+      <button type="button" id="v-fav" class="fav" aria-pressed="false">☆ Favorite</button>
       <button type="button" id="v-show-comments" class="soft">Comments</button>
       <button type="button" id="v-story" class="soft" title="Record the story behind this photo">🎙 Tell its story</button>
       <button type="button" id="v-fix" class="soft">Tag people &amp; edit</button>
@@ -114,7 +116,9 @@ function ensureDialog() {
   $('v-story').addEventListener('click', recordStory);
   $('v-fix').addEventListener('click', openFixer);
   $('v-list').addEventListener('click', () => { toggleInList(current()); drawListButton(); });
-  $('v-album').addEventListener('click', () => openAlbumPicker([current()]));
+  $('v-fav').addEventListener('click', toggleFavorite);
+  // Favorites is one of the albums too, so ticking it there redraws the star.
+  $('v-album').addEventListener('click', () => { const p = current(); openAlbumPicker([p], { onChange: () => { if (current() === p) paintFavorite($('v-fav'), p.favorite); } }); });
   $('v-share').addEventListener('click', () => {
     const p = current();
     openShare({ kind: 'photo', target: p.id, what: isVideo(p) ? 'video' : isPdf(p) ? 'PDF' : 'photo' });
@@ -199,6 +203,7 @@ async function go(i) {
   $('v-download').href = full(p);
   $('v-download').textContent = pdf ? 'Download the PDF' : 'Download full size';
   showHearts(p);
+  paintFavorite($('v-fav'), p.favorite);
   $('v-show-comments').textContent = p.comment_count ? `Comments (${p.comment_count})` : 'Comment';
   $('v-comments').hidden = true;
   if (p.comment_count) openComments();
@@ -212,9 +217,17 @@ async function go(i) {
 }
 
 // ---- "See more photos from this location": only when other photos were taken near this one ----
+// The place's name, when it has been looked up (src/places.js), comes first: "📍 Holiday World, Santa Claus, Indiana".
 function drawNearby(p) {
   const place = $('v-place'); place.replaceChildren();
+  if (p.place_label) {
+    const name = document.createElement('span');
+    name.className = 'v-place-name';
+    name.textContent = `📍 ${p.place_label}`;
+    place.append(name);
+  }
   if (!p.nearby) return;
+  if (p.place_label) place.append(document.createElement('br'));
   const a = document.createElement('a');
   a.href = `/?near=${encodeURIComponent(p.id)}`;
   a.textContent = `See more photos from this location (${p.nearby})`;
@@ -298,6 +311,19 @@ async function toggleHeart() {
     p.hearts = r.hearts;
   } catch { /* keep what we showed; it'll be right after a reload */ }
   if (current() === p) showHearts(p);
+}
+
+async function toggleFavorite() {
+  const p = current();
+  const on = !p.favorite;
+  try {
+    const job = setFavorite([p], on);
+    paintFavorite($('v-fav'), on);
+    await job;
+    toast(on ? 'Added to Favorites.' : 'Taken out of Favorites.');
+  } catch (err) { toast(err.message); }
+  if (current() === p) paintFavorite($('v-fav'), p.favorite);
+  document.querySelectorAll(`.tile[data-photo-id="${CSS.escape(p.id)}"]`).forEach((t) => t.classList.toggle('is-fav', !!p.favorite));
 }
 
 async function openComments() {

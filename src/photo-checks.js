@@ -6,6 +6,7 @@
 // is older than CLAIM_MINUTES (the browser was closed mid-photo) can be taken over, up to MAX_TRIES times;
 // after that the photo is left for the Review page to do the old way.
 import { NEEDS_LABELS } from './labels.js';
+import { favoriteColumn } from './family-albums.js';
 
 export const CLAIM_MINUTES = 5;
 export const MAX_TRIES = 4;
@@ -13,6 +14,7 @@ export const MAX_TRIES = 4;
 // the originals are in. Background helpers leave such photos alone for this long so it isn't done twice.
 export const HEIC_GRACE_MINUTES = 15;
 const MAX_TAGS = 30;
+const MAX_PEOPLE = 30;
 
 const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 const minutesAgo = (now, m) => iso(new Date(now.getTime() - m * 60_000));
@@ -23,11 +25,14 @@ export const PENDING_COLUMNS = `id, r2_key, thumb_key, content_type, taken_at, t
   ${NEEDS_LABELS.replaceAll('p.', 'photos.')},
   (SELECT json_group_array(tag) FROM tags WHERE photo_id = photos.id) AS tags,
   (SELECT json_group_array(person_id) FROM photo_people WHERE photo_id = photos.id) AS person_ids,
+  ${favoriteColumn('photos.id')},
   (SELECT json_object('w', c.width, 'h', c.height, 'tags', json(COALESCE(c.tags, '[]'))) FROM photo_checks c
      WHERE c.photo_id = photos.id AND c.status = 'done') AS checked,
   (SELECT json_group_array(x) FROM (
      SELECT COALESCE(person_id, suggested_id) AS x FROM photo_faces WHERE photo_id = photos.id
-     UNION ALL SELECT COALESCE(person_id, suggested_id) FROM photo_pets WHERE photo_id = photos.id) WHERE x IS NOT NULL) AS match_ids`;
+     UNION ALL SELECT COALESCE(person_id, suggested_id) FROM photo_pets WHERE photo_id = photos.id
+     UNION ALL SELECT j.value FROM photo_checks c, json_each(COALESCE(c.people, '[]')) j
+       WHERE c.photo_id = photos.id AND c.status = 'done') WHERE x IS NOT NULL) AS match_ids`;
 
 /** A row selected with PENDING_COLUMNS, with its JSON parsed. */
 export function pendingRow(r) {
@@ -36,6 +41,7 @@ export function pendingRow(r) {
     ...r,
     tags: JSON.parse(r.tags || '[]'),
     person_ids: JSON.parse(r.person_ids || '[]'),
+    favorite: !!r.favorite,
     checked,
     match_ids: checked ? [...new Set(JSON.parse(r.match_ids || '[]'))] : [],
   };
@@ -116,13 +122,22 @@ export async function saveCheck(db, photoId, body = {}, now = new Date()) {
   const width = Math.round(+body.width || 0), height = Math.round(+body.height || 0);
   if (width < 0 || height < 0 || width > 100_000 || height > 100_000) return { error: 'Bad image size' };
   const tags = [...new Set((Array.isArray(body.tags) ? body.tags : []).map((t) => String(t).trim().slice(0, 60)).filter(Boolean))].slice(0, MAX_TAGS);
-  const photo = await db.prepare('SELECT 1 FROM photos WHERE id = ?').bind(photoId).first();
+  const photo = await db.prepare('SELECT content_type FROM photos WHERE id = ?').bind(photoId).first();
   if (!photo) return { error: 'Not found', status: 404 };
-  await db.prepare(`INSERT INTO photo_checks (photo_id, status, claimed_at, tries, width, height, tags, checked_at)
-      VALUES (?, 'done', NULL, 0, ?, ?, ?, ?)
+  // Videos: the people recognized in its frames (no face boxes are kept for videos). Only face-recognition
+  // people on the family list count.
+  let people = null;
+  if (photo.content_type.startsWith('video/') && Array.isArray(body.people)) {
+    const ids = [...new Set(body.people.filter(Number.isInteger))].slice(0, MAX_PEOPLE);
+    people = ids.length ? (await db.prepare(`SELECT id FROM people WHERE pet = 0 AND no_faces = 0 AND id IN (${ids.map(() => '?').join(',')})`)
+      .bind(...ids).all()).results.map((r) => r.id) : [];
+    people = ids.filter((id) => people.includes(id)); // in the order they were sent (seen most first)
+  }
+  await db.prepare(`INSERT INTO photo_checks (photo_id, status, claimed_at, tries, width, height, tags, people, checked_at)
+      VALUES (?, 'done', NULL, 0, ?, ?, ?, ?, ?)
     ON CONFLICT(photo_id) DO UPDATE SET status = 'done', width = excluded.width, height = excluded.height,
-      tags = excluded.tags, checked_at = excluded.checked_at`)
-    .bind(photoId, width || null, height || null, JSON.stringify(tags), iso(now)).run();
+      tags = excluded.tags, people = excluded.people, checked_at = excluded.checked_at`)
+    .bind(photoId, width || null, height || null, JSON.stringify(tags), people && JSON.stringify(people), iso(now)).run();
   await db.prepare('UPDATE photos SET needs_check = 0 WHERE id = ?').bind(photoId).run();
   return { ok: true };
 }
@@ -132,7 +147,7 @@ export async function saveCheck(db, photoId, body = {}, now = new Date()) {
  * faces and pets with their face data (so names can be matched again with the latest samples).
  */
 export async function getCheck(db, photoId) {
-  const c = await db.prepare(`SELECT width, height, tags FROM photo_checks WHERE photo_id = ? AND status = 'done'`).bind(photoId).first();
+  const c = await db.prepare(`SELECT width, height, tags, people FROM photo_checks WHERE photo_id = ? AND status = 'done'`).bind(photoId).first();
   if (!c) return { error: 'Not checked yet', status: 404 };
   const rows = async (table) => (await db.prepare(`SELECT f.idx, f.box, f.descriptor, f.person_id, f.suggested_id, pe.name AS person_name
     FROM ${table} f LEFT JOIN people pe ON pe.id = f.person_id WHERE f.photo_id = ? ORDER BY f.idx`).bind(photoId).all()).results
@@ -140,7 +155,7 @@ export async function getCheck(db, photoId) {
   const faceScan = await db.prepare('SELECT 1 FROM face_scans WHERE photo_id = ?').bind(photoId).first();
   const petScan = await db.prepare('SELECT 1 FROM pet_scans WHERE photo_id = ?').bind(photoId).first();
   return {
-    width: c.width, height: c.height, tags: JSON.parse(c.tags || '[]'),
+    width: c.width, height: c.height, tags: JSON.parse(c.tags || '[]'), people: JSON.parse(c.people || '[]'),
     faces: await rows('photo_faces'), pets: await rows('photo_pets'),
     facesSaved: !!faceScan, petsSaved: !!petScan,
   };

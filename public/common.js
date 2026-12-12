@@ -2,6 +2,7 @@
 import { showHeicFallback } from './heic.js';
 import { fingerprintWhenLoaded } from './fingerprint.js';
 import { isPdf, ensurePdfThumb } from './pdf.js';
+import { usePins } from './pins.js';
 
 export { isPdf };
 
@@ -57,7 +58,8 @@ export const withAge = (person, takenAt) => {
 /** Fills in the site name, the admin link and which view tab is current. */
 let mePromise = null;
 /** Who is looking: { role: 'family' | 'admin', siteName }. Asked once per page. */
-export const whoAmI = () => (mePromise ||= api('/api/me'));
+// The admin's pinned people come with it, so they're the same on every computer (pins.js).
+export const whoAmI = () => (mePromise ||= api('/api/me').then((me) => { usePins(me); return me; }));
 
 export async function setupPage() {
   const me = await whoAmI();
@@ -122,6 +124,9 @@ export function tile(p, { label, onClick } = {}) {
     }
   }
   if (label) btn.append(Object.assign(document.createElement('span'), { className: 'names', textContent: label }));
+  // ★ in the corner: in the family's Favorites album (public/favorite.js). The viewer flips .is-fav.
+  btn.append(Object.assign(document.createElement('span'), { className: 'fav-badge', textContent: '★', title: 'Favorite' }));
+  btn.classList.toggle('is-fav', !!p.favorite);
   const h = p.hearts?.length || 0, c = p.comment_count || 0, st = p.story_count || 0;
   if (h || c || st) btn.append(Object.assign(document.createElement('span'), { className: 'social', textContent: [h && `♥ ${h}`, c && `💬 ${c}`, st && `🎙 ${st}`].filter(Boolean).join('  ') }));
   if (onClick) btn.addEventListener('click', onClick);
