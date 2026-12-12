@@ -37,6 +37,17 @@ export function loadTags() {
   return tagsPromise;
 }
 
+/**
+ * Adds tags just saved on this page to the suggestions, so a tag typed on one photo is offered on the
+ * next one without reloading the page. Changes the same list loadTags() gave out.
+ */
+export async function addKnownTags(tags) {
+  const list = await loadTags();
+  for (const t of tags.map((x) => String(x).toLowerCase().trim()).filter(Boolean)) {
+    if (!list.includes(t)) list.unshift(t);
+  }
+}
+
 /** Turns on suggestions for a tags input. Safe to call on inputs added later (e.g. one per uploaded photo). */
 export function attachTagComplete(input) {
   if (input.dataset.tagComplete) return;
@@ -47,8 +58,18 @@ export function attachTagComplete(input) {
   list.setAttribute('role', 'listbox');
   list.hidden = true;
   let items = [], active = -1;
+  // On phones the list sits in the page right under the box instead of floating over it. A floating
+  // (position: fixed) list drifts away from where taps land while the keyboard is open, so tapping a
+  // suggestion on Review did nothing.
+  const touch = window.matchMedia?.('(pointer: coarse)').matches;
+  if (touch) list.classList.add('inline');
 
   const place = () => {
+    if (touch) {
+      const spot = input.closest('label') || input;
+      if (spot.nextElementSibling !== list) spot.after(list);
+      return;
+    }
     (input.closest('dialog') || document.body).append(list);
     const r = input.getBoundingClientRect();
     Object.assign(list.style, { left: `${r.left}px`, top: `${r.bottom + 4}px`, width: `${Math.max(r.width, 180)}px` });
@@ -71,6 +92,18 @@ export function attachTagComplete(input) {
       li.addEventListener('pointerdown', (e) => e.preventDefault());
       li.addEventListener('mousedown', (e) => e.preventDefault());
       li.addEventListener('click', (e) => { e.stopPropagation(); choose(t); });
+      // Phones: pick when the finger lifts, unless it moved (scrolling). preventDefault stops the
+      // phone from also sending a click (and from taking focus off the box and closing the list first).
+      let start = null;
+      li.addEventListener('touchstart', (e) => { const p = e.touches[0]; start = { x: p.clientX, y: p.clientY }; }, { passive: true });
+      li.addEventListener('touchend', (e) => {
+        const p = e.changedTouches[0];
+        const tap = start && Math.abs(p.clientX - start.x) < 10 && Math.abs(p.clientY - start.y) < 10;
+        start = null;
+        if (!tap || !e.cancelable) return;
+        e.preventDefault(); e.stopPropagation();
+        choose(t);
+      });
       return li;
     }));
     list.hidden = !items.length;

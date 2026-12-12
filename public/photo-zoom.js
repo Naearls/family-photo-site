@@ -53,13 +53,14 @@ export function photoZoom(dlg, source, { onPrev, onNext, canPrev = () => true, c
   const navState = () => { prev.disabled = !canPrev(); next.disabled = !canNext(); };
   const copy = () => {
     if (source.hidden || !source.getAttribute('src')) { if (dlg.open) dlg.close(); return; }
-    if (img.src !== source.src) { img.src = source.src; reset(); }
+    const want = source.dataset.full || source.src;
+    if (img.src !== new URL(want, location.href).href) { img.src = want; reset(); }
     navState();
   };
 
-  const open = () => { if (source.hidden || !source.getAttribute('src')) return; img.src = source.src; reset(); navState(); dlg.showModal(); };
+  const open = () => { if (source.hidden || !source.getAttribute('src')) return; img.src = source.dataset.full || source.src; reset(); navState(); dlg.showModal(); };
   // The bigger view changed photo underneath: follow it.
-  new MutationObserver(() => { if (dlg.open) copy(); }).observe(source, { attributes: true, attributeFilter: ['src', 'hidden'] });
+  new MutationObserver(() => { if (dlg.open) copy(); }).observe(source, { attributes: true, attributeFilter: ['src', 'hidden', 'data-full'] });
   const go = (step) => { (step < 0 ? onPrev : onNext)(); if (dlg.open) copy(); };
 
   dlg.querySelector('.zoom-close').addEventListener('click', () => dlg.close());

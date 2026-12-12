@@ -12,7 +12,7 @@ import { isHeic } from './heic.js';
 import { loadPetModels, matchPets } from './pets.js';
 import { checkPhoto, loadCheck } from './photo-check.js';
 import { HELPER_LOCK, helperChannel, becomeHelper } from './photo-helper.js';
-import { loadTags } from './tag-complete.js';
+import { loadTags, addKnownTags } from './tag-complete.js';
 import { isPdf } from './pdf.js';
 import { addToList, openList } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
@@ -108,6 +108,18 @@ const normalize = (p) => ({
 const allBoxes = (it) => [...(it.faces || []), ...(it.pets || [])];
 /** Which boxes someone already said who it is (they get a ✓), in allBoxes order. */
 const markedBoxes = (it) => [...(it.faces || []).map((f, n) => !!it.taught?.[n]), ...(it.pets || []).map((f, n) => !!it.petTaught?.[n])];
+/**
+ * The picture in the bigger view: the 800px thumbnail when there is one (fast, and the same picture the grid
+ * already loaded), else the original. Full screen loads the original (data-full on #d-img).
+ */
+const bigSrc = (p) => media(p.thumb_key || p.r2_key);
+/** Shows a photo in the bigger view, keeping it (and its face boxes) hidden until it has loaded. */
+function showBig(img, url, full) {
+  if (full) img.dataset.full = full; else delete img.dataset.full;
+  if (img.src.endsWith(url)) return;
+  img.parentElement.classList.add('loading');
+  img.src = url;
+}
 const redrawBoxes = (it) => drawBoxes($('d-boxes'), it.size.w, it.size.h, allBoxes(it), it.labels, markedBoxes(it));
 
 // ---- Loading ----------------------------------------------------------------
@@ -522,6 +534,7 @@ async function bulk(action) {
         approve: action === 'approve',
         matches: action === 'approve' ? Object.fromEntries(picked.map((it) => [it.p.id, it.matches])) : undefined,
       });
+      if (!remove) addKnownTags(tags);
       const what = [...personIds.map((id) => names.get(id)), ...tags.map((t) => `#${t}`)].join(', ');
       if (action === 'approve') {
         msg.textContent = `Approved ${n}${what ? ` and added ${what}` : ''}.`;
@@ -603,27 +616,32 @@ async function openDetail(i) {
   } else if (isPdf(p)) {
     video.pause(); video.removeAttribute('src'); video.load(); $('d-vid').hidden = true; $('d-vid-cover').hidden = true;
     img.hidden = !p.thumb_key; $('d-full').hidden = !p.thumb_key;
-    if (p.thumb_key) img.src = media(p.thumb_key); else img.removeAttribute('src');
+    if (p.thumb_key) showBig(img, media(p.thumb_key)); else img.removeAttribute('src');
     status.replaceChildren('PDF. Add a caption, tags and who it’s about, then save. ',
       Object.assign(document.createElement('a'), { href: media(p.r2_key), target: '_blank', rel: 'noopener', textContent: 'Open the PDF' }));
   } else {
     video.pause(); video.removeAttribute('src'); video.load(); $('d-vid').hidden = true; $('d-vid-cover').hidden = true;
-    img.hidden = false; img.src = media(p.r2_key); $('d-full').hidden = false;
+    img.hidden = false; showBig(img, bigSrc(p), media(p.r2_key)); $('d-full').hidden = false;
     status.textContent = it.state === 'done' ? '' : 'Looking for faces…';
   }
   if (!dlg.open) dlg.showModal();
+  // Fetch the next photo's picture now, so it's ready when this one is saved.
+  const nextP = items[i + 1]?.p;
+  if (nextP && !isVideo(nextP) && !isPdf(nextP)) new Image().src = bigSrc(nextP);
 
   $('d-suggest').hidden = true;
   if (isVideo(p)) { await videoWho(it, i); return; }
   if (isPdf(p)) {
     if (!p.thumb_key) await ensureProcessed(it);
-    if (cur === i && dlg.open && p.thumb_key) { img.src = media(p.thumb_key); img.hidden = false; $('d-full').hidden = false; }
+    if (cur === i && dlg.open && p.thumb_key) { showBig(img, media(p.thumb_key)); img.hidden = false; $('d-full').hidden = false; }
     return;
   }
   await ensureProcessed(it);
   if (cur !== i || !dlg.open) return;
   renderDetailSuggest(it);
-  if (!img.src.endsWith(media(p.r2_key))) img.src = media(p.r2_key); // now the JPEG copy of an iPhone photo
+  // An iPhone photo now has a JPEG copy and a thumbnail: show those instead of the HEIC.
+  if (!img.src.endsWith(bigSrc(p)) && !img.src.endsWith(media(p.r2_key))) showBig(img, bigSrc(p), media(p.r2_key));
+  else if (img.dataset.full !== media(p.r2_key)) img.dataset.full = media(p.r2_key);
   if (it.state === 'failed') {
     status.textContent = isHeic(p)
       ? 'This iPhone (HEIC) photo couldn’t be opened here. Try this page in Safari. You can still tick names and save.'
@@ -974,6 +992,7 @@ async function saveDetail(approve = true) {
       // Only send the date if it was changed, so the camera's date stays marked as such.
       ...(dateChanged ? { takenAt: date } : {}),
     }, 'PATCH');
+    addKnownTags(tags);
     await send(`/api/admin/photos/${p.id}/people`, { personIds: ids, approve });
     rememberRecent(ids);
     if (!approve) { // still waiting for review: keep it on the page with the changes
@@ -1264,6 +1283,10 @@ function init() {
     const t = formatDuration(video.duration);
     if (t && !$('d-vid-cover').hidden) $('d-vid-len').textContent = ` · ${t}`;
   });
+  // The next photo stays hidden (face boxes too) until it has loaded, so the last photo isn't left showing.
+  const loaded = () => $('d-img').parentElement.classList.remove('loading');
+  $('d-img').addEventListener('load', loaded);
+  $('d-img').addEventListener('error', loaded);
   const zoom = photoZoom($('zoom'), $('d-img'), {
     onPrev: goPrev, onNext: () => openDetail(cur + 1),
     canPrev: () => !$('d-prev').disabled, canNext: () => !$('d-next').disabled,

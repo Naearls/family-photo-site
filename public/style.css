@@ -462,6 +462,7 @@ dialog.detail::backdrop { background: rgba(0,0,0,0.75); }
 .d-img { position: relative; max-width: 100%; max-height: 100%; }
 .d-img img { display: block; max-width: 100%; max-height: min(860px, 100vh); object-fit: contain; }
 .d-img img[hidden] + canvas { display: none; }
+.d-img.loading { visibility: hidden; } /* until the photo has loaded, so its face boxes never sit on the last one */
 .d-img canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 /* Video in the bigger view: the picture fills what's left above an always-on bar with a progress bar to drag. */
 .d-vid { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
@@ -667,6 +668,7 @@ dialog.picker .close { background: var(--chip); color: var(--text); }
 .pk-head { grid-column: 1 / -1; margin: 10px 0 2px; font-size: 0.95em; color: var(--muted); }
 .tag-suggest { position: fixed; top: auto; right: auto; z-index: 60; max-height: 40vh; overflow: auto; }
 .tag-suggest li.active { background: var(--chip); }
+.tag-suggest.inline { position: static; width: auto !important; max-height: none; margin: 4px 0 0; box-shadow: none; }
 
 /* Dates: "needs a date" on the review and upload pages */
 .bulk-date { flex-wrap: wrap; gap: 6px 8px; margin: 6px 0; }

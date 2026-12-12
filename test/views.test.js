@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { layout, groupTitle } from '../public/app.js';
-import { periodOf, periodsBetween, periodRange, autoPick } from '../public/growing-up.js';
+import { periodOf, periodsBetween, periodRange, autoPick, closeBy, daysOutside, offLabel } from '../public/growing-up.js';
 
 const photo = (id, taken_at, extra = {}) => ({ id, taken_at, content_type: 'image/jpeg', caption: null, sent_by: 'Grandma', batch_id: null, ...extra });
 
@@ -54,6 +54,26 @@ describe('growing-up periods', () => {
       { id: 'solo', taken_at: '2024-05-01T00:00:00', people_count: 1, content_type: 'image/jpeg' },
     ];
     expect(autoPick(list).id).toBe('solo');
+  });
+
+  it('borrows the closest photo for a spot with none of its own', () => {
+    const p = (id, taken_at, people_count = 1) => ({ id, taken_at, people_count, content_type: 'image/jpeg' });
+    const photos = [
+      p('far', '2023-09-01T10:00:00'),       // 6 months before age 3: too far
+      p('week', '2024-03-07T10:00:00', 2),    // a week before the 3rd birthday
+      p('day', '2024-03-13T10:00:00', 4),     // the day before
+      p('after', '2025-04-20T10:00:00'),      // a month after age 3 ends
+    ];
+    expect(closeBy('age-3', 'age', '2021-03-14', photos).map((x) => x.id)).toEqual(['day', 'week', 'after']);
+    expect(closeBy('age-3', 'age', '2021-03-14', photos, new Set(['day']))[0]).toMatchObject({ id: 'week', off: -7 });
+    expect(closeBy('2024-06', 'month', null, [p('a', '2024-05-20T00:00:00'), p('b', '2024-07-20T00:00:00')]).map((x) => x.id)).toEqual(['a']);
+    expect(daysOutside('2024-06-10T08:00:00', { from: '2024-06-01', to: '2024-06-30' })).toBe(0);
+  });
+
+  it('says how far off a borrowed photo is', () => {
+    expect(offLabel(-1)).toBe('1 day before');
+    expect(offLabel(20)).toBe('3 weeks after');
+    expect(offLabel(-75)).toBe('2 months before');
   });
 });
 

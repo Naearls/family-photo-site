@@ -1,6 +1,7 @@
 // Growing up (a view on the timeline page): one photo of a child for each month, year, or year of
 // age, side by side. The site picks a photo where they're on their own when it can; anyone can choose
-// a different one.
+// a different one. A spot with no photos of its own borrows the closest photo from just before or after
+// it (up to CLOSE_BY_DAYS away), so a child photographed a week before their birthday isn't "missing".
 import { $, MONTHS, SHORT_MONTH, ageAt, api, asDate, noPicture, pad, tile } from './common.js';
 import { showPhotos } from './viewer.js';
 import { closeOnBackdrop } from './dialog-close.js';
@@ -71,6 +72,37 @@ function labels(period) {
   return { main: `${MONTHS[+period.slice(5) - 1].slice(0, 3)} ${period.slice(0, 4)}`, sub: bd ? ageAt(bd, mid) || '' : '' };
 }
 
+/** How far outside a spot (in days) the site will look for a photo when the spot has none of its own. */
+export const CLOSE_BY_DAYS = { age: 92, year: 92, month: 14 };
+
+const dayNum = (date) => Math.round(Date.parse(`${date.slice(0, 10)}T00:00:00Z`) / 86400000);
+
+/** Days a photo falls outside a period's range: negative before it, positive after, 0 inside. */
+export function daysOutside(takenAt, range) {
+  const d = dayNum(takenAt), from = dayNum(range.from), to = dayNum(range.to);
+  return d < from ? d - from : d > to ? d - to : 0;
+}
+
+/**
+ * Photos close to (but outside) a period, closest first, for a spot with none of its own.
+ * `skip` holds photos already shown in their own spot, so the same picture isn't shown twice.
+ */
+export function closeBy(period, step, birthday, photos, skip = new Set()) {
+  const range = periodRange(period, birthday), max = CLOSE_BY_DAYS[step];
+  return photos
+    .map((p) => ({ p, off: daysOutside(p.taken_at, range) }))
+    .filter(({ p, off }) => off !== 0 && Math.abs(off) <= max && !skip.has(p.id))
+    .sort((a, b) => (Math.abs(a.off) - Math.abs(b.off)) || (a.p.people_count - b.p.people_count) || (noPicture(a.p) - noPicture(b.p)))
+    .map(({ p, off }) => ({ ...p, off }));
+}
+
+/** "3 weeks before", "2 days after", "1 month before" for a borrowed photo. */
+export function offLabel(off) {
+  const n = Math.abs(off), side = off < 0 ? 'before' : 'after';
+  const [k, unit] = n < 14 ? [n, 'day'] : n < 60 ? [Math.round(n / 7), 'week'] : [Math.round(n / 30.4), 'month'];
+  return `${k} ${unit}${k === 1 ? '' : 's'} ${side}`;
+}
+
 /** The photo the site shows for a period when nobody chose one: someone on their own if possible. */
 export function autoPick(list) {
   return [...list].sort((a, b) => (a.people_count - b.people_count) || (noPicture(a) - noPicture(b)) || a.taken_at.localeCompare(b.taken_at))[0];
@@ -133,29 +165,44 @@ function draw() {
     ? `No photos of ${person.name} yet.`
     : `${person.name}, ${photos.length} photo${photos.length === 1 ? '' : 's'}. Tap any one to choose a different photo for that spot.${person.birthday ? '' : ' Add a birthday on the admin page to see each year of age.'}`;
   if (!keys.length) return;
-  for (const period of periodsBetween(keys[0], keys.at(-1), step)) {
+  const periods = periodsBetween(keys[0], keys.at(-1), step);
+  // Spots with photos of their own first, so a spot that borrows doesn't repeat a picture shown elsewhere.
+  const shown = new Map();
+  for (const period of periods) {
+    const list = byPeriod.get(period) || [];
+    if (list.length) shown.set(period, list.find((p) => p.id === picks[period]) || autoPick(list));
+  }
+  const usedIds = new Set([...shown.values()].map((p) => p.id));
+  for (const period of periods) {
     const list = byPeriod.get(period) || [];
     const { main, sub } = labels(period);
     const card = document.createElement('figure');
     card.className = 'grow-card';
-    const chosen = list.find((p) => p.id === picks[period]) || (list.length ? autoPick(list) : null);
+    let chosen = shown.get(period), near = [];
+    if (!chosen) {
+      near = closeBy(period, step, person.birthday, photos, usedIds);
+      chosen = near.find((p) => p.id === picks[period]) || near[0] || null;
+      if (chosen) usedIds.add(chosen.id);
+    }
+    const choices = list.length ? list : near;
     if (chosen) {
-      card.append(tile(chosen, { onClick: () => openChooser(period, list) }));
+      card.append(tile(chosen, { onClick: () => openChooser(period, choices, !list.length) }));
     } else {
       card.append(Object.assign(document.createElement('div'), { className: 'tile none', textContent: 'No photo' }));
     }
     const cap = document.createElement('figcaption');
     cap.append(Object.assign(document.createElement('strong'), { textContent: main }));
     if (sub) cap.append(Object.assign(document.createElement('span'), { textContent: sub }));
+    if (chosen && !list.length) cap.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: `Closest photo, ${offLabel(chosen.off)}` }));
     if (list.length > 1) cap.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: `${list.length} photos` }));
     card.append(cap);
     grow.append(card);
   }
 }
 
-function openChooser(period, list) {
+function openChooser(period, list, borrowed = false) {
   const { main } = labels(period);
-  $('choose-title').textContent = `${person.name.split(' ')[0]}: ${main}`;
+  $('choose-title').textContent = `${person.name.split(' ')[0]}: ${main}${borrowed ? ' (closest photos, none from this time)' : ''}`;
   const grid = $('choose-grid');
   grid.replaceChildren();
   const current = picks[period];
@@ -178,6 +225,11 @@ function openChooser(period, list) {
   };
   $('choose-view').onclick = async () => {
     const r = periodRange(period, person.birthday);
+    if (borrowed) { // no photos of its own: show the close-by ones instead
+      const days = CLOSE_BY_DAYS[step] * 86400000;
+      r.from = new Date(Date.parse(`${r.from}T00:00:00Z`) - days).toISOString().slice(0, 10);
+      r.to = new Date(Date.parse(`${r.to}T00:00:00Z`) + days).toISOString().slice(0, 10);
+    }
     const full = [];
     let offset = 0;
     while (offset !== null) {
