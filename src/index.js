@@ -40,12 +40,15 @@ import { queueLink, listJobs, stopJob, runLinkQueue, anyQueued, LINK_CRON } from
 import { cachedRead, allTags } from './read-cache.js';
 import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
 import { mediaKindParam, mediaKindSql, mediaKindsPresent } from './media-kind.js';
+import { manifest, makePhoneKey, listPhoneKeys, stopPhoneKey, findPhoneKey, batchFor, notePhoneUpload, readSentFile } from './phone-app.js';
 
 // Sent on every response so nothing is indexed, archived, or shown in image search.
 const NO_INDEX = 'noindex, nofollow, noarchive, nosnippet, noimageindex';
 const ROBOTS_TXT = 'User-agent: *\nDisallow: /\n';
 // Pages and files reachable without logging in.
-const PUBLIC_PATHS = new Set(['/login', '/login.html', '/style.css', '/robots.txt', '/favicon.svg']);
+// The app icons too: phones fetch them without the login cookie when adding the site to the home screen.
+const PUBLIC_PATHS = new Set(['/login', '/login.html', '/style.css', '/robots.txt', '/favicon.svg',
+  '/app-icon-192.png', '/app-icon-512.png', '/app-icon-maskable.png', '/apple-touch-icon.png']);
 const MAX_THUMB_BYTES = 2_000_000;
 // Admin-only pages and the asset each one is served from.
 const ADMIN_PAGES = new Map([
@@ -253,6 +256,17 @@ async function handle(request, env, ctx = null) {
   if (PUBLIC_PATHS.has(path)) {
     return env.ASSETS.fetch(request);
   }
+  // The phone app (src/phone-app.js). The manifest names the site and its icons, nothing more, and
+  // phones read it without the login cookie.
+  if (path === '/manifest.webmanifest') {
+    return new Response(JSON.stringify(manifest(env)), { headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' } });
+  }
+  // Android sharing normally never reaches here: the app's service worker (public/sw.js) takes the files.
+  // When it hasn't started yet, say so on the Upload page instead of losing the share silently.
+  if (path === '/share-target') return Response.redirect(new URL('/upload?shared=none', url).toString(), 303);
+  // The iPhone share button (Apple Shortcut): adds one photo with a person's own upload link, no password.
+  const phoneUp = path.match(/^\/api\/phone-upload\/([^/]+)$/);
+  if (phoneUp) return phoneUpload(request, env, phoneUp[1]);
 
   let role = await sessionRole(request, env);
   // Demo logins can use every tool, admin ones too, but only inside the demo. A demo cookie
@@ -261,7 +275,8 @@ async function handle(request, env, ctx = null) {
   else if (env.DEMO) role = null;
   if (!role) {
     if (path.startsWith('/api/') || path.startsWith('/media/')) return json({ error: 'Please log in' }, 401);
-    return Response.redirect(new URL('/login', url).toString(), 303);
+    // Photos shared to the phone app before logging in wait on the Upload page; come back there after.
+    return Response.redirect(new URL(path === '/upload' ? '/login?next=upload' : '/login', url).toString(), 303);
   }
 
   if (path.startsWith('/media/')) return media(path.slice('/media/'.length), env, request);
@@ -343,6 +358,10 @@ async function handle(request, env, ctx = null) {
     const r = await editPhoto(env.DB, m0[1], { personIds: body.personIds, tags: body.tags });
     if (r.error) return json({ error: r.error }, r.status || 400);
     return json({ ok: true, photo: await viewerPhoto(env.DB, m0[1]) });
+  }
+  if (path === '/api/phone-keys' || path.startsWith('/api/phone-keys/')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    return phoneKeyRoutes(request, url, env, path);
   }
   if (path.startsWith('/api/upload')) {
     if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
@@ -429,7 +448,7 @@ async function login(request, env) {
     await new Promise((r) => setTimeout(r, 1000)); // slow down password guessing
     return Response.redirect(new URL('/login?wrong=1', request.url).toString(), 303);
   }
-  const next = role === 'admin' && form.get('admin') ? '/admin' : '/';
+  const next = role === 'admin' && form.get('admin') ? '/admin' : form.get('next') === 'upload' ? '/upload' : '/';
   const headers = new Headers({ Location: next });
   headers.append('Set-Cookie', await makeSessionCookie(env, role));
   headers.append('Set-Cookie', modeCookie(role));
@@ -1036,7 +1055,9 @@ async function upload(request, url, env, role = 'family', ctx = null) {
       await store.mergeInto(results[0].id, m.tags, m.personIds, m.caption);
     }
     // "mine": already saved from this same upload batch, e.g. it finished just before the page was refreshed.
-    return json({ existing: results.map((r) => r.hash), mine: results.filter((r) => batchId && r.batch_id === batchId).map((r) => r.hash) });
+    // "ids": which photo each one is, so photos shared from a phone can be sent on to someone (public/upload.js).
+    return json({ existing: results.map((r) => r.hash), mine: results.filter((r) => batchId && r.batch_id === batchId).map((r) => r.hash),
+      ids: Object.fromEntries(results.map((r) => [r.hash, r.id])) });
   }
 
   // One file up to ~95 MB, sent as the request body.
@@ -1123,6 +1144,46 @@ async function sameBatch(env, id, batchId) {
 /** Storage no longer knows this multipart upload (finished already, cancelled, or expired). */
 function uploadGone(err) {
   return /NoSuchUpload|does not exist|not found|10024/i.test(String(err?.message || err));
+}
+
+/** Upload links for the iPhone share button: make one, list them, turn one off (public/phone.js). */
+async function phoneKeyRoutes(request, url, env, path) {
+  if (env.DEMO) return json({ error: 'Upload links are turned off in the demo.' }, 403);
+  if (path === '/api/phone-keys' && request.method === 'GET') return json({ keys: await listPhoneKeys(env.DB) });
+  if (path === '/api/phone-keys' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const r = await makePhoneKey(env.DB, body.name, url.origin);
+    return json(r, r.error ? 400 : 200);
+  }
+  const m = path.match(/^\/api\/phone-keys\/([\w-]{36})$/);
+  if (m && request.method === 'DELETE') {
+    await stopPhoneKey(env.DB, m[1]);
+    return json({ ok: true });
+  }
+  return json({ error: 'Not found' }, 404);
+}
+
+/** One file from the iPhone share button. Answers with a short message the Shortcut can show. */
+async function phoneUpload(request, env, key) {
+  if (request.method !== 'POST') return json({ error: 'Send photos here with the Add to Family Photos shortcut.' }, 405);
+  const owner = await findPhoneKey(env.DB, key);
+  if (!owner) {
+    await new Promise((r) => setTimeout(r, 1000)); // slow down guessing
+    return json({ error: 'This upload link doesn’t work any more. Make a new one on the site’s Phone app page.' }, 403);
+  }
+  const file = await readSentFile(request).catch(() => null);
+  if (!file || !file.bytes.byteLength) return json({ error: 'Nothing was sent.' }, 400);
+  const type = mediaType(file.type, file.filename);
+  if (!type) return json({ error: 'Only photos, videos and PDFs can be added.' }, 400);
+  const batchId = batchFor(owner);
+  const lm = Number(file.lastModified);
+  const r = await saveMedia(d1Store(env), {
+    bytes: file.bytes, contentType: type, filename: file.filename.slice(0, 200), sender: owner.name, batchId,
+    fallbackDate: Number.isFinite(lm) && lm > 0 ? new Date(lm) : null, fallbackSource: 'file',
+  });
+  await notePhoneUpload(env.DB, owner, batchId, !r.duplicateOf);
+  if (r.duplicateOf) return json({ ok: true, duplicate: true, message: 'Already on the site' });
+  return json({ ok: true, id: r.row.id, message: 'Added to the family photos' });
 }
 
 function json(data, status = 200) {

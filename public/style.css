@@ -969,3 +969,29 @@ body.has-bulk .list-pill { display: none; }
 .d-quick button { font-size: 0.9em; padding: 0.4em 0.9em; }
 .d-quick .fav { background: var(--chip); color: inherit; }
 .d-quick .fav[aria-pressed="true"] { background: #f4b400; color: #2a2014; }
+
+/* Phone app page (public/phone.html) and photos shared to the app (Upload page). */
+.phone-main { max-width: 640px; margin: 0 auto; padding: 1rem; }
+.phone-main h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
+.phone-main ol { padding-left: 1.4rem; line-height: 1.6; }
+.phone-main li { margin-bottom: .5rem; }
+.phone-tabs { display: flex; gap: .5rem; margin: 1rem 0; }
+.phone-tabs button { background: transparent; color: inherit; border: 1px solid var(--accent); }
+.phone-tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-text); }
+.key-form, .key-made { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+.key-form input { flex: 1 1 12rem; }
+.key-made input { flex: 1 1 100%; font-size: .85rem; }
+.key-made p { flex-basis: 100%; margin: 0; }
+.phone-keys ul { list-style: none; padding: 0; }
+.phone-keys li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .4rem 0; border-bottom: 1px solid var(--line); }
+.glyph { font-weight: bold; }
+.shared-note { background: var(--chip); border: 1px solid var(--accent); border-radius: 8px; padding: .75rem 1rem; font-weight: 600; }
+.in-app .phone-link { display: none; }
+.send-on { background: var(--chip); border: 1px solid var(--accent); border-radius: 10px; padding: .75rem 1rem; }
+.send-on p { margin: .25rem 0; }
+.send-on-buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+.share-choice { display: grid; gap: .75rem; justify-items: start; }
+.share-choice .big { font-size: 1.15rem; padding: .8em 1.4em; }
+.choice-add { display: flex; align-items: center; gap: .5rem; font-weight: 600; }
+.choice-add input { width: 1.4rem; height: 1.4rem; }
+.choice-status { font-weight: 600; margin: 0; }

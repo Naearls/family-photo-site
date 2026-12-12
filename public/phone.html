@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Phone app · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Photos">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="phone-page">
+  <header class="top">
+    <h1>📱 Phone app</h1>
+    <nav><a href="/">Back to photos</a></nav>
+  </header>
+
+  <main class="phone-main">
+    <p class="lead">Put the photos on your phone’s home screen like an app, and send photos to the site right from your phone’s Share button.</p>
+
+    <div class="phone-tabs" role="tablist">
+      <button type="button" role="tab" id="tab-iphone" aria-controls="iphone">iPhone / iPad</button>
+      <button type="button" role="tab" id="tab-android" aria-controls="android">Android</button>
+    </div>
+
+    <p id="computer-note" class="muted" hidden>You’re on a computer. Open this page on your phone: go to <strong class="site-address"></strong> and tap <em>📱 Phone app</em>.</p>
+    <p id="in-app-note" class="done" hidden>✓ You’re using the app.</p>
+
+    <section id="iphone" class="phone-steps" role="tabpanel" hidden>
+      <h2>1. Put it on your home screen</h2>
+      <ol>
+        <li>Open this site in <strong>Safari</strong>.</li>
+        <li>Tap the <strong>Share</strong> button <span class="glyph" aria-hidden="true">⬆︎</span> (a square with an arrow, at the bottom of the screen, or behind <strong>•••</strong>).</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+        <li>Open the new icon and type the family password once. It stays logged in.</li>
+      </ol>
+
+      <h2>2. Add “Add to Family Photos” to your Share button</h2>
+      <p class="muted">iPhones don’t let websites into the Share button, so a free Apple Shortcut does it. Set it up once:</p>
+      <ol>
+        <li>Make your own upload link:
+          <form id="key-form" class="key-form">
+            <input id="key-name" placeholder="Your name, e.g. Grandma" autocomplete="name" aria-label="Your name">
+            <button type="submit">Make my upload link</button>
+          </form>
+          <div id="key-made" class="key-made" hidden>
+            <input id="key-link" readonly aria-label="Your upload link">
+            <button type="button" id="key-copy">Copy</button>
+            <p class="muted small-text">Anyone with this link can <em>add</em> photos to the site (not see them), so keep it to yourself.</p>
+          </div>
+        </li>
+        <li id="shortcut-step">Tap <a id="shortcut-link" class="button small" href="#">Get the shortcut</a>, then <strong>Add Shortcut</strong>. When it asks, paste your upload link.</li>
+        <li>In <strong>Photos</strong>, pick photos or videos, tap <strong>Share</strong>, and choose <strong>Add to Family Photos</strong>. It asks whether to send them to someone too, and adds them to the site. (If you don’t see it, scroll to the bottom of the Share list and tap <strong>Edit Actions</strong> to add it.)</li>
+      </ol>
+      <p class="muted small-text">Shared photos land on the site straight away and show up in Review for names and captions. Videos over about 100 MB are too big for the share button: use Upload on the site instead.</p>
+    </section>
+
+    <section id="android" class="phone-steps" role="tabpanel" hidden>
+      <h2>1. Put it on your home screen</h2>
+      <p id="install-ready" hidden><button type="button" id="install">Install the app</button></p>
+      <ol id="install-steps">
+        <li>Open this site in <strong>Chrome</strong>.</li>
+        <li>Tap the <strong>⋮</strong> menu at the top right.</li>
+        <li>Tap <strong>Add to Home screen</strong> (or <strong>Install app</strong>), then <strong>Install</strong>.</li>
+        <li>Open the new icon and type the family password once. It stays logged in.</li>
+      </ol>
+
+      <h2>2. Share photos to the site</h2>
+      <p>In <strong>Google Photos</strong> or your <strong>Gallery</strong>, pick photos or videos, tap <strong>Share</strong>, and choose <strong class="site-name">Family Photos</strong>. Then tap <strong>Send to someone</strong> to text or email them, with <strong>Also add to the family photo site</strong> ticked, or just add them.</p>
+      <p class="muted small-text">The site shows up in the Share list once it’s installed and opened once.</p>
+    </section>
+
+    <section id="keys" class="phone-keys" hidden>
+      <h2>Upload links</h2>
+      <p class="muted small-text">Made for iPhone share buttons. Turn one off if a phone is lost or the link was sent to the wrong person.</p>
+      <ul id="key-list"></ul>
+    </section>
+  </main>
+  <script src="/phone-app.js" type="module"></script>
+  <script src="/phone.js" type="module"></script>
+</body>
+</html>

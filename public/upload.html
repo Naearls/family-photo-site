@@ -6,6 +6,12 @@
   <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
   <title>Upload · Family Photos</title>
   <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Photos">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="upload-page">
@@ -15,6 +21,23 @@
   </header>
 
   <main class="upload-main">
+    <p id="shared-note" class="shared-note" role="status" hidden></p>
+    <div id="share-choice" class="send-on share-choice" hidden>
+      <p><strong id="share-choice-text">You shared a photo</strong></p>
+      <button type="button" id="choice-send" class="big">📤 Send to someone</button>
+      <label class="choice-add"><input type="checkbox" id="choice-add" checked> Also add to the family photo site</label>
+      <button type="button" id="choice-done" class="secondary">Just add it</button>
+      <p id="choice-status" class="choice-status" role="status" hidden></p>
+    </div>
+    <div id="send-on" class="send-on" hidden role="status">
+      <p><strong id="send-on-text">✓ They’re on the site.</strong></p>
+      <p class="muted small-text">Send to someone too? They get a link to see and save them, no password needed. It works for 30 days.</p>
+      <div class="send-on-buttons">
+        <button type="button" id="send-on-go">📤 Send to someone</button>
+        <a id="send-on-review" class="button secondary" href="/review">Add names and captions</a>
+      </div>
+      <p id="send-on-status" class="muted small-text" hidden></p>
+    </div>
     <label class="field">Your name
       <input id="uploader" placeholder="e.g. Grandma" autocomplete="name">
     </label>
@@ -92,5 +115,6 @@
   </template>
   <script src="/upload.js" type="module"></script>
   <script src="/link-import.js" type="module"></script>
+  <script src="/phone-app.js" type="module"></script>
 </body>
 </html>

@@ -294,6 +294,8 @@ async function loop() {
       try {
         const r = await uploadOne(item);
         item.state = r.state;
+        // Which photo on the site this file is, new or already there (for sending them on, public/upload.js).
+        if (r.siteId || r.id) item.siteId = r.siteId || r.id;
         if (r.state === 'done' && r.id) { item.photoId = r.id; item.needsDate = !!r.needsDate; item.needsCopy = r.needsCopy; wakeHelpers(); }
         item.sent = item.size;
         item.multipart = null;
@@ -428,13 +430,13 @@ async function uploadOne(item) {
   }
   if (item.hash && !item.multipart) {
     const r = await withRetry(item, () => post('/api/upload/check', { hashes: [item.hash], batchId: up.batchId, meta: metaFor(item) }));
-    if (r.mine?.includes(item.hash)) return { state: 'done' };
-    if (r.existing?.includes(item.hash)) return { state: 'dup' };
+    if (r.mine?.includes(item.hash)) return { state: 'done', siteId: r.ids?.[item.hash] };
+    if (r.existing?.includes(item.hash)) return { state: 'dup', siteId: r.ids?.[item.hash] };
   }
   const r = item.size > CFG.chunkOver || item.multipart ? await uploadLarge(item, file) : await uploadSingle(item, file);
   // iPhone (HEIC) photo: it needs a JPEG copy for other browsers (see makeCopies).
   const needsCopy = !!(r.id && !r.duplicate && isHeic({ type: item.type, name: item.name }));
-  return { state: r.duplicate && !r.mine ? 'dup' : 'done', id: r.duplicate ? null : r.id, needsDate: r.needsDate, needsCopy };
+  return { state: r.duplicate && !r.mine ? 'dup' : 'done', id: r.duplicate ? null : r.id, siteId: r.id, needsDate: r.needsDate, needsCopy };
 }
 
 function uploadSingle(item, file) {

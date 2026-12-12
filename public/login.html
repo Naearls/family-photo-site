@@ -6,6 +6,12 @@
   <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
   <title>Family Photos</title>
   <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Photos">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="login-page">
@@ -16,6 +22,7 @@
     <label for="password" class="sr-only">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Password" required autofocus>
     <input type="hidden" name="admin" id="admin" value="">
+    <input type="hidden" name="next" id="next" value="">
     <button type="submit">Come on in</button>
     <p class="error" id="wrong" hidden>That password didn’t work. Please try again.</p>
     <p class="error" id="setup" hidden>The site’s passwords aren’t set up yet. Add FAMILY_PASSWORD and ADMIN_PASSWORD as secrets under the Worker’s Settings → Variables and Secrets.</p>
@@ -24,10 +31,16 @@
     const q = new URLSearchParams(location.search);
     if (q.has('wrong')) document.getElementById('wrong').hidden = false;
     if (q.has('setup')) document.getElementById('setup').hidden = false;
+    // Photos shared to the phone app before logging in are waiting on the Upload page.
+    if (q.get('next') === 'upload') {
+      document.getElementById('next').value = 'upload';
+      document.getElementById('hint').textContent = 'Enter the family password, and your photos will be ready to upload.';
+    }
     if (q.has('admin')) {
       document.getElementById('admin').value = '1';
       document.getElementById('hint').textContent = 'Enter the admin password to manage faces and senders.';
     }
   </script>
+  <script src="/phone-app.js" type="module"></script>
 </body>
 </html>

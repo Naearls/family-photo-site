@@ -47,6 +47,7 @@ migrations/0038_link_queue.sql
 migrations/0039_favorites.sql
 migrations/0040_video_people.sql
 migrations/0041_photo_places.sql
+migrations/0042_phone_keys.sql
 package-lock.json
 package.json
 public/_headers
@@ -55,7 +56,11 @@ public/admin.js
 public/album-picker.js
 public/albums.html
 public/albums.js
+public/app-icon-192.png
+public/app-icon-512.png
+public/app-icon-maskable.png
 public/app.js
+public/apple-touch-icon.png
 public/autotag.js
 public/backup-admin.js
 public/book.html
@@ -91,6 +96,10 @@ public/pdf.js
 public/people.html
 public/people.js
 public/pets.js
+public/phone-app.js
+public/phone-inbox.js
+public/phone.html
+public/phone.js
 public/photo-check.js
 public/photo-helper.js
 public/photo-zoom.js
@@ -110,6 +119,7 @@ public/slideshow.html
 public/slideshow.js
 public/stories.js
 public/style.css
+public/sw.js
 public/tag-chips.js
 public/tag-complete.js
 public/trash.html
@@ -157,6 +167,7 @@ src/media-kind.js
 src/near-dupes.js
 src/nearby.js
 src/passwords.js
+src/phone-app.js
 src/photo-checks.js
 src/photo-edit.js
 src/photo-faces.js
@@ -210,6 +221,7 @@ test/near-dupes.test.js
 test/nearby.test.js
 test/one-face-each.test.js
 test/passwords.test.js
+test/phone-app.test.js
 test/photo-checks.test.js
 test/photo-edit.test.js
 test/photo-faces.test.js

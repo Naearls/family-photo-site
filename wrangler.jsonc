@@ -23,9 +23,9 @@
       "!/demo-banner.js", "!/dialog-close.js", "!/face-pick.js", "!/face-years.js", "!/faces.js",
       "!/fingerprint.js", "!/favorite.js", "!/fixes.js", "!/growing-up.js", "!/heic.js", "!/label-names.js",
       "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/link-queue.js", "!/map.js", "!/pdf.js", "!/people.js",
-      "!/pets.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recap.js", "!/review.js",
+      "!/pets.js", "!/phone-app.js", "!/phone-inbox.js", "!/phone.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recap.js", "!/review.js",
       "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js",
-      "!/stories.js", "!/style.css", "!/tag-chips.js", "!/tag-complete.js", "!/trash.js",
+      "!/stories.js", "!/style.css", "!/sw.js", "!/tag-chips.js", "!/tag-complete.js", "!/trash.js",
       "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js", "!/video-seek.js", "!/photo-zoom.js",
       "!/viewer.js", "!/weekly.js", "!/favicon.svg", "!/vendor/*"
     ]

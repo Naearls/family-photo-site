@@ -7,10 +7,13 @@ import { showThumb } from './upload-thumbs.js';
 import * as engine from './upload-engine.js';
 import { startHelper } from './photo-helper.js';
 import { openShareUpload } from './share-upload.js';
+import { takeShared } from './phone-inbox.js';
 
 const { up, events } = engine;
 const $ = (id) => document.getElementById(id);
 const rows = new Map(); // item id -> row element
+let fromShare = false; // after uploading, offer a link to send them on (when the phone couldn't send the files themselves)
+let sendLink = null;   // the link to send them on with, made once they're all in
 
 async function init() {
   $('uploader').value = engine.getUploader();
@@ -48,6 +51,79 @@ async function init() {
 
   // Uploads someone started (here or on another page) that were interrupted carry on by themselves.
   engine.resumeWanted();
+  await receiveShared();
+}
+
+// Photos shared to the phone app from another app (Android's Share menu, public/sw.js). The first
+// thing asked: send them to someone (the phone's own Share list, with the photos themselves), with a
+// tick box, on by default, to add them to the site at the same time.
+async function receiveShared() {
+  const q = new URLSearchParams(location.search);
+  const how = q.get('shared');
+  if (how) history.replaceState(null, '', '/upload');
+  const note = $('shared-note');
+  if (how === 'none' || how === 'empty') {
+    note.textContent = how === 'none'
+      ? 'Those photos didn’t come through. Open the app from its icon once, then share them again.'
+      : 'Nothing came through with that share. Please try sharing it again.';
+    note.hidden = false;
+  }
+  const files = await takeShared();
+  if (!files.length) return;
+  const n = files.length;
+  const vids = files.every((f) => (f.type || '').startsWith('video/'));
+  const thing = vids ? (n === 1 ? 'video' : 'videos') : (n === 1 ? 'photo' : 'photos');
+  $('share-choice-text').textContent = n === 1 ? `You shared a ${thing}` : `You shared ${n} ${thing}`;
+  $('choice-done').textContent = n === 1 ? 'Just add it' : 'Just add them';
+  $('share-choice').hidden = false;
+  $('choice-add').addEventListener('change', () => { $('choice-done').hidden = !$('choice-add').checked; });
+  $('choice-send').addEventListener('click', () => sendShared(files));
+  $('choice-done').addEventListener('click', () => addShared(files));
+}
+
+function choiceStatus(text) {
+  $('choice-status').textContent = text;
+  $('choice-status').hidden = !text;
+}
+
+/** "Send to someone": the phone's Share list with the files themselves, then onto the site if ticked. */
+async function sendShared(files) {
+  const adding = $('choice-add').checked;
+  // Ask for the name first, so the person isn't sent back here after choosing who to send to.
+  if (adding && !needName()) return;
+  if (navigator.canShare?.({ files })) {
+    try {
+      await navigator.share({ files });
+    } catch (err) {
+      if (err?.name === 'AbortError') return; // closed the Share list: still deciding
+      console.warn('Sending the files failed', err);
+      if (adding) { fromShare = true; addShared(files, 'Couldn’t send them from here. They’re going on the site, then you can send a link.'); }
+      else choiceStatus('Couldn’t send them from here. Tick “Also add to the family photo site” to send a link instead.');
+      return;
+    }
+    if (adding) addShared(files, 'Sent ✓ Now adding to the site…');
+    else { choiceStatus('Sent ✓'); $('choice-send').textContent = '📤 Send to someone else'; }
+    return;
+  }
+  // This phone can't hand files to other apps (or they're too big): send a link once they're on the site.
+  if (adding) { fromShare = true; addShared(files, 'Adding to the site first, then you can send a link…'); }
+  else choiceStatus('This phone can’t send them straight from here. Tick “Also add to the family photo site” to send a link instead.');
+}
+
+function needName() {
+  if ($('uploader').value.trim()) return true;
+  choiceStatus('Type your name in the box below first, so the family knows who added them.');
+  $('uploader').focus();
+  return false;
+}
+
+function addShared(files, message = 'Adding to the site…') {
+  if (!needName()) return;
+  $('share-choice').hidden = true;
+  addFiles(files);
+  $('shared-note').textContent = message;
+  $('shared-note').hidden = false;
+  start((i) => i.state === 'ready');
 }
 
 function start(pick) {
@@ -158,6 +234,11 @@ function onFinished(e) {
   const failed = up.items.filter((i) => i.state === 'failed').length;
   if (failed) showSavedBanner('The connection kept dropping. ');
   if (up.items.length && up.items.every((i) => FINISHED.has(i.state))) {
+    // Shared from the phone: offer to send them on to someone as well, instead of moving on by itself.
+    if (fromShare && up.items.some((i) => i.siteId)) {
+      offerSendOn();
+      return;
+    }
     // New photos went in: go straight to Review to say who is in them and add captions and tags.
     if (up.items.some((i) => i.state === 'done')) {
       $('done-review').hidden = false;
@@ -166,6 +247,47 @@ function onFinished(e) {
       $('done').hidden = false;
     }
   }
+}
+
+// ---- Sending shared photos on to someone ---------------------------------------------
+
+// The link is made as soon as the photos are in, so pressing the button can open the phone's own
+// Share list (Messages, WhatsApp, email...) straight away: phones only allow that right after a tap.
+async function offerSendOn() {
+  const ids = [...new Set(up.items.map((i) => i.siteId).filter(Boolean))];
+  const n = ids.length;
+  $('send-on-text').textContent = up.items.some((i) => i.state === 'done')
+    ? `✓ ${n === 1 ? 'It’s' : `All ${n} are`} on the site.` : `✓ ${n === 1 ? 'It was' : 'They were'} already on the site.`;
+  $('send-on-review').href = reviewUrl();
+  $('shared-note').hidden = true;
+  $('send-on').hidden = false;
+  scrollTo({ top: 0, behavior: 'smooth' });
+  $('send-on-go').onclick = sendOn;
+  sendLink = null;
+  const r = await fetch('/api/shares', {
+    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'list', photoIds: ids, days: 30, name: $('uploader').value.trim() }),
+  }).then((res) => res.json()).catch(() => ({}));
+  sendLink = r.share?.url || null;
+  if (!sendLink) $('send-on-go').hidden = true;
+}
+
+async function sendOn() {
+  if (!sendLink) return;
+  const status = $('send-on-status');
+  const who = $('uploader').value.trim();
+  const text = `${who ? `${who} sent you` : 'Here are'} some photos`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: text, text, url: sendLink });
+      status.textContent = 'Sent ✓ You can send it to someone else too.';
+      status.hidden = false;
+    } catch { /* closed the Share list: nothing to do */ }
+    return;
+  }
+  try { await navigator.clipboard.writeText(sendLink); } catch { /* shown below anyway */ }
+  status.textContent = `Link copied: ${sendLink}`;
+  status.hidden = false;
 }
 
 // ---- What the person sees ---------------------------------------------------------

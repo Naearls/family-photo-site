@@ -2,6 +2,14 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.12.2",
+      "notes": [
+        "The site works like an app on phones. Tap 📱 Phone app at the top of the Timeline for steps: on an iPhone or Android phone it goes on the home screen with its own icon, opens full screen and stays logged in. No app store needed.",
+        "Share photos straight from the phone. On Android, once the app is on the home screen, pick photos in Google Photos or Gallery, tap Share and choose the site. On iPhone, each person makes their own upload link on the Phone app page and adds the free Add to Family Photos shortcut to their Share button.",
+        "Sharing to the site from a phone first offers Send to someone (Messages, WhatsApp, email), with a box, ticked already, to add the photos to the site at the same time. So one share both sends a new photo and puts it on the site."
+      ]
+    },
+    {
       "version": "2026.12.12",
       "notes": [
         "Growing up no longer shows \"No photo\" when there is a photo just outside that year, age or month. It shows the closest one instead (up to 3 months away for years and ages, 2 weeks for months), labeled with how far off it is, like \"Closest photo, 1 week before\". Tap it to choose a different one."
