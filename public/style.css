@@ -101,6 +101,10 @@ dialog#viewer {
 }
 dialog#viewer[open] { display: grid; }
 dialog#viewer::backdrop { background: #000; }
+.v-media { display: grid; min-height: 0; overflow: hidden; }
+.v-media > * { grid-area: 1 / 1; }
+/* The photo screen is black around the photo, so the Full screen button gets a white edge to show up there too. */
+#v-full { border: 2px solid rgba(255,255,255,0.85); margin: 12px; }
 #v-img, #v-video { width: 100%; height: 100%; object-fit: contain; min-height: 0; background: #000; }
 #v-img.is-pdf { cursor: pointer; }
 .v-info { padding: 12px 16px 20px; display: grid; gap: 2px; font-size: 0.95em; max-height: 35vh; overflow: auto; }
@@ -152,9 +156,18 @@ dialog .next { right: 10px; }
 .who { border: 1px solid var(--line); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .who legend { font-size: 0.9em; color: var(--muted); }
 .who .who-q { flex-basis: 100%; box-sizing: border-box; font-size: 1rem; }
-.who .who-list { flex-basis: 100%; display: grid; gap: 2px; }
-.who .who-list label { display: flex; align-items: center; gap: 8px; padding: 4px 2px; min-height: 32px; }
-.who .who-list label .pin-btn { margin-left: auto; }
+.who .who-list { flex-basis: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; }
+#d-who { container-type: inline-size; } /* Review: 3 names a row when there's room, else 2 */
+@container (min-width: 360px) {
+  .who .who-list { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 0.9em; }
+  .who .who-list label .pin-btn { min-width: 18px; }
+}
+.who .who-list > p { grid-column: 1 / -1; }
+.who .who-list label { display: flex; align-items: center; gap: 4px; padding: 4px 0; min-height: 32px; min-width: 0; line-height: 1.15; }
+.who .who-list label input { flex: none; margin: 0 2px 0 0; }
+/* Long names wrap onto a second line rather than being cut off. */
+.who .who-list .who-name { min-width: 0; overflow-wrap: break-word; }
+.who .who-list label .pin-btn { margin-left: auto; flex: none; padding: 0; min-width: 22px; }
 .who .who-list label[hidden], .who .who-add[hidden], .who .who-add .check[hidden], .who .who-more[hidden] { display: none; }
 .who .who-add { flex-basis: 100%; display: grid; gap: 4px; }
 .who .who-add button { background: var(--chip); color: var(--text); text-align: left; padding: 0.45em 0.8em; }
@@ -186,7 +199,7 @@ dialog .next { right: 10px; }
 .link-jobs { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 .link-jobs-head { font-weight: 600; }
 .link-job { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
-.link-job strong, .link-job .muted { grid-column: 1; font-size: 0.95em; overflow-wrap: anywhere; }
+.link-job strong, .link-job .muted { grid-column: 1; font-size: 0.95em; overflow-wrap: break-word; }
 .link-job .muted { font-size: 0.88em; }
 .link-job progress { grid-column: 1; width: 100%; }
 .link-job button, .link-job a { grid-column: 2; grid-row: 1 / span 3; white-space: nowrap; font-size: 0.9em; }
@@ -384,6 +397,16 @@ button.secondary, .button.secondary { background: var(--chip); color: var(--text
 .r-help { margin: 0; font-size: 0.85em; }
 .review-page main { max-width: 1200px; margin: 0 auto; }
 body.has-bulk main { padding-bottom: 50vh; }
+.r-sort { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 0.92em; }
+.r-sort[hidden], .r-sort .r-group[hidden] { display: none; }
+.r-sort label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.r-sort select { font: inherit; padding: 5px 8px; border-radius: 8px; max-width: 100%; }
+.r-sort input[type="checkbox"] { width: 1.15em; height: 1.15em; margin: 0; }
+.r-group-head { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 12px 2px 4px; border-bottom: 1px solid rgba(127, 127, 127, 0.25); font-size: 0.9em; }
+.r-group-head:first-child { padding-top: 2px; }
+.r-group-head .g-label { min-width: 0; overflow-wrap: break-word; }
+.r-group-head .g-pick { white-space: nowrap; }
 .r-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; }
 @media (max-width: 480px) { .r-grid { grid-template-columns: repeat(4, 1fr); gap: 3px; } }
 .rtile { position: relative; aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: var(--line); }
@@ -439,9 +462,10 @@ body.has-bulk main { padding-bottom: 50vh; }
 .bulk-head { justify-content: space-between; }
 .bulk #bulk-tags { max-width: 520px; }
 .bulk-actions button:not(.link) { padding: 0.55em 1em; }
+/* Review's bigger view takes the whole screen, with Save always showing at the bottom of the form. */
 dialog.detail {
-  width: min(1200px, 100vw); max-width: 100vw; height: min(860px, 100vh); max-height: 100vh; padding: 0;
-  border: 0; border-radius: 14px; background: var(--card); color: var(--text);
+  width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 0;
+  border: 0; border-radius: 0; background: var(--card); color: var(--text);
   display: none; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); overflow: hidden;
 }
 dialog.detail[open] { display: grid; }
@@ -460,7 +484,7 @@ dialog.detail::backdrop { background: rgba(0,0,0,0.75); }
 .d-vid-cover:hover .big-play, .d-vid-cover:focus-visible .big-play { background: var(--accent); }
 .d-vid-cover[hidden] { display: none; }
 .d-img { position: relative; max-width: 100%; max-height: 100%; }
-.d-img img { display: block; max-width: 100%; max-height: min(860px, 100vh); object-fit: contain; }
+.d-img img { display: block; max-width: 100%; max-height: 100vh; max-height: 100dvh; object-fit: contain; }
 .d-img img[hidden] + canvas { display: none; }
 .d-img.loading { visibility: hidden; } /* until the photo has loaded, so its face boxes never sit on the last one */
 .d-img canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -542,10 +566,18 @@ dialog.zoom.zoomed .zoom-prev, dialog.zoom.zoomed .zoom-next, dialog.zoom.zoomed
   animation: zoom-hint 4s forwards;
 }
 @keyframes zoom-hint { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
-.d-form { padding: 64px 18px 18px; overflow: auto; }
+.d-form { padding: 64px 18px 0; overflow: auto; }
+.d-actions {
+  position: sticky; bottom: 0; z-index: 2; margin: 0 -18px; padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+  background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -6px 12px -8px rgba(0,0,0,0.25);
+}
+.d-actions button { padding: 0.7em 1.1em; }
+.d-place { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 0.95em; }
+.d-place[hidden] { display: none; }
+.d-place a { font-weight: 600; white-space: nowrap; }
 dialog.detail .next { right: auto; left: calc(62% - 58px); }
 @media (max-width: 760px) {
-  dialog.detail { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: 100vh; border-radius: 0; overflow: auto; }
+  dialog.detail { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; overflow: auto; }
   /* The photo's box is as tall as the photo may be, so a tall photo isn't cut off at the bottom. */
   .d-media { min-height: 45vh; height: 60vh; height: 60dvh; }
   .d-img img { max-height: 60vh; max-height: 60dvh; }
@@ -553,10 +585,40 @@ dialog.detail .next { right: auto; left: calc(62% - 58px); }
   .d-form { padding-top: 14px; overflow: visible; }
   dialog.detail .next { left: auto; right: 10px; }
   dialog.detail .nav { top: calc(30vh - 24px); }
+  /* One row on a phone, so the photo and form keep most of the screen. */
+  .d-actions { flex-wrap: nowrap; gap: 6px; padding-top: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .d-actions button { padding: 0.65em 0.8em; white-space: nowrap; }
+  .d-actions #d-save { flex: 1 1 auto; }
+  .d-actions .d-wide { display: none; }
 }
 .bulk-more { display: grid; gap: 8px; padding-top: 6px; }
 .bulk-more-title { font-weight: 500; }
 @media (max-width: 480px) { .bulk { max-height: 70vh; } }
+.bulk-head-btns { display: inline-flex; gap: 14px; align-items: center; }
+/* Review on a computer: the picked-photos panel sits on the right so the photos stay in view. */
+@media (min-width: 900px) {
+  .review-page .bulk {
+    top: 0; left: auto; width: 380px; max-height: none; border-top: 0; border-left: 1px solid var(--line);
+    box-shadow: -4px 0 18px rgba(0,0,0,0.12); padding: 14px 16px; z-index: 7;
+  }
+  .review-page .bulk-inner { max-width: none; margin: 0; }
+  .review-page .bulk-toggle { display: none; }
+  .review-page .bulk #bulk-tags { max-width: none; }
+  .review-page .bulk-date input { flex-basis: 140px; }
+  body.review-page.has-bulk { padding-right: 380px; }
+  body.review-page.has-bulk main { padding-bottom: 24px; }
+}
+/* Review on a phone: a short bar at the bottom; date, people and tags open on request. */
+@media (max-width: 899.98px) {
+  .review-page .bulk:not(.open) .bulk-extra { display: none; }
+  .review-page .bulk:not(.open) { max-height: none; }
+  .review-page .bulk-actions button:not(.link) { padding: 0.4em 0.75em; font-size: 0.85em; }
+  .review-page .bulk-actions { gap: 6px; }
+  .review-page .bulk-head { flex-wrap: nowrap; }
+  body.review-page.has-bulk main { padding-bottom: 40vh; }
+}
+.bulk-extra { display: grid; gap: 8px; }
+.bulk-toggle { white-space: nowrap; }
 
 /* Hearts, comments, suggested fixes */
 .badge {
@@ -657,6 +719,10 @@ dialog.picker .close { background: var(--chip); color: var(--text); }
 .pk-tile { padding: 0; border: 0; cursor: pointer; }
 .pk-photo { background: #000; border-radius: 10px; display: grid; place-items: center; overflow: hidden; }
 .pk-photo img { display: block; max-width: 100%; max-height: 70vh; }
+/* Drag a box by hand (public/box-draw.js): the photo stops scrolling the page while a finger draws on it */
+.pk-draw-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.pk-draw-bar [hidden] { display: none; }
+canvas.drawing { pointer-events: auto !important; cursor: crosshair; touch-action: none; }
 @media (max-width: 760px) { dialog.picker { height: 100vh; border-radius: 0; } }
 /* People page: every face marked as someone, to set aside or take off the ones teaching the site the wrong face. */
 .sv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
@@ -995,3 +1061,20 @@ body.has-bulk .list-pill { display: none; }
 .choice-add { display: flex; align-items: center; gap: .5rem; font-weight: 600; }
 .choice-add input { width: 1.4rem; height: 1.4rem; }
 .choice-status { font-weight: 600; margin: 0; }
+/* Admin > Tags & names */
+.tn-list li.tn-row { padding: 8px 12px; }
+.tn-row .tn-name { margin-right: auto; overflow-wrap: anywhere; }
+.list li.tn-row .tn-count { flex: 0 0 auto; }
+.tn-row .tn-edit { flex: 1; }
+.tn-row .tn-edit input { flex: 1 1 160px; }
+@media (max-width: 600px) {
+  .tn-row .tn-name { flex-basis: 100%; }
+  .list li.tn-row .tn-count { margin-right: auto; }
+}
+
+/* Speed test page (public/speed.js) */
+.speed-table { border-collapse: collapse; width: 100%; max-width: 820px; margin: 1em 0; }
+.speed-table th, .speed-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #e6ddd6; }
+.speed-table tr.slow td { background: #fde9e2; }
+.speed-table tr.slow td:last-child { color: #b2401c; font-weight: 600; }
+.speed-page #verdict { font-weight: 600; max-width: 820px; }

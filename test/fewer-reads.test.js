@@ -236,6 +236,18 @@ describe('more pages that used to read every photo', () => {
     expect(full.people.find((p) => p.name === 'Emma').photo_count).toBe(0);
   });
 
+  it('Review\'s family list skips the photo counts and rebuilds stale samples after answering', async () => {
+    db.raw.exec(`INSERT INTO people (id, name, descriptors, sample_years, pet, samples_stale) VALUES (1, 'Emma', '[[0.1,0.2]]', '[2024]', 0, 1)`);
+    const get = await worker();
+    seen = [];
+    const r = await get('/api/admin/people?review=1');
+    expect(r.people[0]).toMatchObject({ name: 'Emma', photo_count: null, sample_photo_ids: [] });
+    expect(r.recent).toEqual([]);
+    expect(seen.some((q) => /FROM photo_people WHERE person_id = people\.id/.test(q))).toBe(false);
+    // No waitUntil in this test, so the rebuild ran before answering; on the site it runs after.
+    expect(db.raw.prepare('SELECT samples_stale FROM people WHERE id = 1').get().samples_stale).toBe(0);
+  });
+
   it('iPhone photos a browser couldn\'t convert can be left out of its list', async () => {
     const { heicPending } = await import('../src/heic.js');
     const all = await heicPending(db, 3);

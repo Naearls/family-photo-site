@@ -2,6 +2,12 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.14",
+      "notes": [
+        "The phone app is now called Family Photos under its home-screen icon, instead of just Photos, so it isn't mixed up with the phone's own Photos app. On an iPhone, remove the old icon and add it again to get the new name; Android updates by itself within a day or so."
+      ]
+    },
+    {
       "version": "2026.12.12.2",
       "notes": [
         "The site works like an app on phones. Tap 📱 Phone app at the top of the Timeline for steps: on an iPhone or Android phone it goes on the home screen with its own icon, opens full screen and stays logged in. No app store needed.",

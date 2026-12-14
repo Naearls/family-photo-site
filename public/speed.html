@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Speed test · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin speed-page">
+  <header class="top">
+    <h1>Speed test</h1>
+    <nav><a href="/admin/review">Review photos</a> <a href="/">Back to photos</a></nav>
+  </header>
+  <main>
+    <section class="panel">
+      <p>This times each part of the site on its own, so a slow site can be pinned on the right thing:
+        your connection to Cloudflare, the site's own code, the database, or photo storage. It takes about 30 seconds.
+        For comparison, Cloudflare's own test for your connection is at
+        <a href="https://speed.cloudflare.com/" target="_blank" rel="noopener">speed.cloudflare.com</a>.</p>
+      <p><button type="button" id="run" class="primary">Run the speed test</button> <span id="state"></span></p>
+      <p id="where" class="muted"></p>
+      <table class="speed-table" id="results" hidden>
+        <thead><tr><th>What</th><th>Result</th><th>Normal</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="verdict"></p>
+      <p><button type="button" id="copy" hidden>Copy results</button></p>
+    </section>
+  </main>
+  <script src="/speed.js" type="module"></script>
+</body>
+</html>

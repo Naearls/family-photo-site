@@ -20,7 +20,7 @@ const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 const minutesAgo = (now, m) => iso(new Date(now.getTime() - m * 60_000));
 
 /** Columns the Review page needs for a photo waiting for review (table `photos`). */
-export const PENDING_COLUMNS = `id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender,
+export const PENDING_COLUMNS = `id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender, lat, lon, place_label,
   (photos.fp IS NULL AND photos.content_type LIKE 'image/%' AND photos.content_type NOT LIKE 'image/hei%') AS needs_fp,
   ${NEEDS_LABELS.replaceAll('p.', 'photos.')},
   (SELECT json_group_array(tag) FROM tags WHERE photo_id = photos.id) AS tags,

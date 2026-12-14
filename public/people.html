@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#c2603a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Photos">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="admin">
@@ -76,6 +76,12 @@
       <div id="pk-view" hidden>
         <button type="button" class="link" id="pk-back">‹ Back to photos</button>
         <p class="muted" id="pk-status" aria-live="polite"></p>
+        <div class="pk-draw-bar">
+          <button type="button" class="small" id="pk-draw">✎ Draw a box</button>
+          <button type="button" class="small" id="pk-draw-save" hidden></button>
+          <button type="button" class="small secondary" id="pk-draw-cancel" hidden>Cancel</button>
+          <button type="button" class="small secondary" id="pk-skip" hidden>Skip this photo</button>
+        </div>
         <div class="pk-photo"><div class="d-img"><img id="pk-img" alt=""><canvas id="pk-boxes" class="boxes"></canvas></div></div>
       </div>
     </div>

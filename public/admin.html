@@ -11,13 +11,13 @@
   <meta name="theme-color" content="#c2603a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Photos">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="admin admin-page">
   <header class="top">
     <h1>Admin</h1>
-    <nav><a href="/setup">Getting started</a> <a href="/admin/review">Review photos</a> <a href="/admin/people">People</a> <a href="/fixes">Suggested fixes</a> <a href="/trash">Trash</a> <a href="/">Back to photos</a> <a href="/logout">Log out</a></nav>
+    <nav><a href="/setup">Getting started</a> <a href="/admin/review">Review photos</a> <a href="/admin/people">People</a> <a href="/admin/tags">Tags &amp; names</a> <a href="/fixes">Suggested fixes</a> <a href="/trash">Trash</a> <a href="/speed">Speed test</a> <a href="/">Back to photos</a> <a href="/logout">Log out</a></nav>
   </header>
 
   <div class="admin-layout">
@@ -27,6 +27,7 @@
     <a href="#photo-dates">Photo dates</a>
     <a href="#spotted">Search by what’s in photos</a>
     <a href="#people">Family &amp; people</a>
+    <a href="#tags-names">Tags &amp; names</a>
     <a href="#senders-panel">Who can email photos</a>
     <a href="#passwords">Passwords</a>
     <a href="#weekly">Sunday photo email</a>
@@ -62,6 +63,12 @@
     <h2>Family &amp; tagged people</h2>
     <p class="muted">Everyone who can be tagged on photos: family with face recognition, pets, and people tagged by hand only (friends’ kids, say), with no face data kept. Add people, pick face samples, set birthdays, and choose how each person is recognized.</p>
     <p class="row"><a class="button" href="/admin/people">Family &amp; tagged people</a></p>
+  </section>
+
+  <section class="panel" id="tags-names">
+    <h2>Tags &amp; names</h2>
+    <p class="muted">Fix a misspelled tag or person’s name on every photo at once, put two together (say #pool and #swimming pool), or take a tag or name off every photo.</p>
+    <p class="row"><a class="button" href="/admin/tags">Tags &amp; names</a></p>
   </section>
 
   <section class="panel" id="senders-panel">

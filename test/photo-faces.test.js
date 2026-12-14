@@ -109,6 +109,24 @@ describe('which photos the face picker offers', () => {
     expect(db.raw.prepare("SELECT face_count FROM face_scans WHERE photo_id = 'c'").get().face_count).toBe(2);
   });
 
+  it('adds a box drawn by hand even where it overlaps a found one, and says which idx it got', async () => {
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1)] });
+    const r = await addFaces(db, 'c', { width: 800, height: 600, faces: [face(10, 3)], drawn: true });
+    expect(r.added).toEqual([1]);
+    expect(r.faces.map((f) => f.idx)).toEqual([0, 1]);
+    expect(await assignFace(db, 'c', 1, 2)).toEqual({ ok: true, count: 1 });
+    // A photo never scanned (the detector couldn't run, or found nothing yet) gets a scan with just the box.
+    const d2 = await addFaces(db, 'd', { width: 800, height: 600, faces: [face(5, 4)], drawn: true });
+    expect(d2.added).toEqual([0]);
+    expect(d2.faces).toHaveLength(1);
+    // Pets: a dog the detector missed, drawn around by hand.
+    db.raw.exec("UPDATE people SET pet = 1 WHERE id = 3");
+    const pd = Array.from({ length: 1280 }, (_, i) => (i === 3 ? 1 : 0));
+    const p = await addFaces(db, 'a', { width: 800, height: 600, faces: [{ box: { x: 1, y: 2, width: 300, height: 200 }, descriptor: pd }], drawn: true }, 'pet');
+    expect(p.added).toEqual([0]);
+    expect(await assignFace(db, 'a', 0, 3, 'pet')).toMatchObject({ ok: true });
+  });
+
   it('others: only scanned photos that still have an unmarked face', async () => {
     await saveFaces(db, 'c', { width: 8, height: 6, faces: [face(0, 1), face(50, 2)] });
     await saveFaces(db, 'd', { width: 8, height: 6, faces: [] }); // no faces -> never offered

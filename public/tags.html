@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Tags &amp; names · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <h1>Tags &amp; names</h1>
+    <nav><a href="/admin">Admin</a> <a href="/admin/people">People</a> <a href="/admin/review">Review photos</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <section class="panel">
+    <p class="muted">Fix a misspelled tag or name, or take one off every photo at once. Renaming changes it on every photo, in search and in albums. Rename one to a tag or name that’s already used and the two become one.</p>
+    <div class="row">
+      <input id="tn-find" type="search" placeholder="Find a tag or name" aria-label="Find a tag or name">
+      <select id="tn-show" aria-label="Show">
+        <option value="all">Names and tags</option>
+        <option value="people">Names only</option>
+        <option value="tags">Tags only</option>
+      </select>
+    </div>
+    <p id="tn-status" class="muted small-text" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" id="tn-people-sec">
+    <h2>Names <span id="tn-people-count" class="muted small-text"></span></h2>
+    <ul id="tn-people" class="list tn-list"></ul>
+    <p id="tn-people-none" class="muted" hidden>No names match.</p>
+  </section>
+
+  <section class="panel" id="tn-tags-sec">
+    <h2>Tags <span id="tn-tags-count" class="muted small-text"></span></h2>
+    <ul id="tn-tags" class="list tn-list"></ul>
+    <p id="tn-tags-none" class="muted" hidden>No tags match.</p>
+  </section>
+
+  <script src="/tags.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+  <script src="/phone-app.js" type="module"></script>
+</body>
+</html>

@@ -59,3 +59,32 @@ function remember(memory, k, value, until) {
 /** Every tag on the site (for reading search words), kept ten minutes. */
 export const allTags = (env) => cachedRead(env, 'all-tags', 600, async () =>
   (await env.DB.prepare('SELECT DISTINCT tag FROM tags').all()).results.map((r) => r.tag));
+
+/** A kept answer if there is one, without working it out (and so without reading the database). */
+export async function peekCached(env, key) {
+  const k = cacheKey(env, key);
+  const hit = memoryOf(env).get(k);
+  if (hit && hit.until > Date.now()) return hit.value;
+  const res = await edgeCache()?.match(cacheUrl(k)).catch(() => null);
+  const until = Number(res?.headers.get('X-Until'));
+  return res && until > Date.now() ? res.json().catch(() => null) : null;
+}
+
+// Every tag with how many photos have it, most used first: the suggestions under every tag box (all of them, not
+// just the timeline's top 200). Kept three hours, but dropped as soon as a photo gets a tag it doesn't have yet.
+export const TAG_LIST_KEY = 'tag-list';
+export const tagList = (env) => cachedRead(env, TAG_LIST_KEY, 3 * 3600, async () =>
+  (await env.DB.prepare('SELECT tag, COUNT(*) AS count FROM tags GROUP BY tag ORDER BY count DESC, tag').all()).results);
+
+/**
+ * Call after saving tags on photos. A tag that isn't in the kept tag list yet (a brand-new one) drops the kept lists
+ * that show tags, so it's suggested and listed on the next page load instead of hours later.
+ */
+export async function noteTags(env, tags) {
+  const list = (tags || []).map((t) => String(t).toLowerCase().trim()).filter(Boolean);
+  if (!list.length) return;
+  const kept = await peekCached(env, TAG_LIST_KEY);
+  const known = new Set((Array.isArray(kept) ? kept : []).map((t) => t.tag));
+  if (kept && list.every((t) => known.has(t))) return;
+  await Promise.all([TAG_LIST_KEY, 'filter-counts', 'all-tags'].map((k) => forgetCached(env, k)));
+}

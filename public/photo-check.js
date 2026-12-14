@@ -109,6 +109,8 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
   if (labels) {
     labels = labels.catch((err) => console.warn('Scanning the photo failed', err));
     if (waitForLabels) await labels;
+    // Still running (when not waited for): the background helper waits for it after giving the Review page its turn.
+    r.labelsDone = labels;
   }
   // A merged-away copy is gone from the site; nothing to save for it.
   if (complete && !r.merged?.dropped?.includes(p.id)) {

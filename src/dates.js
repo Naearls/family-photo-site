@@ -48,7 +48,7 @@ export async function datesAdminRoutes(request, path, env) {
       return json({ total: (await env.DB.prepare(`SELECT COUNT(*) AS n FROM photos WHERE ${where}`).bind(...args).first()).n });
     }
     const [rows, total] = await env.DB.batch([
-      env.DB.prepare(`SELECT id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender,
+      env.DB.prepare(`SELECT id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender, lat, lon, place_label,
           (SELECT json_group_array(tag) FROM tags WHERE photo_id = photos.id) AS tags,
           (SELECT json_group_array(person_id) FROM photo_people WHERE photo_id = photos.id) AS person_ids
         FROM photos WHERE ${where} ORDER BY created_at DESC LIMIT ${LIMIT}`).bind(...args),

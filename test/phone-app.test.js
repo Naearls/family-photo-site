@@ -40,6 +40,7 @@ describe('manifest', () => {
     expect(r.status).toBe(200);
     expect(r.type).toContain('application/manifest+json');
     expect(r.body.name).toBe('Smith Photos');
+    expect(r.body.short_name).toBe('Smith Photos');
     expect(r.body.display).toBe('standalone');
     expect(r.body.icons.map((i) => i.sizes)).toContain('512x512');
     expect(r.body.share_target).toMatchObject({ action: '/share-target', method: 'POST', enctype: 'multipart/form-data' });

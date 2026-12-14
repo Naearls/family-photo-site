@@ -18,14 +18,14 @@
     // (the test says which); until it is, it simply goes through the Worker. At most 100 entries.
     // public/_headers keeps them out of search engines.
     "run_worker_first": [
-      "/*", "!/admin.js", "!/album-picker.js", "!/albums.js", "!/app.js", "!/autotag.js",
+      "/*", "!/admin.js", "!/album-picker.js", "!/albums.js", "!/app.js", "!/autotag.js", "!/box-draw.js",
       "!/backup-admin.js", "!/book.js", "!/calendar.js", "!/comments.js", "!/common.js", "!/date-input.js",
       "!/demo-banner.js", "!/dialog-close.js", "!/face-pick.js", "!/face-years.js", "!/faces.js",
       "!/fingerprint.js", "!/favorite.js", "!/fixes.js", "!/growing-up.js", "!/heic.js", "!/label-names.js",
       "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/link-queue.js", "!/map.js", "!/pdf.js", "!/people.js",
       "!/pets.js", "!/phone-app.js", "!/phone-inbox.js", "!/phone.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recap.js", "!/review.js",
-      "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js",
-      "!/stories.js", "!/style.css", "!/sw.js", "!/tag-chips.js", "!/tag-complete.js", "!/trash.js",
+      "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js", "!/speed.js",
+      "!/stories.js", "!/style.css", "!/sw.js", "!/tag-chips.js", "!/tag-complete.js", "!/tags.js", "!/trash.js",
       "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js", "!/video-seek.js", "!/photo-zoom.js",
       "!/viewer.js", "!/weekly.js", "!/favicon.svg", "!/vendor/*"
     ]

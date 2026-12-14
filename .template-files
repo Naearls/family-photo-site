@@ -48,6 +48,7 @@ migrations/0039_favorites.sql
 migrations/0040_video_people.sql
 migrations/0041_photo_places.sql
 migrations/0042_phone_keys.sql
+migrations/0043_review_taken_order.sql
 package-lock.json
 package.json
 public/_headers
@@ -65,6 +66,7 @@ public/autotag.js
 public/backup-admin.js
 public/book.html
 public/book.js
+public/box-draw.js
 public/calendar.html
 public/calendar.js
 public/comments.html
@@ -117,11 +119,15 @@ public/shared.html
 public/shared.js
 public/slideshow.html
 public/slideshow.js
+public/speed.html
+public/speed.js
 public/stories.js
 public/style.css
 public/sw.js
 public/tag-chips.js
 public/tag-complete.js
+public/tags.html
+public/tags.js
 public/trash.html
 public/trash.js
 public/upload-engine.js
@@ -177,6 +183,7 @@ src/recap.js
 src/recent-people.js
 src/redate.js
 src/reply.js
+src/review-order.js
 src/search-index.js
 src/search.js
 src/settings.js
@@ -185,7 +192,9 @@ src/share.js
 src/similar.js
 src/slideshow.js
 src/social.js
+src/speedtest.js
 src/stories.js
+src/tag-admin.js
 src/trash.js
 src/updates.js
 src/weekly.js
@@ -196,6 +205,7 @@ test/autotag.test.js
 test/backup.test.js
 test/birthday-tags.test.js
 test/book.test.js
+test/box-draw.test.js
 test/bulk.test.js
 test/d1.js
 test/dates.test.js
@@ -231,6 +241,7 @@ test/pins.test.js
 test/places.test.js
 test/recap.test.js
 test/recent-people.test.js
+test/review-order.test.js
 test/review-search.test.js
 test/search-index.test.js
 test/search.test.js
@@ -239,10 +250,13 @@ test/share.test.js
 test/similar.test.js
 test/slideshow.test.js
 test/social.test.js
+test/speedtest.test.js
 test/static-assets.test.js
 test/stories.test.js
 test/stubs/cloudflare-email.js
+test/tag-admin.test.js
 test/tag-chips.test.js
+test/tag-list.test.js
 test/trash.test.js
 test/upload-queue.test.js
 test/video-faces.test.js

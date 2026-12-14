@@ -1,8 +1,9 @@
 // Family & tagged people page (/admin/people): everyone who can be tagged on photos, whether the site
 // recognizes them by face, by how they look (pets) or not at all, plus their samples and birthdays.
-import { loadModels, loadImage, detect, drawBoxes, matchFaces, photoYear } from './faces.js';
-import { loadPetModels, detectPets, matchPets } from './pets.js';
+import { loadModels, loadImage, detect, describeBox, drawBoxes, matchFaces, photoYear } from './faces.js';
+import { loadPetModels, detectPets, matchPets, describe } from './pets.js';
 import { clickableFaces } from './face-pick.js';
+import { boxDrawing, sameness } from './box-draw.js';
 import { convertPhoto, isHeic, showHeicFallback } from './heic.js';
 import { closeOnBackdrop } from './dialog-close.js';
 import { NEEDS_DATE_SOURCES as NEEDS_DATE } from './date-input.js';
@@ -19,12 +20,14 @@ const KIND = {
     api: 'faces', candidates: 'face-candidates', unscanned: '', ready: () => modelsReady,
     detect: (img, loose) => detect(img, loose ? { minConfidence: 0.2 } : {}),
     match: (ds, year) => matchFaces(humans(), ds, year), thing: 'face', things: 'faces', sample: 'face sample',
+    describeBox: (img, box) => describeBox(img, box),
     noLoad: 'Face recognition did not load in this browser. Try Chrome or Safari on a computer.',
   },
   pet: {
     api: 'pets', candidates: 'pet-candidates', unscanned: '&for=pets', ready: () => loadPetModels(),
     detect: (img, loose) => detectPets(img, loose ? { minScore: 0.2 } : {}),
     match: (ds) => matchPets(pets(), ds), thing: 'dog or cat', things: 'dogs or cats', sample: 'pet sample',
+    describeBox: async (img, box) => ({ box, descriptor: await describe(img, box), found: true }),
     noLoad: 'Pet recognition did not load in this browser. Try Chrome or Safari on a computer.',
   },
 };
@@ -91,6 +94,9 @@ function personRow(p) {
   });
   goneOn.addEventListener('change', () => post(`/api/admin/people/${p.id}`, { passedOn: goneOn.value }, 'PATCH'));
 
+  // Renaming (and putting two people together) is on Admin > Tags & names, with every tag.
+  const rename = Object.assign(document.createElement('a'), { className: 'small-text', textContent: 'Rename',
+    href: `/admin/tags?show=people&q=${encodeURIComponent(p.name)}` });
   const del = Object.assign(document.createElement('button'), { type: 'button', className: 'link danger', textContent: 'Remove' });
   del.addEventListener('click', async () => {
     if (!confirm(`Remove ${p.name}? Their name will be taken off all photos.`)) return;
@@ -117,7 +123,7 @@ function personRow(p) {
     saved.addEventListener('click', () => openSaved(p));
     bottom.append(count, pick, upload, saved);
   }
-  bottom.append(bdLabel, goneLabel, del);
+  bottom.append(bdLabel, goneLabel, rename, del);
   li.append(top, bottom);
   return li;
 }
@@ -144,20 +150,25 @@ async function addSamples(person, files, countEl) {
   countEl.textContent = person.pet ? ' loading pet recognition…' : ' loading face recognition…';
   if (!(await K.ready())) { alert(K.noLoad); return; }
   let added = 0, skipped = 0;
+  picker.filesCancelled = false;
   for (const f of files) {
+    if (picker.filesCancelled) break;
     countEl.textContent = ` working on ${f.name}…`;
     const url = URL.createObjectURL(f);
     try {
       const img = await loadImage(url);
       const faces = await K.detect(img);
-      // Use the biggest face (or animal) in the picture: that's almost always the one it was chosen for.
-      const face = faces.sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
+      // Exactly one face (or animal) found: that's the one. None or several: show the photo and ask, so the
+      // right one can be tapped, or a box drawn around one the site didn't find.
+      const face = faces.length === 1 ? faces[0] : await chooseInFile(person, img, faces, f.name);
+      if (face === CANCELLED) break;
       if (!face) { skipped++; continue; }
       await post(`/api/admin/people/${person.id}/descriptors`, { descriptor: face.descriptor });
       added++;
     } catch { skipped++; } finally { URL.revokeObjectURL(url); }
   }
-  alert(`Added ${plural(added, K.sample)} for ${person.name}.${skipped ? ` ${skipped} photo(s) had no clear ${K.thing}.` : ''}`);
+  if (picker.fileMode) { picker.fileMode = false; $('picker').close(); }
+  alert(`Added ${plural(added, K.sample)} for ${person.name}.${skipped ? ` ${skipped} photo(s) skipped.` : ''}`);
   refresh();
 }
 
@@ -175,14 +186,16 @@ async function openPicker(person) {
   const g = ++picker.gen;
   const K = kindOf(person);
   Object.assign(picker, { person, K, added: 0, tiles: new Map(), seen: new Set(), next: { tagged: 0, others: 0 } });
+  $('pk-back').hidden = false;
+  $('pk-skip').hidden = true;
   if (person.pet) {
     $('pk-title').textContent = `Pet samples for ${person.name}`;
-    $('pk-help').textContent = `Tap a photo, then tap ${person.name}. 5 or more photos from different angles and ages work best, and each photo is also tagged with ${person.name}. Pets are matched by how they look, so dogs that look alike will sometimes be mixed up.`;
+    $('pk-help').textContent = `Tap a photo, then tap ${person.name}, or use “Draw a box” to drag a box around ${person.name} if the site didn’t find them. 5 or more photos from different angles and ages work best, and each photo is also tagged with ${person.name}. Pets are matched by how they look, so dogs that look alike will sometimes be mixed up.`;
     $('pk-tagged-head').textContent = `Tagged with ${person.name}, not marked yet`;
     $('pk-others-head').textContent = 'Other photos with dogs or cats nobody has marked yet';
   } else {
     $('pk-title').textContent = `Face samples for ${person.name}`;
-    $('pk-help').textContent = `Tap a photo, then tap ${person.name}’s face. 3–5 faces from different ages work best, and each photo is also tagged with ${person.name}.`;
+    $('pk-help').textContent = `Tap a photo, then tap ${person.name}’s face, or use “Draw a box” to drag a box around a face the site didn’t find. 3–5 faces from different ages work best, and each photo is also tagged with ${person.name}.`;
     $('pk-tagged-head').textContent = `Tagged with ${person.name}, face not marked yet`;
     $('pk-others-head').textContent = 'Other photos with faces nobody has marked yet';
   }
@@ -274,6 +287,7 @@ function showList() {
   $('pk-list').hidden = false;
   $('pk-view').hidden = true;
   picker.current = null;
+  stopDrawing();
 }
 
 async function showPhoto(p) {
@@ -284,6 +298,7 @@ async function showPhoto(p) {
   };
   $('pk-list').hidden = true;
   $('pk-view').hidden = false;
+  stopDrawing();
   const status = $('pk-status');
   const canvas = $('pk-boxes');
   canvas.width = 0; canvas.height = 0;
@@ -311,17 +326,27 @@ async function showPhoto(p) {
       show(scan);
     }
     const open = current.labels.filter((l) => !l).length;
-    status.textContent = !scan.faces.length ? `No ${K.things} found in this photo, even looking closely. Go back and try another.`
-      : !open ? `Every ${K.thing} found is already marked. Tap a ✓ one to change it, or go back and try another.`
-      : picker.person.pet ? `Tap ${picker.person.name}. Orange boxes aren’t marked yet; ✓ ones already are (tap one to change it).`
-      : `Tap ${picker.person.name}’s face. Orange boxes aren’t marked yet; ✓ ones already are (tap one to change it).`;
+    status.textContent = viewMessage(scan.faces.length, open);
   } catch (err) {
     status.textContent = `${err.message} Go back and try another.`;
   }
 }
 
-clickableFaces($('pk-boxes'), () => picker.current, async (i) => {
+/** What to do next on the photo shown, from how many faces (or pets) were found and how many aren't marked. */
+function viewMessage(count, open) {
+  const n = picker.person.name, K = picker.K, pet = picker.person.pet;
+  const draw = pet ? `drag a box around all of ${n}` : `drag a box around ${n}’s face`;
+  const other = picker.current?.file ? 'tap “Skip this photo”' : 'go back and try another';
+  if (!count) return `No ${K.things} found in this photo. Tap “Draw a box” and ${draw}, or ${other}.`;
+  if (!open) return `Every ${K.thing} found is already marked. Tap a ✓ one to change it, tap “Draw a box” and ${draw}, or ${other}.`;
+  return `Tap ${pet ? n : `${n}’s face`}, or tap “Draw a box” and ${draw} if it wasn’t found. Orange boxes aren’t marked yet; ✓ ones already are (tap one to change it).`;
+}
+
+clickableFaces($('pk-boxes'), () => picker.current, (i) => markFace(i));
+
+async function markFace(i) {
   const cur = picker.current;
+  if (cur.file) { cur.done(cur.faces[i]); return; }
   const person = picker.person;
   const K = picker.K;
   const was = cur.labels[i];
@@ -343,13 +368,130 @@ clickableFaces($('pk-boxes'), () => picker.current, async (i) => {
     picker.added++;
     $('pk-status').textContent = `Added. That’s ${plural(picker.added, `new ${K.sample}`)} for ${person.name}. This photo is now off the list. Go back to pick another, or close when done.`;
   } catch (err) { $('pk-status').textContent = err.message; }
+}
+
+// ---- Drawing a box by hand -------------------------------------------------------------
+// For a face (or a dog) the site didn't find. The box is described the same way a found one is and then
+// marked as the person, so it teaches the site just like tapping a found box. Works with a finger on phones.
+const redrawBoxes = () => {
+  const cur = picker.current;
+  if (cur) drawBoxes($('pk-boxes'), cur.width, cur.height, cur.faces, cur.labels, cur.labels.map(Boolean));
+};
+const drawer = boxDrawing($('pk-boxes'), {
+  state: () => picker.current,
+  redraw: redrawBoxes,
+  onBox: (box) => {
+    picker.current.drawn = box;
+    $('pk-draw-save').textContent = `Save box as ${picker.person.name}`;
+    $('pk-draw-save').hidden = false;
+    $('pk-status').textContent = `Happy with the box? Tap “Save box as ${picker.person.name}”, or drag again to redo it.`;
+  },
 });
+
+function stopDrawing() {
+  drawer.off();
+  if (picker.current) picker.current.drawn = null;
+  $('pk-draw').hidden = false;
+  $('pk-draw-save').hidden = true;
+  $('pk-draw-cancel').hidden = true;
+  $('pk-draw-save').disabled = false;
+}
+
+$('pk-draw').addEventListener('click', () => {
+  if (!picker.current?.width) return;
+  drawer.on();
+  $('pk-draw').hidden = true;
+  $('pk-draw-cancel').hidden = false;
+  const n = picker.person.name;
+  $('pk-status').textContent = picker.person.pet
+    ? `Drag a box around all of ${n} (the whole animal works best: that’s how the site sees dogs and cats in new photos).`
+    : `Drag a box around ${n}’s face, from the top of the forehead to the chin.`;
+});
+
+$('pk-draw-cancel').addEventListener('click', () => {
+  stopDrawing();
+  redrawBoxes();
+  const cur = picker.current;
+  if (cur) $('pk-status').textContent = viewMessage(cur.faces.length, cur.labels.filter((l) => !l).length);
+});
+
+$('pk-draw-save').addEventListener('click', async () => {
+  const cur = picker.current, K = picker.K, person = picker.person;
+  if (!cur?.drawn) return;
+  $('pk-draw-save').disabled = true;
+  $('pk-status').textContent = 'Saving…';
+  try {
+    if (!(await K.ready())) throw new Error(K.noLoad);
+    const img = cur.img || await loadImage(media(cur.photo.r2_key));
+    // The stored boxes are in the scan's size; the photo opened now may be a different size (an iPhone copy).
+    const k = (img.naturalWidth || img.width) / cur.width;
+    const scaled = (b, f) => ({ x: b.x * f, y: b.y * f, width: b.width * f, height: b.height * f });
+    const got = await K.describeBox(img, scaled(cur.drawn, k));
+    if (picker.current !== cur) return;
+    if (!got?.descriptor?.length) throw new Error(K.noLoad);
+    const box = scaled(got.box, 1 / k);
+    const warn = !person.pet && !got.found
+      ? ` The site couldn’t find a face in that box, so it saved the box as drawn. If ${person.name} is a dog or cat, set them to “Pet” in the list instead: face recognition only knows human faces.` : '';
+    // Much the same box as one already there: use that one rather than adding it twice.
+    const same = cur.faces.findIndex((f) => sameness(f.box, box) > 0.6);
+    stopDrawing();
+    if (same >= 0) { await markFace(same); return; }
+    if (cur.file) { cur.done({ box, descriptor: got.descriptor }); return; }
+    const scan = await post(`/api/admin/photos/${cur.photo.id}/${K.api}/more`,
+      { width: cur.width, height: cur.height, faces: [{ box, descriptor: got.descriptor }], drawn: true });
+    if (picker.current !== cur) return;
+    cur.faces = scan.faces;
+    cur.labels = scan.faces.map((f) => f.person_name || null);
+    const i = scan.faces.findIndex((f) => f.idx === scan.added?.[0]);
+    if (i < 0) throw new Error('The box couldn’t be saved. Try again.');
+    await markFace(i);
+    if (warn) $('pk-status').textContent += warn;
+  } catch (err) {
+    $('pk-status').textContent = err.message;
+    $('pk-draw-save').disabled = false;
+  }
+});
+
+// ---- Choosing the face in a photo file (Add photo files) ---------------------------------
+// When a file has no face (or pet) the site can find, or several, it's shown here to tap or draw on.
+const CANCELLED = Symbol('cancelled');
+
+function chooseInFile(person, img, faces, name) {
+  return new Promise((resolve) => {
+    const K = kindOf(person);
+    Object.assign(picker, { person, K, gen: picker.gen + 1, added: 0, fileMode: true });
+    const done = (face) => { if (picker.current?.done === done) picker.current = null; resolve(face); };
+    picker.current = { file: true, img, faces, width: img.naturalWidth, height: img.naturalHeight, labels: faces.map(() => null), done };
+    $('pk-title').textContent = `${person.pet ? 'Pet' : 'Face'} samples for ${person.name}`;
+    $('pk-help').textContent = name;
+    $('pk-list').hidden = true;
+    $('pk-view').hidden = false;
+    $('pk-back').hidden = true;
+    $('pk-skip').hidden = false;
+    stopDrawing();
+    $('pk-status').textContent = viewMessage(faces.length, faces.length);
+    $('pk-img').src = img.src;
+    redrawBoxes();
+    if (!$('picker').open) $('picker').showModal();
+  });
+}
+
+$('pk-skip').addEventListener('click', () => picker.current?.file && picker.current.done(null));
 
 $('pk-back').addEventListener('click', showList);
 $('pk-tagged-more').addEventListener('click', () => loadCandidates('tagged', picker.gen));
 $('pk-others-more').addEventListener('click', () => loadCandidates('others', picker.gen));
 $('pk-close').addEventListener('click', () => $('picker').close());
-$('picker').addEventListener('close', () => { picker.gen++; if (picker.added) refresh(); });
+$('picker').addEventListener('close', () => {
+  picker.gen++;
+  stopDrawing();
+  if (picker.fileMode) { // closed while adding files: stop there
+    picker.fileMode = false;
+    picker.filesCancelled = true;
+    if (picker.current?.file) picker.current.done(CANCELLED);
+  }
+  if (picker.added) refresh();
+});
 
 // ---- Checking the faces that teach the site someone's face ---------------------------
 // Every face marked as the person, cut out of its photo. A wrong one (someone else) or a poor one (blurry,

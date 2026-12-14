@@ -49,12 +49,20 @@ export async function saveFaces(db, photoId, body = {}, kind = 'face') {
 
 /**
  * Adds faces found by a closer look to a photo that was already scanned. `width`/`height` are the size of the
- * image they were found in; boxes are scaled to the stored scan. Faces overlapping a stored face are skipped.
+ * image they were found in; boxes are scaled to the stored scan. Faces overlapping a stored face are skipped,
+ * except with `drawn: true`: a box someone drew by hand (People page) is always added, since a person chose it,
+ * and the result's `added` lists the new faces' idx.
  */
 export async function addFaces(db, photoId, body = {}, kind = 'face') {
   const K = kindOf(kind);
   const scan = await db.prepare(`SELECT width, height FROM ${K.scans} WHERE photo_id = ?`).bind(photoId).first();
-  if (!scan) return saveFaces(db, photoId, body, kind);
+  const drawn = body.drawn === true;
+  if (!scan && !drawn) return saveFaces(db, photoId, body, kind);
+  if (!scan) { // never scanned: start an empty scan, then add the drawn box to it
+    const r = await saveFaces(db, photoId, { ...body, faces: [] }, kind);
+    if (r.error) return r;
+    return addFaces(db, photoId, body, kind);
+  }
   const width = +body.width, height = +body.height;
   if (!(width > 0 && height > 0)) return { error: 'Bad image size' };
   const faces = (Array.isArray(body.faces) ? body.faces : []).slice(0, 60).map((f) => cleanFace(f, K.dims));
@@ -68,8 +76,15 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
   for (const f of faces) if (onPhoto.has(f.suggested)) f.suggested = null;
   let next = results.reduce((m, r) => Math.max(m, r.idx + 1), 0);
   const stmts = [];
+  const added = [];
   for (const f of faces) {
     const box = { x: f.box.x * sx, y: f.box.y * sy, width: f.box.width * sx, height: f.box.height * sy };
+    if (drawn) {
+      added.push(next);
+      stmts.push(db.prepare(`INSERT INTO ${K.items} (photo_id, idx, box, descriptor, suggested_id) VALUES (?, ?, ?, ?, NULL)`)
+        .bind(photoId, next++, JSON.stringify(box), JSON.stringify(f.descriptor)));
+      continue;
+    }
     // A stored face with no face data (its data was wiped when face recognition was off for the person
     // marked on it) gets this face's data back, so it can be used again.
     const blank = results.findIndex((r, i) => r.blank && !r.filled && overlap(boxes[i], box) > 0.3);
@@ -89,7 +104,8 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
     stmts.push(db.prepare(`UPDATE ${K.scans} SET face_count = (SELECT COUNT(*) FROM ${K.items} WHERE photo_id = ?1) WHERE photo_id = ?1`).bind(photoId));
     await db.batch(stmts);
   }
-  return getFaces(db, photoId, kind);
+  const result = await getFaces(db, photoId, kind);
+  return drawn ? { ...result, added } : result;
 }
 
 /** How far a face (or pet) is from a person's samples: the closest one. Faces use distance, pets likeness. */

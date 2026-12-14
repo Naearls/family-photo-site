@@ -30,7 +30,7 @@ export function applyTag(text, tag) {
 let tagsPromise = null;
 /** Every tag on the site (most used first), loaded once per page. */
 export function loadTags() {
-  tagsPromise ||= fetch('/api/filters', { credentials: 'same-origin' })
+  tagsPromise ||= fetch('/api/tags', { credentials: 'same-origin' }) // every tag, most used first
     .then((r) => (r.ok ? r.json() : { tags: [] }))
     .then((d) => (d.tags || []).map((t) => t.tag))
     .catch(() => []);

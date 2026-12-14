@@ -27,6 +27,7 @@ import { storyRoutes } from './stories.js';
 import { slideshowPhotos } from './slideshow.js';
 import { listAlbums, addAlbumFilter } from './albums.js';
 import { familyAlbumRoutes, favoriteColumn } from './family-albums.js';
+import { tagAdminRoutes } from './tag-admin.js';
 import { sharedRoutes, shareApiRoutes, removeEndedFiles, removeStrayFiles } from './share.js';
 import { withSettings, learnSiteUrl, noteEmail, loadSettings, saveSetting } from './settings.js';
 import { setupRoutes } from './setup.js';
@@ -37,9 +38,11 @@ import { checkRoutes, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 import { lookLink, fetchLinkItem } from './link-import.js';
 import { queueLink, listJobs, stopJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
-import { cachedRead, allTags } from './read-cache.js';
+import { cachedRead, allTags, tagList, noteTags } from './read-cache.js';
 import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
 import { mediaKindParam, mediaKindSql, mediaKindsPresent } from './media-kind.js';
+import { reviewOrder, reviewListSql } from './review-order.js';
+import { speedRoutes } from './speedtest.js';
 import { manifest, makePhoneKey, listPhoneKeys, stopPhoneKey, findPhoneKey, batchFor, notePhoneUpload, readSentFile } from './phone-app.js';
 
 // Sent on every response so nothing is indexed, archived, or shown in image search.
@@ -56,10 +59,14 @@ const ADMIN_PAGES = new Map([
   ['/fixes', '/fixes'], ['/fixes.html', '/fixes'],
   ['/trash', '/trash'], ['/trash.html', '/trash'],
   ['/admin/people', '/people'], ['/people.html', '/people'],
+  ['/admin/tags', '/tags'], ['/tags.html', '/tags'],
   ['/setup', '/setup'], ['/setup.html', '/setup'],
 ]);
 // Pages everyone signed in can use, and the asset each one is served from.
-const FAMILY_PAGES = new Map([['/admin/review', '/review'], ['/review', '/review'], ['/review.html', '/review']]);
+const FAMILY_PAGES = new Map([['/admin/review', '/review'], ['/review', '/review'], ['/review.html', '/review'],
+  ['/speed', '/speed'], ['/speed.html', '/speed']]);
+// When each request arrived, for the speed test page (src/speedtest.js) to tell start-up time apart.
+const arrivedAt = new WeakMap();
 const PENDING_LIMIT = 300;
 // How many recently approved photos Review's "Recently approved" shows.
 const RECENTLY_REVIEWED = 120;
@@ -68,6 +75,7 @@ const DAILY_HOUR_UTC = 14; // the hourly run at 14:23 UTC (morning in the US) do
 
 export default {
   async fetch(request, rawEnv, ctx) {
+    arrivedAt.set(request, Date.now());
     // Site name, address, admin's name and login secret, from the Getting started page (src/settings.js).
     const realEnv = await withSettings(rawEnv);
     const learn = learnSiteUrl(rawEnv, new URL(request.url)).catch((err) => console.error('Site address not saved', err));
@@ -216,6 +224,7 @@ function d1Store(env) {
         ...tagStmts(row.id, tags),
         ...peopleStmts(row.id, personIds),
       ]);
+      await noteTags(env, tags);
     },
     mergeInto: (id, tags, personIds, caption) => mergeDuplicate(env.DB, id, { tags, personIds, caption }),
   };
@@ -292,6 +301,13 @@ async function handle(request, env, ctx = null) {
   }
   if (path === '/api/photos' && request.method === 'GET') return listPhotos(url, env);
   if (path === '/api/filters' && request.method === 'GET') return filters(env);
+  // Every tag, most used first, for the suggestions under tag boxes (src/read-cache.js tagList).
+  // The speed test page's timings (src/speedtest.js).
+  if (path.startsWith('/api/speed/')) {
+    const r = await speedRoutes(request, path, env, Date.now() - (arrivedAt.get(request) ?? Date.now()));
+    if (r) return r;
+  }
+  if (path === '/api/tags' && request.method === 'GET') return json({ tags: await tagList(env) });
   // How many other photos were taken near this one (for "See more photos from this location").
   const mn = request.method === 'GET' && path.match(/^\/api\/photos\/([\w-]+)\/nearby$/);
   if (mn) return json({ count: await nearbyCount(env.DB, mn[1]), meters: NEARBY_METERS });
@@ -357,6 +373,7 @@ async function handle(request, env, ctx = null) {
     const body = await request.json();
     const r = await editPhoto(env.DB, m0[1], { personIds: body.personIds, tags: body.tags });
     if (r.error) return json({ error: r.error }, r.status || 400);
+    await noteTags(env, body.tags);
     return json({ ok: true, photo: await viewerPhoto(env.DB, m0[1]) });
   }
   if (path === '/api/phone-keys' || path.startsWith('/api/phone-keys/')) {
@@ -410,7 +427,7 @@ async function handle(request, env, ctx = null) {
         if (env.DEMO) return json({ error: 'Passwords can’t be changed from the demo.' }, 403);
         return passwordRoutes(request, env);
       }
-      return admin(request, url, env, role);
+      return admin(request, url, env, role, ctx);
     }
     // Getting started is for the real site only.
     if (env.DEMO && ADMIN_PAGES.get(path) === '/setup') return Response.redirect(new URL('/admin', url).toString(), 303);
@@ -706,7 +723,7 @@ async function filters(env) {
   return json({ people: people.results.map((p) => ({ ...p, count: counts.perPerson[p.id] || 0 })), tags: counts.tags, years: counts.years, types });
 }
 
-async function admin(request, url, env, role = 'admin') {
+async function admin(request, url, env, role = 'admin', ctx = null) {
   const path = url.pathname.slice('/api/admin'.length);
   const method = request.method;
   let m;
@@ -724,7 +741,7 @@ async function admin(request, url, env, role = 'admin') {
   const checks = await checkRoutes(request, path, env, json);
   if (checks) return checks;
 
-  // Photos still waiting for face review and a thumbnail, oldest first. ?count=1 gives just the number.
+  // Photos still waiting for face review and a thumbnail, oldest upload first unless ?sort= says otherwise. ?count=1 gives just the number.
   // ?batch=<id>: everything from one upload (the Upload page sends people here when it finishes),
   // whether or not it has been reviewed yet.
   if (path === '/pending' && method === 'GET') {
@@ -739,8 +756,9 @@ async function admin(request, url, env, role = 'admin') {
     if (search) { where += ` AND ${search.sql}`; args.push(...search.args); }
     const { total } = await env.DB.prepare(`SELECT COUNT(*) AS total FROM photos WHERE ${where}`).bind(...args).first();
     if (url.searchParams.get('count')) return json({ total });
-    const { results } = await env.DB.prepare(
-      `SELECT ${PENDING_COLUMNS} FROM photos WHERE ${where} ORDER BY created_at, id LIMIT ?`).bind(...args, PENDING_LIMIT).all();
+    // Review's "Sort by" and "Group by upload" (src/review-order.js).
+    const { results } = await env.DB.prepare(reviewListSql(`${PENDING_COLUMNS}, batch_id, created_at`, where, reviewOrder(url.searchParams)))
+      .bind(...args, PENDING_LIMIT).all();
     return json({ total, photos: results.map(pendingRow) });
   }
 
@@ -764,7 +782,9 @@ async function admin(request, url, env, role = 'admin') {
 
   // Many photos at once: add or take off people and tags, approve, or delete.
   if (path === '/bulk' && method === 'POST') {
-    const result = await bulkEdit(env.DB, await request.json());
+    const body = await request.json();
+    const result = await bulkEdit(env.DB, body);
+    if (!result.error) await noteTags(env, body.addTags);
     return json(result, result.error ? 400 : 200);
   }
   if (path === '/bulk-delete' && method === 'POST') {
@@ -848,8 +868,10 @@ async function admin(request, url, env, role = 'admin') {
   }
 
   if ((m = path.match(/^\/photos\/([\w-]+)$/)) && method === 'PATCH') {
-    const r = await editPhoto(env.DB, m[1], await request.json());
+    const body = await request.json();
+    const r = await editPhoto(env.DB, m[1], body);
     if (r.error) return json({ error: r.error }, r.status || 400);
+    await noteTags(env, body.tags);
     return json({ ok: true, photo: await viewerPhoto(env.DB, m[1]) });
   }
 
@@ -865,22 +887,43 @@ async function admin(request, url, env, role = 'admin') {
     if (res) return res;
   }
 
+  // Admin > Tags & names: rename, merge or remove a tag or a person's name everywhere (src/tag-admin.js).
+  if (path.startsWith('/tags')) {
+    const res = await tagAdminRoutes(request, path, env, json);
+    if (res) return res;
+  }
+
   if (path === '/people' && method === 'GET') {
     // ?lite=1 (the background helper, every few minutes): just the face samples as saved, without
     // rebuilding them or counting everyone's photos, which reads every tagged photo.
+    // ?review=1 (the Review page, which waits for this before it can check photos): no photo counts or sample
+    // photo lists (Review doesn't show them), and out-of-date face samples are rebuilt after answering, so the
+    // page isn't held up by it (approving photos marks everyone on them for a rebuild). The next load has them.
     const lite = url.searchParams.get('lite') === '1';
-    if (!lite) await refreshStaleSamples(env.DB); // face samples rebuilt from the latest marks (src/face-samples.js)
+    const review = url.searchParams.get('review') === '1';
+    const slim = lite || review;
+    const t0 = Date.now();
+    if (!slim) await refreshStaleSamples(env.DB); // face samples rebuilt from the latest marks (src/face-samples.js)
+    else if (review) {
+      const work = refreshStaleSamples(env.DB).catch((err) => console.error('Face samples not rebuilt', err));
+      if (ctx?.waitUntil) ctx.waitUntil(work); else await work;
+    }
+    const t1 = Date.now();
     const { results } = await env.DB.prepare(`SELECT id, name, birthday, pet, no_faces, deceased, passed_on, descriptors, sample_years,
-        ${lite ? "'[]'" : '(SELECT json_group_array(photo_id) FROM face_sample_photos WHERE person_id = people.id)'} AS sample_photo_ids,
-        ${lite ? 'NULL' : '(SELECT COUNT(*) FROM photo_people WHERE person_id = people.id)'} AS photo_count
+        ${slim ? "'[]'" : '(SELECT json_group_array(photo_id) FROM face_sample_photos WHERE person_id = people.id)'} AS sample_photo_ids,
+        ${slim ? 'NULL' : '(SELECT COUNT(*) FROM photo_people WHERE person_id = people.id)'} AS photo_count
       FROM people ORDER BY name`).all();
+    const t2 = Date.now();
     // The face samples are stored as JSON already and come to a few MB for a whole family. They're passed
     // through as they are: reading them in and writing them out again took several times the Worker's CPU allowance.
     const body = results.map(({ descriptors, sample_years, sample_photo_ids, ...p }) => JSON.stringify({ ...p, pet: !!p.pet, no_faces: !!p.no_faces, deceased: !!p.deceased }).slice(0, -1)
       + `,"descriptors":${descriptors || '[]'},"sample_years":${sample_years || '[]'},"sample_photo_ids":${sample_photo_ids || '[]'}}`);
     // Review orders its "Who is in this photo?" names by who was tagged lately (src/recent-people.js).
     const recent = lite ? [] : await recentlyTagged(env.DB);
-    return new Response(`{"people":[${body.join(',')}],"recent":${JSON.stringify(recent)}}`, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    // How long each part took, shown in the browser's network panel (to find what's slow on the live site).
+    const timing = `samples;dur=${t1 - t0}, people;dur=${t2 - t1}, recent;dur=${Date.now() - t2}`;
+    return new Response(`{"people":[${body.join(',')}],"recent":${JSON.stringify(recent)}}`,
+      { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Server-Timing': timing } });
   }
   if (path === '/people' && method === 'POST') {
     let { name, pet, noFaces } = await request.json();

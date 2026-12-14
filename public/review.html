@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#c2603a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Photos">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="admin review-page">
@@ -36,12 +36,23 @@
       <button type="button" class="chip-toggle" data-type="video" aria-pressed="false">Videos</button>
       <button type="button" class="chip-toggle" data-type="pdf" aria-pressed="false">PDFs</button>
     </div>
+    <div class="r-sort" id="r-sort">
+      <label class="r-sort-by">Sort by
+        <select id="sort">
+          <option value="added">Date uploaded, oldest first</option>
+          <option value="added-new">Date uploaded, newest first</option>
+          <option value="taken">Date taken, oldest first</option>
+          <option value="taken-new">Date taken, newest first</option>
+        </select>
+      </label>
+      <label class="r-group" id="group-wrap"><input type="checkbox" id="group"> Group by upload</label>
+    </div>
     <input id="q" type="search" placeholder="Search: Lena (faces guessed too), beach, 2024…" autocomplete="off" enterkeyhint="search" aria-label="Search these photos">
     <div class="row r-select" id="r-select">
       <button type="button" class="link" id="select-all">Select all</button>
       <span id="status" class="muted"></span>
     </div>
-    <p class="muted r-help" id="r-help">Tap a photo to see it bigger, tick who is in it, add a caption and tags, then press Save and approve (or just Save to keep your changes and approve later). To do many at once, tap the circle in each photo’s corner and use the bar at the bottom.</p>
+    <p class="muted r-help" id="r-help">Tap a photo to see it bigger, tick who is in it, add a caption and tags, then press Save and approve (or just Save to keep your changes and approve later). To do many at once, tap the circle in each photo’s corner and use the panel that opens (on the right on a computer, at the bottom on a phone).</p>
   </div>
 
   <main id="r-main">
@@ -60,7 +71,10 @@
     <div class="bulk-inner">
       <div class="row bulk-head">
         <strong id="sel-count"></strong>
-        <button type="button" class="link" id="bulk-clear">Clear</button>
+        <span class="bulk-head-btns">
+          <button type="button" class="link bulk-toggle" id="bulk-toggle" aria-expanded="false" aria-controls="bulk-extra">More ▾</button>
+          <button type="button" class="link" id="bulk-clear">Clear</button>
+        </span>
       </div>
       <div class="row bulk-actions">
         <button type="button" id="bulk-approve">Approve</button>
@@ -69,6 +83,7 @@
         <button type="button" id="bulk-list" class="secondary">＋ Add to share list</button>
         <button type="button" id="bulk-delete" class="link danger">Move to Trash</button>
       </div>
+      <div class="bulk-extra" id="bulk-extra">
       <div class="bulk-suggest" id="bulk-suggest" hidden>
         <span class="muted small-text">Suggested tags. Tap one to add it to the picked photos it was suggested for:</span>
         <div class="chips-row" id="bulk-suggest-chips"></div>
@@ -88,6 +103,7 @@
           <button type="button" id="bulk-remove" class="link">Take off selected</button>
         </div>
         <p class="muted small-text" id="bulk-hint">Tap people and/or type tags, then choose Add or Take off.</p>
+      </div>
       </div>
       <p id="bulk-msg" class="muted small-text" aria-live="polite"></p>
     </div>
@@ -117,6 +133,7 @@
       <button type="button" class="link d-back" id="d-back" hidden>‹ Back to the last photo</button>
       <p class="small-text d-reopened" id="d-reopened" hidden>Already approved. Fix anything, then press Save changes.</p>
       <p class="status muted" id="d-status"></p>
+      <p class="d-place" id="d-place" hidden></p>
       <div class="row d-quick">
         <button type="button" id="d-fav" class="fav" aria-pressed="false">☆ Favorite</button>
         <button type="button" id="d-album" class="secondary" title="Put this photo in one of the family's albums">＋ Add to album</button>
@@ -132,10 +149,10 @@
       <div class="suggested" id="d-suggest" hidden><span class="muted small-text">Suggested:</span> <span class="chips-row" id="d-suggest-chips"></span></div>
       <label>Date taken <input id="d-date" placeholder="Unknown. Type e.g. June 2024" autocomplete="off"></label>
       <p class="muted small-text" id="d-date-hint"></p>
-      <div class="row">
+      <div class="row d-actions">
         <button type="button" id="d-save">Save and approve</button>
         <button type="button" id="d-keep" class="secondary" title="Keeps your changes; the photo stays in Needs review">Save</button>
-        <button type="button" id="d-delete" class="danger">Move to Trash</button>
+        <button type="button" id="d-delete" class="danger" aria-label="Move to Trash"><span class="d-wide">Move to </span>Trash</button>
       </div>
     </div>
   </dialog>

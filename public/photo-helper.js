@@ -179,6 +179,7 @@ async function run(computer) {
     showBadge(left ? leftText(left) : heicText());
     // One photo per turn of the lock, so a Review tab that opens meanwhile gets its turn quickly.
     let did = false;
+    let scanning = null; // the photo's "what's in it" scan, waited for outside the lock
     const turn = async () => {
       if (left) {
         const { photos, left: now } = await getJson('/api/admin/checks/claim', { method: 'POST', body: JSON.stringify({ limit: 1 }) });
@@ -189,7 +190,10 @@ async function run(computer) {
         showBadge(leftText(now));
         current = p.id;
         try {
-          const r = await tools.checkPhoto(p, { people, allTags, personIds: p.person_ids, tags: p.tags, waitForLabels: true });
+          // The "what's in it" scan (slow for videos) finishes after the lock is let go, so a Review tab waiting for
+          // its turn isn't held up by it; the helper still waits for it before taking the next photo.
+          const r = await tools.checkPhoto(p, { people, allTags, personIds: p.person_ids, tags: p.tags });
+          scanning = r.labelsDone;
           post?.postMessage({ type: 'checked', id: p.id, p: { r2_key: p.r2_key, content_type: p.content_type, thumb_key: p.thumb_key },
             matches: r.matches, suggested: r.suggested, merged: r.merged });
         } catch (err) {
@@ -206,6 +210,7 @@ async function run(computer) {
     };
     if (navigator.locks) await navigator.locks.request(HELPER_LOCK, turn);
     else await turn();
+    await scanning;
     // Nothing could be claimed: another browser has the rest. Look again in a while.
     if (!did) { showBadge(''); await sleep(flagged() ? 60_000 : IDLE_POLL_MS); continue; }
     if (failed > 20) { showBadge(''); return; } // something is wrong in this browser; leave it to Review

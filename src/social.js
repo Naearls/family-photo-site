@@ -1,5 +1,6 @@
 // Hearts, comments and "suggest a fix", plus the admin's daily summary of suggestions.
 import { cleanTag } from './ingest.js';
+import { noteTags } from './read-cache.js';
 import { moveToTrash } from './trash.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -99,8 +100,10 @@ export async function socialAdminRoutes(request, path, env) {
     }
     if (m[2] === 'approve') {
       const people = (await env.DB.prepare('SELECT id FROM people').all()).results.map((r) => r.id);
-      const stmts = changeStatements(env, s.photo_id, cleanChanges(JSON.parse(s.changes), new Set(people)));
+      const changes = cleanChanges(JSON.parse(s.changes), new Set(people));
+      const stmts = changeStatements(env, s.photo_id, changes);
       if (stmts.length) await env.DB.batch(stmts);
+      await noteTags(env, changes.addTags);
     }
     await env.DB.prepare("UPDATE suggestions SET status = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?")
       .bind(m[2] === 'approve' ? 'approved' : 'declined', Number(m[1])).run();

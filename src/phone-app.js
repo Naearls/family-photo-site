@@ -17,7 +17,8 @@ export function manifest(env) {
   const name = String(env.SITE_NAME || 'Family Photos').slice(0, 60);
   return {
     name,
-    short_name: name.length > 14 ? 'Photos' : name,
+    // The name under the home-screen icon. Plain "Photos" was mixed up with the phone's own Photos app.
+    short_name: name.length > 14 ? 'Family Photos' : name,
     id: '/',
     start_url: '/',
     scope: '/',

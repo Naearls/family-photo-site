@@ -69,13 +69,24 @@ let kind = '';              // "Show": '' for everything, or 'photo', 'video' or
 /** The Show choice for a request: `?type=video` (or `&type=…` after other parameters), or nothing. */
 const kindQ = (sep = '?') => (kind ? `${sep}type=${kind}` : '');
 /** Needs review and Recently approved: the Show choice and the search box, as `?type=…&q=…` (or nothing). */
-const listQ = () => {
+const listQ = ({ order = false } = {}) => {
   const u = new URLSearchParams();
   if (kind) u.set('type', kind);
   const text = $('q').value.trim();
   if (text) { u.set('q', text); u.set('today', localToday()); }
+  if (order && sortBy !== 'added') u.set('sort', sortBy);
+  if (order && grouped && mode === 'review') u.set('group', '1');
   return u.toString() ? `?${u}` : '';
 };
+// Needs review's "Sort by" and "Group by upload" (src/review-order.js), remembered on this device.
+const SORT_KEY = 'fp_review_sort';
+const GROUP_KEY = 'fp_review_group';
+const SORTS = ['added', 'added-new', 'taken', 'taken-new'];
+const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+let sortBy = SORTS.includes(stored(SORT_KEY)) ? stored(SORT_KEY) : 'added';
+let grouped = stored(GROUP_KEY) === '1';
+/** Modes the sort applies to: Needs review, and Just uploaded (which is one upload, so never grouped). */
+const sorting = () => mode === 'review' || mode === 'batch';
 const SEARCH_MODES = ['review', 'reviewed', 'all'];
 let total = 0;                // photos waiting for review in all
 let undatedTotal = 0;         // photos nobody knows the date of
@@ -91,6 +102,8 @@ let modelsOk = null;           // null while face recognition is still loading
 let modelsReady = null;
 let queueRun = Promise.resolve(); // the current background face-matching pass
 let petsReady = Promise.resolve(false); // picture models: find pets and suggest tags
+let peopleReady = Promise.resolve(); // the family list has arrived (start)
+let tagsReady = Promise.resolve();   // every tag has arrived (start)
 let allTags = [];               // every tag on the site, so suggestions use the family's own spelling
 const humans = () => people.filter((x) => !x.pet);
 const pets = () => people.filter((x) => x.pet);
@@ -125,15 +138,15 @@ const redrawBoxes = (it) => drawBoxes($('d-boxes'), it.size.w, it.size.h, allBox
 // ---- Loading ----------------------------------------------------------------
 async function load({ append = false } = {}) {
   const g = append ? gen : ++gen;
-  if (!append) { items = []; selected.clear(); anchor = null; $('grid').replaceChildren(); }
+  if (!append) { items = []; selected.clear(); anchor = null; $('grid').replaceChildren(); tileWatch?.disconnect(); onScreen.clear(); }
   $('status').textContent = 'Loading…';
   $('more').hidden = true;
   let fresh;
   try {
     if (mode === 'batch') {
-      fresh = (await api(`/api/admin/pending?batch=${encodeURIComponent(batch)}${kindQ('&')}`)).photos;
+      fresh = (await api(`/api/admin/pending?batch=${encodeURIComponent(batch)}${kindQ('&')}${sortBy !== 'added' ? `&sort=${sortBy}` : ''}`)).photos;
     } else if (mode === 'review') {
-      const data = await api(`/api/admin/pending${listQ()}`);
+      const data = await api(`/api/admin/pending${listQ({ order: true })}`);
       total = data.total;
       fresh = data.photos;
     } else if (mode === 'reviewed') {
@@ -153,6 +166,7 @@ async function load({ append = false } = {}) {
   const added = fresh.map(normalize);
   items.push(...added);
   for (const it of added) $('grid').append(renderTile(it));
+  paintGroups();
   $('more').hidden = mode !== 'all' || nextOffset == null;
   $('empty').hidden = items.length > 0;
   const kindName = { photo: 'photos', video: 'videos', pdf: 'PDFs' }[kind];
@@ -199,11 +213,87 @@ function updateStatus() {
   if (!items.length) { $('status').textContent = ''; return; }
   if (modelsOk === null) { $('status').textContent = 'Loading face recognition…'; return; }
   const done = items.filter((it) => it.state === 'done' || it.state === 'checked' || it.state === 'failed').length;
-  const more = mode === 'review' && total > items.length ? ` Showing the oldest ${items.length} of ${total}; the rest appear as you approve these.` : '';
+  const first = { added: 'oldest', 'added-new': 'newest', taken: 'oldest', 'taken-new': 'newest' }[sortBy];
+  const more = mode === 'review' && total > items.length ? ` Showing the ${first} ${items.length} of ${total}; the rest appear as you approve these.` : '';
   if (modelsOk === false) $('status').textContent = `Face matching couldn’t load in this browser, so tick names by hand.${more}`;
   else if (done < items.length && pets().length) $('status').textContent = `Matching faces and pets: ${done} of ${items.length} checked…${more}`;
   else if (done < items.length) $('status').textContent = `Matching faces: ${done} of ${items.length} checked…${more}`;
   else $('status').textContent = `Face matching finished for ${plural(items.length, 'photo')}.${more}`;
+}
+
+// ---- Group by upload ---------------------------------------------------------
+// A heading above each batch (one email, upload, link import or run of phone shares): who sent it, when it
+// came in, how many are here, and a button to pick them all (to tag or approve the whole batch at once).
+function paintGroups() {
+  for (const h of $('grid').querySelectorAll('.r-group-head')) h.remove();
+  if (!(grouped && mode === 'review')) return;
+  let start = 0;
+  for (let i = 1; i <= items.length; i++) {
+    if (i < items.length && items[i].p.group_id === items[start].p.group_id) continue;
+    const members = items.slice(start, i);
+    members[0].el?.before(groupHead(members));
+    start = i;
+  }
+}
+
+function groupHead(members) {
+  const p = members[0].p;
+  const head = document.createElement('div');
+  head.className = 'r-group-head';
+  const who = p.sender_name || p.sender || 'Upload';
+  const when = p.created_at ? new Date(/Z$/.test(p.created_at) ? p.created_at : `${p.created_at}Z`) : null;
+  const whenText = when && !Number.isNaN(when.getTime())
+    ? when.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: when.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: 'numeric', minute: '2-digit' })
+    : '';
+  const label = document.createElement('span');
+  label.className = 'g-label';
+  label.append(Object.assign(document.createElement('strong'), { textContent: who }),
+    document.createTextNode(`${whenText ? ` · ${whenText}` : ''} · ${plural(members.length, 'photo')}`));
+  const pick = document.createElement('button');
+  pick.type = 'button'; pick.className = 'link g-pick';
+  const ids = members.map((it) => it.p.id);
+  const allOn = () => ids.every((id) => selected.has(id));
+  pick.textContent = allOn() ? 'Unpick these' : 'Pick these';
+  pick.addEventListener('click', () => {
+    const on = !allOn();
+    for (const id of ids) on ? selected.add(id) : selected.delete(id);
+    refreshSelection();
+  });
+  head.append(label, pick);
+  return head;
+}
+
+/** Keeps each group's "Pick these" / "Unpick these" in step with what is picked. */
+function paintGroupPicks() {
+  for (const head of $('grid').querySelectorAll('.r-group-head')) {
+    const tiles = [];
+    for (let el = head.nextElementSibling; el && !el.classList.contains('r-group-head'); el = el.nextElementSibling) tiles.push(el);
+    const on = tiles.length && tiles.every((el) => el.classList.contains('selected'));
+    head.querySelector('.g-pick').textContent = on ? 'Unpick these' : 'Pick these';
+  }
+}
+
+function showSortControls() {
+  $('r-sort').hidden = !sorting();
+  $('group-wrap').hidden = mode !== 'review';
+}
+
+function setUpSort() {
+  $('sort').value = sortBy;
+  $('group').checked = grouped;
+  showSortControls();
+  $('sort').addEventListener('change', () => {
+    sortBy = SORTS.includes($('sort').value) ? $('sort').value : 'added';
+    try { localStorage.setItem(SORT_KEY, sortBy); } catch { /* private mode */ }
+    handled = []; // "‹ Back" only goes back within one list
+    load();
+  });
+  $('group').addEventListener('change', () => {
+    grouped = $('group').checked;
+    try { localStorage.setItem(GROUP_KEY, grouped ? '1' : '0'); } catch { /* private mode */ }
+    handled = [];
+    load();
+  });
 }
 
 // ---- Tiles --------------------------------------------------------------------
@@ -216,8 +306,13 @@ function renderTile(it) {
   const img = document.createElement('img');
   img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
   if (it.p.thumb_key) img.src = media(it.p.thumb_key);
-  else if ((mode === 'all' || mode === 'reviewed') && !isVideo(it.p) && !isPdf(it.p)) img.src = media(it.p.r2_key);
-  else img.hidden = true;
+  // No small copy yet (a new photo not checked so far): show the photo itself while it waits its turn, rather
+  // than an empty square for minutes. Only the tiles on screen load (lazy), and the face check reuses the same
+  // download (media is cached). iPhone photos most browsers can't show stay hidden until their copy is made.
+  else if (!isVideo(it.p) && !isPdf(it.p) && it.p.content_type.startsWith('image/') && !isHeic(it.p)) {
+    img.src = media(it.p.r2_key);
+    img.addEventListener('error', () => { if (!it.p.thumb_key) img.hidden = true; }, { once: true });
+  } else img.hidden = true;
   open.append(img);
   if (isVideo(it.p)) {
     // Easy to spot: a big play button in the middle and a "▶ 0:42" badge in the corner.
@@ -238,6 +333,7 @@ function renderTile(it) {
   check.addEventListener('click', (e) => toggleSelect(it, e.shiftKey));
   el.append(open, check);
   it.el = el;
+  tileWatch?.observe(el);
   updateTile(it);
   return el;
 }
@@ -266,10 +362,12 @@ function setThumb(it, url) {
 // photos another tab or computer has already checked arrive ready (loaded from the site, not redone).
 async function processQueue(g) {
   await modelsReady;
+  await peopleReady;
+  await tagsReady;
   const work = async () => {
-    for (const it of items) {
+    for (let it; (it = nextToCheck());) {
       if (g !== gen) return;
-      if (it.state === 'waiting') await ensureProcessed(it);
+      await ensureProcessed(it);
       updateStatus();
       if (selected.has(it.p.id)) renderBulkSuggest();
     }
@@ -277,6 +375,25 @@ async function processQueue(g) {
   if (navigator.locks) await navigator.locks.request(HELPER_LOCK, work);
   else await work();
   updateStatus();
+}
+
+// Tiles on screen right now, so the photos someone is looking at are checked first (then the rest, in list order).
+const onScreen = new Set();
+const tileWatch = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (e.isIntersecting) onScreen.add(e.target); else onScreen.delete(e.target);
+  }
+}, { rootMargin: '200px 0px' });
+
+/** The next photo to check: the first one waiting that's on screen, else the first one waiting. */
+function nextToCheck() {
+  let first = null;
+  for (const it of items) {
+    if (it.state !== 'waiting' || it.promise) continue;
+    if (onScreen.has(it.el)) return it;
+    first ||= it;
+  }
+  return first;
 }
 
 /** Makes a thumbnail if there isn't one and finds faces. Safe to call more than once. */
@@ -294,6 +411,8 @@ function applyFound(it, r) {
 
 async function processItem(it) {
   await modelsReady;
+  await peopleReady;
+  await tagsReady;
   await petsReady;
   it.state = 'working'; updateTile(it);
   try {
@@ -315,6 +434,8 @@ async function processItem(it) {
 /** A photo already checked (in the background, or by another browser): load what was found. */
 async function restoreItem(it) {
   await modelsReady;
+  await peopleReady;
+  await tagsReady;
   await petsReady;
   try {
     applyFound(it, await loadCheck(it.p));
@@ -365,6 +486,28 @@ async function markFace(it, index, person) {
 }
 
 // ---- Picking photos ------------------------------------------------------------
+function fitBulkToKeyboard() {
+  const bulk = $('bulk');
+  const vv = window.visualViewport;
+  const covered = vv && innerWidth < 900 ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
+  bulk.style.bottom = covered ? `${covered}px` : '';
+  bulk.style.maxHeight = covered ? `${Math.round(vv.height * 0.8)}px` : '';
+  const f = document.activeElement;
+  if (!covered || !f || f.tagName !== 'INPUT' || !bulk.contains(f)) return;
+  // Put the box near the top of the bar, leaving room under it for tag suggestions.
+  const r = f.getBoundingClientRect();
+  const b = bulk.getBoundingClientRect();
+  bulk.scrollTop += r.top - b.top - 36;
+}
+fitBulkToKeyboard.watch = () => {
+  let t = 0;
+  const later = () => { clearTimeout(t); t = setTimeout(fitBulkToKeyboard, 60); };
+  window.visualViewport?.addEventListener('resize', later);
+  window.visualViewport?.addEventListener('scroll', later);
+  $('bulk').addEventListener('focusin', () => { later(); setTimeout(fitBulkToKeyboard, 350); });
+  $('bulk').addEventListener('focusout', () => setTimeout(fitBulkToKeyboard, 150));
+};
+
 function toggleSelect(it, range) {
   const i = items.indexOf(it);
   const on = !selected.has(it.p.id);
@@ -388,6 +531,7 @@ function refreshSelection() {
     ? 'Tap people and/or type tags. Approve adds them too, or use Add to keep the photos waiting for review.'
     : 'Tap people and/or type tags, then choose Add or Take off.';
   $('select-all').textContent = n && n === items.length ? 'Clear selection' : 'Select all';
+  paintGroupPicks();
   paintBulkFavorite();
   renderBulkSuggest();
   renderPickedDates();
@@ -470,6 +614,7 @@ function removeItems(ids) {
   const counted = gone.size - items.filter((it) => gone.has(it.p.id) && it.reopened).length;
   for (const it of items) if (gone.has(it.p.id)) it.el?.remove();
   items = items.filter((it) => !gone.has(it.p.id));
+  paintGroups();
   for (const id of gone) selected.delete(id);
   if (mode === 'review') total = Math.max(0, total - counted);
   if (mode === 'undated') undatedTotal = Math.max(0, undatedTotal - counted);
@@ -512,7 +657,8 @@ async function bulk(action) {
   }
   if (action === 'delete' && !confirm(`Move ${n} to the Trash? They disappear for everyone. You can put them back from the Trash for 30 days.`)) return;
   if (action === 'approve') {
-    const unchecked = picked.filter((it) => it.state !== 'done' && !isVideo(it.p) && modelsOk).length;
+    // Photos checked in the background ("checked") count as done, the same as in the line at the top.
+    const unchecked = picked.filter((it) => it.state !== 'done' && it.state !== 'checked' && !isVideo(it.p) && modelsOk).length;
     if (unchecked && !confirm(`Faces haven’t been checked yet in ${plural(unchecked, 'photo')}. Approve anyway? Only the people you tapped will be added to those.`)) return;
   }
 
@@ -574,7 +720,25 @@ function showVideoCover() {
   $('d-vid-cover').hidden = false; $('d-vid-len').textContent = '';
 }
 
+/** Where the photo was taken, when its file had a location: the place's name once it has been looked up
+ * (src/places.js), and a link that opens the spot in a map. */
+function showPlace(p) {
+  const box = $('d-place');
+  box.replaceChildren();
+  box.hidden = p.lat == null || p.lon == null;
+  if (box.hidden) return;
+  const name = document.createElement('span');
+  name.className = 'd-place-name';
+  name.textContent = `📍 ${p.place_label || 'Has a location (place name not looked up yet)'}`;
+  const map = Object.assign(document.createElement('a'), {
+    href: `https://www.google.com/maps/search/?api=1&query=${Number(p.lat)},${Number(p.lon)}`,
+    target: '_blank', rel: 'noopener', textContent: 'Open in map',
+  });
+  box.append(name, ' ', map);
+}
+
 async function openDetail(i) {
+  await peopleReady; // the names to tick (only waits in the first moments after the page opens)
   const it = items[i];
   if (!it) { $('detail').close(); return; }
   cur = i;
@@ -592,6 +756,7 @@ async function openDetail(i) {
   $('d-keep').hidden = !reviewing() || again; // Save without approving: fix names now, approve later
   $('d-reopened').hidden = !again;
   paintFavorite($('d-fav'), p.favorite);
+  showPlace(p);
   updateBack();
   $('d-prev').disabled = i === 0 && !backHere();
   $('d-next').disabled = i === items.length - 1;
@@ -624,7 +789,7 @@ async function openDetail(i) {
     img.hidden = false; showBig(img, bigSrc(p), media(p.r2_key)); $('d-full').hidden = false;
     status.textContent = it.state === 'done' ? '' : 'Looking for faces…';
   }
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) { dlg.showModal(); showWho(); } // the list's width (2 or 3 names a row) is only known once it shows
   // Fetch the next photo's picture now, so it's ready when this one is saved.
   const nextP = items[i + 1]?.p;
   if (nextP && !isVideo(nextP) && !isPdf(nextP)) new Image().src = bigSrc(nextP);
@@ -714,18 +879,25 @@ function addWhoBox(it, person, checked, show = true) {
   });
   label.dataset.id = person.id;
   // ☆ pins them to the top of this list and the "Who is this?" menu.
-  label.append(cb, ` ${person.name}`, pinButton(person, () => { showWho(); renderBulkPeople(); }));
+  label.append(cb, Object.assign(document.createElement('span'), { className: 'who-name', textContent: person.name, title: person.name }), pinButton(person, () => { showWho(); renderBulkPeople(); }));
   $('d-who-list').append(label);
   boxes[person.id] = cb;
   if (show) showWho();
 }
 
 /**
- * "Who is in this photo?": a search box with at most WHO_ROWS names under it. With nothing typed: whoever is
+ * "Who is in this photo?": a search box with WHO_ROWS rows of names under it, two or three to a row depending on
+ * the screen width (whoMax). With nothing typed: whoever is
  * ticked, then pinned names (★), then people tagged lately, then everyone else by name. Typing narrows it to
  * matching names, with "+ Add <name>" for someone new. The rest stay on the page, hidden, so saving sees every tick.
  */
-const WHO_ROWS = 6;
+const WHO_ROWS = 5;
+/** How many names fill WHO_ROWS rows: the list is a grid that fits 2 names a row on phones and 3 on wider screens. */
+function whoCols() {
+  const cols = getComputedStyle($('d-who-list')).gridTemplateColumns.split(' ').filter((c) => c.endsWith('px')).length;
+  return Math.min(3, Math.max(2, cols));
+}
+function whoMax() { return WHO_ROWS * whoCols(); }
 function showWho() {
   const list = $('d-who-list');
   const q = $('d-who-q').value;
@@ -733,17 +905,34 @@ function showWho() {
   const labels = new Map([...list.querySelectorAll('label[data-id]')].map((l) => [Number(l.dataset.id), l]));
   const all = whoOrder(people.filter((p) => labels.has(Number(p.id))));
   let shown;
-  if (typed) shown = filterPeople(all, typed).slice(0, WHO_ROWS);
+  const max = whoMax();
+  if (typed) shown = filterPeople(all, typed).slice(0, max);
   else {
     const ticked = all.filter((p) => boxes[p.id]?.checked);
-    shown = [...ticked, ...all.filter((p) => !boxes[p.id]?.checked)].slice(0, Math.max(WHO_ROWS, ticked.length));
+    const rest = all.filter((p) => !boxes[p.id]?.checked);
+    // Someone just added comes straight after the ticked names, ahead of pins, so they can be ticked again on
+    // the next photo without typing. And when pins alone would fill every row, the last row is kept for people
+    // tagged lately who aren't pinned, so a long pinned list never hides them.
+    const added = newlyAdded();
+    const fresh = rest.filter((p) => added.has(Number(p.id))).sort((a, b) => added.get(Number(b.id)) - added.get(Number(a.id)));
+    const others = rest.filter((p) => !added.has(Number(p.id)));
+    const room = Math.max(0, max - ticked.length - fresh.length);
+    const pins = pinnedIds();
+    const pinned = others.filter((p) => pins.has(Number(p.id)));
+    const lately = new Set([...localRecent(), ...recent].map(Number));
+    const unpinned = others.filter((p) => !pins.has(Number(p.id)) && lately.has(Number(p.id)));
+    const keep = pinned.length >= room && unpinned.length ? Math.min(whoCols(), room, unpinned.length) : 0;
+    const head = [...pinned.slice(0, room - keep), ...unpinned.slice(0, keep)];
+    const tail = others.filter((p) => !head.includes(p));
+    shown = [...ticked, ...fresh, ...head, ...tail].slice(0, Math.max(max, ticked.length + fresh.length));
   }
   const on = new Set(shown.map((p) => Number(p.id)));
   for (const p of shown) { const l = labels.get(Number(p.id)); l.hidden = false; list.append(l); }
   for (const [id, l] of labels) if (!on.has(id)) { l.hidden = true; list.append(l); }
   list.querySelector('p')?.remove();
   if (!people.length) list.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Type a name above to add someone, or add family on the People page (Admin › People).' }));
-  else if (typed && !shown.length) list.append(Object.assign(document.createElement('p'), { className: 'muted small-text', textContent: `No one called “${typed}”.` }));
+  else if (typed && !shown.length) refreshPeople(); // added on another page or device since this one loaded?
+  if (people.length && typed && !shown.length) list.append(Object.assign(document.createElement('p'), { className: 'muted small-text', textContent: `No one called “${typed}”.` }));
   const isNew = isNewName(people, typed);
   $('d-who-add').hidden = !isNew;
   $('d-who-add-btn').textContent = `＋ Add “${typed}”`;
@@ -772,6 +961,25 @@ function localRecent() {
 function rememberRecent(ids) {
   const list = [...new Set([...ids.map(Number), ...localRecent()])].slice(0, 30);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* private mode */ }
+}
+
+/**
+ * People added from Review on this device lately (id -> when), kept NEW_DAYS days, so they come first in the
+ * "Who is in this photo?" list on the next photos (and after a reload) instead of having to be typed again.
+ */
+const NEW_KEY = 'fp_new_people';
+const NEW_DAYS = 3;
+function newlyAdded() {
+  const since = Date.now() - NEW_DAYS * 864e5;
+  try {
+    const l = JSON.parse(localStorage.getItem(NEW_KEY) || '[]');
+    return new Map((Array.isArray(l) ? l : []).filter((x) => Number.isFinite(Number(x?.id)) && x.at > since).map((x) => [Number(x.id), x.at]));
+  } catch { return new Map(); }
+}
+function rememberAdded(id) {
+  const list = [...newlyAdded()].filter(([k]) => k !== Number(id)).map(([k, at]) => ({ id: k, at }));
+  list.unshift({ id: Number(id), at: Date.now() });
+  try { localStorage.setItem(NEW_KEY, JSON.stringify(list.slice(0, 10))); } catch { /* private mode */ }
 }
 
 function clearWhoSearch() {
@@ -820,11 +1028,41 @@ function whoKeys(e) {
   else addWhoTyped();
 }
 
+/**
+ * Picks up people added since this page loaded: on another page, computer or phone, or in another tab (a Review
+ * page left open in the background keeps the list it started with). Runs when the page comes back into view and
+ * when a name typed in "Who is in this photo?" isn't found, at most every PEOPLE_FRESH_MS. Reads only the people
+ * list (?lite=1), not their photo counts.
+ */
+const PEOPLE_FRESH_MS = 30_000;
+let peopleCheckedAt = Date.now();
+let peopleCheck = null;
+function refreshPeople() {
+  if (peopleCheck || Date.now() - peopleCheckedAt < PEOPLE_FRESH_MS) return peopleCheck;
+  peopleCheck = api('/api/admin/people?lite=1').then(({ people: latest = [] }) => {
+    peopleCheckedAt = Date.now();
+    const known = new Set(people.map((x) => Number(x.id)));
+    const added = latest.filter((x) => !known.has(Number(x.id)));
+    // Renamed elsewhere (Admin > Tags & names): show the new name.
+    for (const x of latest) { const mine = people.find((y) => Number(y.id) === Number(x.id)); if (mine && mine.name !== x.name) { mine.name = x.name; names.set(mine.id, x.name); } }
+    if (!added.length) return;
+    people.push(...added);
+    people.sort((a, b) => a.name.localeCompare(b.name));
+    for (const x of added) names.set(x.id, x.name);
+    renderBulkPeople();
+    const it = items[cur];
+    if (it && $('detail').open) { for (const x of added) if (!boxes[x.id]) addWhoBox(it, x, false, false); showWho(); }
+  }).catch(() => {}).finally(() => { peopleCheck = null; });
+  return peopleCheck;
+}
+
 /** Adds someone typed into the "Who is this?" menu to the family list (or finds them if they're on it already). */
 async function addPerson(name, faces) {
   const { person } = await send('/api/admin/people', { name, noFaces: !faces });
   if (!person) throw new Error('Couldn’t add them. Try again.');
   if (person.pet) throw new Error(`${person.name} is a pet on the family list.`);
+  rememberAdded(person.id);
+  rememberRecent([person.id]);
   if (!people.some((x) => x.id === person.id)) {
     people.push(person);
     people.sort((a, b) => a.name.localeCompare(b.name));
@@ -1088,6 +1326,7 @@ function setMode(m) {
   handled = []; // "‹ Back" only goes back within one list
   for (const t of ['review', 'undated', 'batch', 'reviewed', 'all', 'merges']) $(`tab-${t}`).setAttribute('aria-pressed', String(m === t));
   $('q').hidden = !SEARCH_MODES.includes(m);
+  showSortControls();
   $('q').placeholder = m === 'all' ? 'Search: Emma beach 2024, June to August…' : 'Search: Lena (faces guessed too), beach, 2024…';
   const merges = m === 'merges';
   for (const id of ['r-main', 'r-select', 'r-help']) $(id).hidden = merges;
@@ -1219,6 +1458,8 @@ function paintBulkFavorite() {
 
 function init() {
   $('d-who-q').addEventListener('input', showWho);
+  // Turning a phone sideways can change 2 names a row into 3, so refill the rows.
+  window.addEventListener('resize', () => { if ($('detail').open) showWho(); });
   $('d-who-q').addEventListener('keydown', whoKeys);
   $('d-who-add-btn').addEventListener('click', addWhoTyped);
   $('tab-review').addEventListener('click', () => setMode('review'));
@@ -1242,6 +1483,15 @@ function init() {
     refreshSelection();
   });
   $('bulk-clear').addEventListener('click', () => { selected.clear(); refreshSelection(); });
+  // On phones the keyboard covers the bottom of the screen: lift the bar above it and keep the box being typed in showing.
+  fitBulkToKeyboard.watch();
+  // On phones the picked-photos bar stays small: date, people and tags open on request.
+  $('bulk-toggle').addEventListener('click', () => {
+    const open = !$('bulk').classList.contains('open');
+    $('bulk').classList.toggle('open', open);
+    $('bulk-toggle').setAttribute('aria-expanded', String(open));
+    $('bulk-toggle').textContent = open ? 'Less ▴' : 'More ▾';
+  });
   $('bulk-approve').addEventListener('click', () => bulk('approve'));
   $('bulk-add').addEventListener('click', () => bulk('add'));
   $('bulk-remove').addEventListener('click', () => bulk('remove'));
@@ -1316,6 +1566,18 @@ async function start() {
   init();
   becomeHelper(); // this browser keeps checking new photos in the background on the rest of the site
   modelsReady = loadModels().then((ok) => { modelsOk = ok; updateStatus(); });
+  petsReady = loadPetModels();
+  // The family list (with everyone's face samples, a few MB) and the tags load alongside the photos, not before
+  // them: the photos show as soon as their list arrives, and names fill in on the tiles when the family list does.
+  // Checking photos (processQueue) and the bigger view wait for both.
+  peopleReady = api('/api/admin/people?review=1').then((d) => {
+    people = d.people || []; recent = d.recent || [];
+    peopleCheckedAt = Date.now();
+    for (const p of people) names.set(p.id, p.name);
+    renderBulkPeople();
+    items.forEach(updateTile);
+  }).catch((err) => { $('status').textContent = err.message; });
+  tagsReady = loadTags().then((t) => { allTags = t; });
   isAdmin = (await whoAmI()).role === 'admin'; // also brings the admin's pins from the site
   document.querySelectorAll('.admin-only').forEach((el) => { el.hidden = !isAdmin; });
   $('tab-batch').hidden = !batch;
@@ -1323,11 +1585,11 @@ async function start() {
   const show = new URLSearchParams(location.search).get('show');
   $('tab-merges').hidden = true;
   if (isAdmin) api('/api/admin/merges').then(({ merges }) => { mergesTotal = merges.length; $('tab-merges').hidden = !mergesTotal && show !== 'merges'; updateMergesCount(); }).catch(() => {});
-  ({ people, recent = [] } = await api('/api/admin/people'));
-  for (const p of people) names.set(p.id, p.name);
-  [petsReady, allTags] = [loadPetModels(), await loadTags()];
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshPeople(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) refreshPeople(); }); // came back with the Back button
   renderBulkPeople();
   setUpKinds();
+  setUpSort();
   api(`/api/admin/undated?count=1${kindQ('&')}`).then((d) => { undatedTotal = d.total; updateCount(); }).catch(() => {});
   if (batch) setMode('batch');
   else if (show === 'undated') setMode('undated');

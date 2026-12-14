@@ -60,6 +60,46 @@ export async function detect(img, { minConfidence = 0.5 } = {}) {
 }
 
 /**
+ * A face inside a box someone drew by hand, as { box, descriptor, found }. The area around the box is
+ * enlarged and searched again with a very loose detector, so a small or turned face the first look missed
+ * usually gets found (found: true, with the face's own box). If it still isn't, the drawn box itself is
+ * described (found: false): less exact, but it lets someone teach the site a face it can't find.
+ * Resolves to null if face recognition isn't loaded.
+ */
+export async function describeBox(img, box) {
+  if (!faceapi) return null;
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  const pad = Math.max(box.width, box.height) * 0.4;
+  const sx = Math.max(0, box.x - pad), sy = Math.max(0, box.y - pad);
+  const sw = Math.min(w, box.x + box.width + pad) - sx, sh = Math.min(h, box.y + box.height + pad) - sy;
+  const scale = Math.min(4, 512 / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
+  c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const found = await faceapi.detectAllFaces(c, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.1 }))
+    .withFaceLandmarks().withFaceDescriptors();
+  // The face nearest the middle of the drawn box, as long as its middle is inside the box.
+  const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  let best = null, bestDist = Infinity;
+  for (const f of found) {
+    const b = f.detection.box;
+    const fb = { x: sx + b.x / scale, y: sy + b.y / scale, width: b.width / scale, height: b.height / scale };
+    const cx = fb.x + fb.width / 2, cy = fb.y + fb.height / 2;
+    if (cx < box.x || cx > box.x + box.width || cy < box.y || cy > box.y + box.height) continue;
+    const d = Math.hypot(cx - mid.x, cy - mid.y);
+    if (d < bestDist) { best = { box: fb, descriptor: Array.from(f.descriptor), found: true }; bestDist = d; }
+  }
+  if (best) return best;
+  // Nothing found: describe the drawn box as it is (squared up, the way the face model expects a face).
+  const side = Math.max(box.width, box.height);
+  const fc = document.createElement('canvas');
+  fc.width = fc.height = 150;
+  fc.getContext('2d').drawImage(img, box.x + box.width / 2 - side / 2, box.y + box.height / 2 - side / 2, side, side, 0, 0, 150, 150);
+  const d = await faceapi.computeFaceDescriptor(fc);
+  return { box: { ...box }, descriptor: Array.from(Array.isArray(d) ? d[0] : d), found: false };
+}
+
+/**
  * Closest known person for a face descriptor, or null if nobody is close enough. `year` is when the photo
  * was taken (photoYear): each person's faces from around then are used when there are enough of them.
  */

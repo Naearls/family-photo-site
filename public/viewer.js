@@ -12,13 +12,17 @@ import { inList, toggleInList, listItems } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
 import { setFavorite, paintFavorite } from './favorite.js';
 import { pinnedFirst, pinButton } from './pins.js';
+import { photoZoom } from './photo-zoom.js';
 
 const HTML = `
   <button type="button" class="close" id="v-close" aria-label="Close">×</button>
   <button type="button" class="nav prev" id="v-prev" aria-label="Previous photo">‹</button>
   <button type="button" class="nav next" id="v-next" aria-label="Next photo">›</button>
-  <img id="v-img" alt="">
-  <video id="v-video" controls playsinline preload="metadata" hidden></video>
+  <div class="v-media">
+    <img id="v-img" alt="">
+    <video id="v-video" controls playsinline preload="metadata" hidden></video>
+    <button type="button" class="d-full" id="v-full" title="Show the photo on the whole screen. Pinch or double-tap to zoom." hidden><span aria-hidden="true">⛶</span> Full screen</button>
+  </div>
   <div class="v-info">
     <p class="v-caption" id="v-caption"></p>
     <p id="v-date"></p>
@@ -90,6 +94,15 @@ const HTML = `
     </form>
   </dialog>`;
 
+// The full-screen photo with its own pinch zoom (photo-zoom.js, the same one Review uses). It's its own
+// dialog on top of the viewer, outside it, so its swipes and taps don't also move or close the viewer.
+const ZOOM_HTML = `
+  <div class="zoom-stage"><img class="zoom-img" alt="" draggable="false"></div>
+  <button type="button" class="zoom-close" aria-label="Close full screen">✕ Close</button>
+  <button type="button" class="zoom-prev" aria-label="Previous photo">‹</button>
+  <button type="button" class="zoom-next" aria-label="Next photo">›</button>
+  <p class="zoom-hint">Pinch or double-tap to zoom</p>`;
+
 let state = null; // { list, index, more }
 
 function ensureDialog() {
@@ -99,8 +112,19 @@ function ensureDialog() {
   d.id = 'viewer';
   d.innerHTML = HTML;
   document.body.append(d);
+  const zoomDlg = document.createElement('dialog');
+  zoomDlg.id = 'v-zoom';
+  zoomDlg.className = 'zoom';
+  zoomDlg.setAttribute('aria-label', 'Photo on the whole screen');
+  zoomDlg.innerHTML = ZOOM_HTML;
+  document.body.append(zoomDlg);
+  const zoom = photoZoom(zoomDlg, $('v-img'), {
+    onPrev: () => go(state.index - 1), onNext: () => go(state.index + 1),
+    canPrev: () => !$('v-prev').disabled, canNext: () => !$('v-next').disabled,
+  });
+  $('v-full').addEventListener('click', zoom.open);
   $('v-close').addEventListener('click', () => d.close());
-  d.addEventListener('close', () => $('v-video').pause());
+  d.addEventListener('close', () => { $('v-video').pause(); if (zoomDlg.open) zoomDlg.close(); });
   $('v-prev').addEventListener('click', () => go(state.index - 1));
   $('v-next').addEventListener('click', () => go(state.index + 1));
   closeOnBackdrop(d);
@@ -161,6 +185,7 @@ async function go(i) {
   const video = isVideo(p), pdf = isPdf(p);
   $('v-img').hidden = video;
   $('v-video').hidden = !video;
+  $('v-full').hidden = video || (pdf && !p.thumb_key);
   if (video) { $('v-img').removeAttribute('src'); $('v-video').src = full(p); }
   else { $('v-video').pause(); $('v-video').removeAttribute('src'); $('v-img').src = full(p); }
   // A PDF shows its first page here; tapping it, or the button, opens the whole PDF in the browser's viewer.
@@ -172,7 +197,7 @@ async function go(i) {
     if (p.thumb_key) $('v-img').src = thumb(p);
     else {
       $('v-img').removeAttribute('src');
-      ensurePdfThumb(p).then((key) => { if (key && state.list[state.index] === p) $('v-img').src = thumb(p); });
+      ensurePdfThumb(p).then((key) => { if (key && state.list[state.index] === p) { $('v-img').src = thumb(p); $('v-full').hidden = false; } });
     }
   }
   // An iPhone (HEIC) photo this browser can't show: make a JPEG of it here, then show that.
