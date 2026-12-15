@@ -7,6 +7,10 @@ import { convertPhoto, isHeic } from './heic.js';
 import { petModelsLoaded, detectPets, matchPets, findObjects, sceneChances } from './pets.js';
 import { suggestTags } from './autotag.js';
 import { scanPhoto } from './label-scan.js';
+import { loadSceneModel, lookAt } from './scenes.js';
+import { currentLookFor, lookForLabels, untaughtScenes } from './look-for.js';
+import { PHRASE_MIN } from './labels.js';
+import { currentTagLooks, tagsThatFit } from './tag-looks.js';
 import { fingerprint, sendFingerprint } from './fingerprint.js';
 import { isPdf, pdfFirstPage } from './pdf.js';
 
@@ -87,14 +91,24 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
         }
         const chances = await sceneChances(img).catch(() => null);
         Object.assign(r, { objects, chances });
+        // The newer picture model: playgrounds and artwork, the family's own "Things to look for", and
+        // tags whose photos this one looks like (learned from the family's tagging).
+        const look = (await loadSceneModel()) ? await lookAt(img).catch(() => null) : null;
+        r.look = look;
+        const prepared = look ? await currentLookFor() : [];
+        const extra = look ? [
+          ...Object.entries(untaughtScenes(look.scores, prepared)).filter(([, s]) => s >= PHRASE_MIN).map(([l]) => l),
+          ...lookForLabels(look.vector, prepared).map((l) => l.label),
+          ...tagsThatFit(look.vector, await currentTagLooks()),
+        ] : [];
         const onPhoto = new Set([...personIds, ...guesses, ...petGuesses]);
-        r.suggested = suggestTags({ chances, objects, photo: p, peopleOnPhoto: people.filter((x) => onPhoto.has(x.id)), existing: allTags, current: tags });
+        r.suggested = suggestTags({ chances, objects, extra, photo: p, peopleOnPhoto: people.filter((x) => onPhoto.has(x.id)), existing: allTags, current: tags });
       } else complete = false;
       r.matches = [...new Set([...guesses, ...petGuesses].filter(Boolean))];
       // Save what's in the photo (and words in it) for search, reusing what was just found.
       if (petModelsLoaded() && p.needs_labels !== 0 && p.needs_labels !== false) {
         ownsImg = false;
-        labels = scanPhoto(p, { img, objects: r.objects, chances: r.chances }).finally(() => { img.src = ''; }); // free memory on phones
+        labels = scanPhoto(p, { img, objects: r.objects, chances: r.chances, look: r.look }).finally(() => { img.src = ''; }); // free memory on phones
       }
       if (faceapi) await storeFaces(p, r, guesses); // only when face detection actually ran
       else complete = false;

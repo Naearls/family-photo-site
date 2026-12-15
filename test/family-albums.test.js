@@ -71,6 +71,16 @@ describe('family albums', () => {
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM album_photos').get().n).toBe(0);
   });
 
+  it('tells how many of several photos are in each album, and counts only real take-outs', async () => {
+    const lake = (await createAlbum(db, { title: 'Lake', photoIds: ['a', 'b'] })).album;
+    const zoo = (await createAlbum(db, { title: 'Zoo', photoIds: ['c'] })).album;
+    const { albums } = (await call('GET', '/api/family-albums?photos=a,b,d,bad%20id')).data;
+    expect(albums.find((x) => x.id === lake.id)).toMatchObject({ inCount: 2, has: true, count: 2 });
+    expect(albums.find((x) => x.id === zoo.id)).toMatchObject({ inCount: 0, has: false });
+    expect(albums.find((x) => x.special === 'favorites').inCount).toBe(0);
+    expect((await call('POST', `/api/family-albums/${lake.id}/photos`, { remove: ['a', 'b', 'd'] })).data.removed).toBe(2);
+  });
+
   it('a trashed photo leaves its albums and comes back to them, unless the album was deleted', async () => {
     const one = (await createAlbum(db, { title: 'One', photoIds: ['a'] })).album;
     const two = (await createAlbum(db, { title: 'Two', photoIds: ['a'] })).album;

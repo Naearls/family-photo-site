@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { layout, groupTitle } from '../public/app.js';
-import { periodOf, periodsBetween, periodRange, autoPick, closeBy, daysOutside, offLabel } from '../public/growing-up.js';
+import { periodOf, periodsBetween, periodRange, autoPick, closeBy, daysOutside, offLabel, ageWindow, aroundBirthday, ageSpots, birthdayLabel } from '../public/growing-up.js';
 
 const photo = (id, taken_at, extra = {}) => ({ id, taken_at, content_type: 'image/jpeg', caption: null, sent_by: 'Grandma', batch_id: null, ...extra });
 
@@ -70,6 +70,29 @@ describe('growing-up periods', () => {
     expect(daysOutside('2024-06-10T08:00:00', { from: '2024-06-01', to: '2024-06-30' })).toBe(0);
   });
 
+  it('picks each year of age from a few months around that birthday', () => {
+    const p = (id, taken_at, people_count = 1) => ({ id, taken_at, people_count, content_type: 'image/jpeg' });
+    expect(ageWindow(3, '2021-03-14')).toEqual({ day: '2024-03-14', from: '2023-12-13', to: '2024-06-14' });
+    expect(ageWindow(0, '2021-03-14')).toMatchObject({ from: '2021-03-14', to: '2021-06-14' });
+    // Photos a few days after the 3rd birthday, nothing near the 2nd.
+    const photos = [
+      p('born', '2021-03-20T10:00:00'),
+      p('mid2', '2022-09-10T10:00:00'),        // halfway between 1 and 2: near no birthday
+      p('party', '2024-03-16T10:00:00', 5),    // 2 days after, a crowd
+      p('solo', '2024-03-18T10:00:00'),        // 4 days after, on their own
+      p('late', '2024-08-01T10:00:00'),        // over 4 months after: too far
+    ];
+    const spots = ageSpots(photos, '2021-03-14');
+    expect(spots.map((x) => [x.period, x.list.map((y) => y.id)])).toEqual([
+      ['age-0', ['born']], ['age-1', []], ['age-2', []], ['age-3', ['solo', 'party']],
+    ]);
+    expect(aroundBirthday(3, '2021-03-14', photos)[0]).toMatchObject({ id: 'solo', off: 4 });
+    // A crowd photo on the day still beats a solo one weeks later.
+    expect(aroundBirthday(3, '2021-03-14', [p('day', '2024-03-14T10:00:00', 4), p('weeks', '2024-04-20T10:00:00')])[0].id).toBe('day');
+    expect(birthdayLabel(0)).toBe('On the birthday');
+    expect(birthdayLabel(-21)).toBe('3 weeks before the birthday');
+  });
+
   it('says how far off a borrowed photo is', () => {
     expect(offLabel(-1)).toBe('1 day before');
     expect(offLabel(20)).toBe('3 weeks after');
@@ -77,7 +100,7 @@ describe('growing-up periods', () => {
   });
 });
 
-import { splitTags, tileNames, rangeIds } from '../public/review.js';
+import { splitTags, tileNames, rangeIds, petAreaAround } from '../public/review.js';
 
 describe('review page helpers', () => {
   it('splits typed tags', () => {
@@ -131,5 +154,13 @@ describe('tag suggestions', () => {
     expect(applyTag('beach, bir', 'birthday')).toBe('beach, birthday, ');
     expect(applyTag('bir', 'birthday')).toBe('birthday, ');
     expect(applyTag('#lak', 'lake trip')).toBe('# lake trip, ');
+  });
+});
+
+describe('pet area around a face box', () => {
+  it('is about three times the face, a little below it, and stays inside the photo', () => {
+    expect(petAreaAround({ x: 400, y: 200, width: 100, height: 100 }, 1000, 800)).toEqual({ x: 300, y: 150, width: 300, height: 300 });
+    expect(petAreaAround({ x: 0, y: 700, width: 100, height: 100 }, 1000, 800)).toEqual({ x: 0, y: 500, width: 300, height: 300 });
+    expect(petAreaAround({ x: 0, y: 0, width: 500, height: 500 }, 1000, 600)).toEqual({ x: 0, y: 0, width: 600, height: 600 });
   });
 });

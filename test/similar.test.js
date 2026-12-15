@@ -21,6 +21,10 @@ describe('word forms', () => {
     expect(similarTo('pets').pets).toBe(true);
     expect(similarTo('dog').words).not.toContain('cat');
     expect(similarTo('hugs', ['hugging', 'huge']).tags).toEqual(['hugging']);
+    expect(similarTo('drawing').words).toContain('artwork');
+    expect(similarTo('art').words).toContain('artwork');
+    expect(similarTo('swings').words).toContain('playground');
+    expect(similarTo('park').words).toContain('playground');
   });
 });
 

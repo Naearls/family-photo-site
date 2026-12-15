@@ -47,6 +47,26 @@ export function isNewName(people, text) {
   return !!q && !people.some((p) => p.name.toLowerCase() === q);
 }
 
+/** How many people tagged lately come right after the pinned names in the "Who is this?" menu. */
+export const MENU_RECENT = 3;
+
+/**
+ * The menu's order with nothing typed: pinned names (A-Z), then up to `n` people tagged lately who aren't pinned
+ * (newest first, from `recentIds`), then everyone else A-Z. Returns the list and how many are pinned / recent.
+ */
+export function menuOrder(people, pins, recentIds = [], n = MENU_RECENT) {
+  const pinned = pinnedFirst(people, pins).filter((p) => pins.has(Number(p.id)));
+  const byId = new Map(people.map((p) => [Number(p.id), p]));
+  const recent = [];
+  for (const id of recentIds) {
+    const p = byId.get(Number(id));
+    if (p && !pins.has(Number(p.id)) && !recent.includes(p)) recent.push(p);
+    if (recent.length >= n) break;
+  }
+  const rest = people.filter((p) => !pins.has(Number(p.id)) && !recent.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
+  return { list: [...pinned, ...recent, ...rest], pinned: pinned.length, recent: recent.length };
+}
+
 /**
  * A small "Who is this?" menu next to where the face was tapped, with a search box over the names.
  * Resolves to a person, null (cancelled), or:
@@ -54,9 +74,10 @@ export function isNewName(people, text) {
  *  - { add: name, faces }, with `addNew`: the typed name isn't on the list and should be added. `faces` is the
  *    "Use face recognition" tick, shown only with `addNew.chooseFaces` (otherwise false).
  * `title` replaces "Who is this?" at the top (the Review "Who is in this photo?" search uses it).
+ * `recent` is person ids tagged lately, newest first: the first few who aren't pinned come right after the pins.
  */
 export const NOT_THEM = Object.freeze({ notThem: true });
-export function askWho(event, people, { current, addNew, title = 'Who is this?' } = {}) {
+export function askWho(event, people, { current, addNew, title = 'Who is this?', recent = [] } = {}) {
   document.querySelector('.face-menu')?.remove();
   return new Promise((resolve) => {
     const el = (tag, props) => Object.assign(document.createElement(tag), props);
@@ -90,14 +111,22 @@ export function askWho(event, people, { current, addNew, title = 'Who is this?' 
 
     let shown = people;
     const render = () => {
-      // Names pinned on this device first (★), then everyone else; typing still puts names starting with it first.
+      // Names pinned on this device first (★), then the last few people tagged (often the same faces all
+      // through a batch), then everyone else; typing still puts names starting with it first.
       const pins = pinnedIds();
-      shown = filterPeople(pinnedFirst(people, pins), search.value);
-      const firstUnpinned = shown.findIndex((p) => !pins.has(Number(p.id)));
+      const typing = !!search.value.trim();
+      const order = menuOrder(people, pins, recent);
+      shown = typing ? filterPeople(pinnedFirst(people, pins), search.value) : order.list;
       list.replaceChildren(...shown.map((p, i) => {
         const row = el('div', { className: 'fm-row' });
-        if (i === firstUnpinned && i > 0 && !search.value.trim()) row.classList.add('fm-after-pins');
+        if (!typing && i > 0 && (i === order.pinned || i === order.pinned + order.recent)) row.classList.add('fm-after-pins');
+        if (!typing && i >= order.pinned && i < order.pinned + order.recent) {
+          row.classList.add('fm-recent');
+          row.title = 'Tagged recently';
+        }
         const b = el('button', { type: 'button', textContent: p.name });
+        if (row.classList.contains('fm-recent')) b.prepend(el('span', { className: 'fm-recent-mark muted', textContent: '↺ ' }));
+        if (p.pet) b.append(el('span', { className: 'fm-pet muted small-text', textContent: ' (pet)' }));
         b.setAttribute('role', 'menuitem');
         b.addEventListener('click', () => done(p));
         row.append(b, pinButton(p, () => { const top = list.scrollTop; render(); list.scrollTop = top; }));

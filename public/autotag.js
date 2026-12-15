@@ -143,10 +143,10 @@ export function dateTags(photo, peopleOnPhoto = []) {
  * Everything suggested for a photo, in the family's own spelling where they already have the tag,
  * leaving out tags the photo already has.
  */
-export function suggestTags({ chances = null, objects = [], photo = null, peopleOnPhoto = [], existing = [], current = [] }) {
+export function suggestTags({ chances = null, objects = [], extra = [], photo = null, peopleOnPhoto = [], existing = [], current = [] }) {
   const have = new Set(current.map(key));
   const out = [];
-  for (const t of [...dateTags(photo, peopleOnPhoto).filter((t) => !SEASONS.includes(t)), ...objectTags(objects), ...sceneTags(chances), ...dateTags(photo, peopleOnPhoto).filter((t) => SEASONS.includes(t))]) {
+  for (const t of [...dateTags(photo, peopleOnPhoto).filter((t) => !SEASONS.includes(t)), ...objectTags(objects), ...sceneTags(chances), ...extra, ...dateTags(photo, peopleOnPhoto).filter((t) => SEASONS.includes(t))]) {
     const tag = useExisting(t, existing);
     if (!have.has(key(tag)) && !out.some((o) => key(o) === key(tag))) out.push(tag);
   }

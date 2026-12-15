@@ -6,7 +6,7 @@ import { IMAGENET_NAMES } from './label-names.js';
 import { SCENES, objectTags } from './autotag.js';
 
 /** Raise this when the models or rules below change, so every photo is looked at again. */
-export const LABELS_VERSION = 2; // 2: stricter food, animal and video rules
+export const LABELS_VERSION = 4; // 2: stricter food, animal and video rules; 3: playgrounds and artwork (scenes.js); 4: saves each photo's numbers for "describe it" search
 
 /** How sure the picture model must be of one thing (0–1) before it becomes a label. */
 export const CLASS_MIN = 0.6;
@@ -14,6 +14,8 @@ export const CLASS_MIN = 0.6;
 export const GROUP_MIN = 0.65;
 /** Same, for the scene list used by suggested tags (beach = seashore + sandbar, and so on). */
 export const SCENE_MIN = 0.4;
+/** How sure the phrase model (scenes.js: playground, artwork) must be. */
+export const PHRASE_MIN = 0.6;
 /** How sure the object detector must be. */
 export const OBJECT_MIN = 0.7;
 /**
@@ -70,12 +72,13 @@ function merge(into, label, score, kind = 'thing') {
 
 /**
  * Labels for what the models saw. `frames` is one entry per picture looked at (one for a photo, several
- * for a video): { chances (1001 numbers from pets.js sceneChances, or null), objects (from findObjects) }.
+ * for a video): { chances (1001 numbers from pets.js sceneChances, or null), objects (from findObjects),
+ * scenes (label chances from scenes.js sceneLabelChances, or null) }.
  */
 export function thingLabels(frames = []) {
   const out = new Map();
   const seenIn = new Map(); // label -> number of frames it was seen in
-  for (const { chances, objects = [] } of frames) {
+  for (const { chances, objects = [], scenes = null } of frames) {
     const here = new Map();
     if (chances) {
       for (let i = 0; i < IMAGENET_NAMES.length; i++) {
@@ -91,6 +94,7 @@ export function thingLabels(frames = []) {
         if (p >= SCENE_MIN) merge(here, label, p);
       }
     }
+    for (const [label, p] of Object.entries(scenes || {})) if (p >= PHRASE_MIN) merge(here, label, p);
     for (const o of objects) {
       if (o.score < OBJECT_MIN) continue;
       if (COCO_NAMES[o.cls]) merge(here, COCO_NAMES[o.cls], o.score);

@@ -164,10 +164,22 @@ describe('pets', () => {
     expect(rows("SELECT idx, suggested_id FROM photo_pets WHERE photo_id = 'a' ORDER BY idx")).toEqual([{ idx: 0, suggested_id: 4 }, { idx: 1, suggested_id: null }]);
     expect((await saveFaces(db, 'b', { width: 8, height: 6, faces: [face(0, 1)] }, 'pet')).error).toBeTruthy(); // face-sized data
     expect((await assignFace(db, 'a', 1, 1, 'pet')).error).toMatch(/Only pets/);
-    expect((await assignFace(db, 'a', 0, 4)).error).toMatch(/Pets can’t/);
     expect(await assignFace(db, 'a', 1, 5, 'pet')).toEqual({ ok: true, count: 1 });
     expect((await getFaces(db, 'a', 'pet')).faces[1].person_name).toBe('Biscuit');
     expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'a' ORDER BY person_id")).toEqual([{ person_id: 1 }, { person_id: 5 }]);
+  });
+
+  it('a face box that is really a pet can be marked as the pet, which tags it but keeps no sample', async () => {
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 1), face(100, 2)] });
+    expect(await assignFace(db, 'c', 1, 4)).toEqual({ ok: true, count: 0 });
+    expect(rows("SELECT idx, person_id, descriptor FROM photo_faces WHERE photo_id = 'c' ORDER BY idx").at(1)).toEqual({ idx: 1, person_id: 4, descriptor: '[]' });
+    expect(rows('SELECT descriptors FROM people WHERE id = 4')).toEqual([{ descriptors: '[]' }]);
+    expect(rows('SELECT * FROM face_sample_photos WHERE person_id = 4')).toEqual([]);
+    expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 4 }]);
+    expect((await getFaces(db, 'c')).faces[1].person_name).toBe('Rex');
+    // Picking a person instead moves the mark; the wiped face teaches nothing.
+    expect(await assignFace(db, 'c', 1, 2)).toEqual({ ok: true, count: 0 });
+    expect(rows("SELECT person_id FROM photo_people WHERE photo_id = 'c'")).toEqual([{ person_id: 2 }]);
   });
 
   it('offers tagged photos and photos with unmarked animals, and finds photos not checked for pets', async () => {

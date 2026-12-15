@@ -26,6 +26,8 @@ export const RELATED = [
   ['sleep', 'asleep', 'nap'],
   ['bath', 'bathtime', 'bathtub'],
   ['park', 'playground'],
+  ['playground', 'jungle gym', 'monkey bars', 'swings', 'seesaw'],
+  ['artwork', 'art', 'drawing', 'painting', 'coloring'],
   ['smile', 'grin'],
   ['laugh', 'giggle'],
   ['funny', 'silly', 'goofy'],

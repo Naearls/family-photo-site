@@ -9,7 +9,7 @@ export const FAMILY_ADMIN_ROUTES = [
   ['PATCH', /^\/photos\/[\w-]+$/], ['DELETE', /^\/photos\/[\w-]+$/],
   ['GET', /^\/heic$/], ['GET', /^\/people$/],
   // Background checks of new photos (src/photo-checks.js): any signed-in browser can help.
-  ['GET', /^\/checks$/], ['POST', /^\/checks\/(claim|release)$/], ['GET', /^\/photos\/[\w-]+\/check$/], ['PUT', /^\/photos\/[\w-]+\/check$/],
+  ['GET', /^\/checks$/], ['POST', /^\/checks\/(claim|release)$/], ['GET', /^\/checks\/reguess$/], ['POST', /^\/checks\/reguess$/], ['GET', /^\/photos\/[\w-]+\/check$/], ['PUT', /^\/photos\/[\w-]+\/check$/],
   ['POST', /^\/people$/],          // new people only, without face recognition (see admin())
   ['POST', /^\/trash\/restore$/],  // "Undo" right after deleting (see admin())
 ];

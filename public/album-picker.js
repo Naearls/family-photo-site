@@ -1,7 +1,7 @@
 // Albums the family makes by hand (src/family-albums.js). Two sheets:
 //   openAlbumPicker(photos)  "Add to album": from the photo screen (one photo) or Review's picked photos.
-//                            Tap an album to put the photos in (or, for one photo, tap again to take it out),
-//                            or type a name to make a new album with them.
+//                            Tap an album to put the photos in, "− Take out" on an album that already has
+//                            some of them to take them out again, or type a name to make a new album with them.
 //   openPhotoPicker(album)   "Add photos" on an album's page: search or scroll, tap photos, add them.
 import { $, api, myName, thumb } from './common.js';
 import { showHeicFallback } from './heic.js';
@@ -45,10 +45,10 @@ export async function openAlbumPicker(photos, { onChange = null } = {}) {
   pick = { photos, onChange };
   const d = pickSheet();
   const one = photos.length === 1;
-  $('ap-title').textContent = one ? 'Add to an album' : `Add ${plural(photos.length, 'photo')} to an album`;
+  $('ap-title').textContent = one ? 'Albums' : `Albums for ${plural(photos.length, 'photo')}`;
   $('ap-intro').textContent = one
-    ? 'Tap an album to put this photo in it. Tap again to take it out. The photo stays on the site either way.'
-    : 'Tap an album to put these photos in it, or make a new one.';
+    ? 'Tap an album to put this photo in it. Albums marked ✓ already have it: tap − Take out to remove it. The photo stays on the site either way.'
+    : 'Tap an album to put these photos in it, or make a new one. Tap − Take out to remove them from an album. The photos stay on the site either way.';
   $('ap-status').textContent = '';
   $('ap-name').value = '';
   $('ap-list').replaceChildren();
@@ -56,35 +56,56 @@ export async function openAlbumPicker(photos, { onChange = null } = {}) {
   await drawAlbums();
 }
 
+// Counting which albums already have the photos takes one short URL, so a very big pick skips the counts.
+const COUNT_MAX = 300;
+
 async function drawAlbums() {
-  const one = pick.photos.length === 1;
+  const ids = pick.photos.map((p) => p.id);
+  const one = ids.length === 1;
+  const counted = ids.length <= COUNT_MAX;
   let albums = [];
   try {
-    ({ albums } = await api(`/api/family-albums${one ? `?photo=${encodeURIComponent(pick.photos[0].id)}` : ''}`));
+    const q = one ? `?photo=${encodeURIComponent(ids[0])}` : counted ? `?photos=${ids.map(encodeURIComponent).join(',')}` : '';
+    ({ albums } = await api(`/api/family-albums${q}`));
   } catch (err) { $('ap-status').textContent = err.message; return; }
   $('ap-empty').hidden = albums.length > 0;
   $('ap-list').replaceChildren(...albums.map((a) => {
+    const inIt = one ? (a.has ? 1 : 0) : counted ? a.inCount || 0 : null; // null: don't know
+    const all = inIt !== null && inIt >= ids.length;
+    const name = a.special === 'favorites' ? `★ ${a.title}` : a.title;
+    const row = Object.assign(document.createElement('div'), { className: 'ap-row' });
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'ap-album' });
-    const on = one && a.has;
-    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-pressed', String(all));
+    const note = all ? (one ? 'In this album' : 'All in it') : inIt ? `${inIt} of ${ids.length} in it` : plural(a.count, 'photo');
     b.append(
-      Object.assign(document.createElement('span'), { className: 'ap-mark', textContent: on ? '✓' : '＋', ariaHidden: 'true' }),
-      Object.assign(document.createElement('strong'), { textContent: a.special === 'favorites' ? `★ ${a.title}` : a.title }),
-      Object.assign(document.createElement('span'), { className: 'muted small-text', textContent: plural(a.count, 'photo') }),
+      Object.assign(document.createElement('span'), { className: 'ap-mark', textContent: all ? '✓' : '＋', ariaHidden: 'true' }),
+      Object.assign(document.createElement('strong'), { textContent: name }),
+      Object.assign(document.createElement('span'), { className: 'muted small-text', textContent: note }),
     );
-    b.addEventListener('click', () => toggle(a, on, b));
-    return b;
+    b.title = all ? `Already in “${a.title}”` : `Put ${one ? 'it' : 'them'} in “${a.title}”`;
+    b.addEventListener('click', () => (all ? ($('ap-status').textContent = `${one ? 'It’s' : 'They’re'} already in “${a.title}”. Tap − Take out to remove ${one ? 'it' : 'them'}.`) : change(a, 'add', b)));
+    row.append(b);
+    if (inIt !== 0) {
+      const out = Object.assign(document.createElement('button'), { type: 'button', className: 'ap-out secondary danger', textContent: '− Take out' });
+      out.title = `Take ${one ? 'this photo' : 'these photos'} out of “${a.title}”. ${one ? 'It stays' : 'They stay'} on the site.`;
+      out.setAttribute('aria-label', `Take out of ${a.title}`);
+      out.addEventListener('click', () => change(a, 'remove', out));
+      row.append(out);
+    }
+    return row;
   }));
 }
 
-async function toggle(a, on, b) {
+async function change(a, how, b) {
   b.disabled = true;
   const ids = pick.photos.map((p) => p.id);
+  const one = ids.length === 1;
   try {
-    const r = await send(`/api/family-albums/${a.id}/photos`, on ? { remove: ids } : { add: ids, name: myName() });
-    if (a.special === 'favorites') pick.photos.forEach((p) => { p.favorite = !on; }); // the ☆ Favorite buttons follow
-    $('ap-status').textContent = on ? `Took it out of “${a.title}”.`
-      : r.added ? `Added ${plural(r.added, 'photo')} to “${a.title}”.` : `${ids.length === 1 ? 'It was' : 'They were'} already in “${a.title}”.`;
+    const r = await send(`/api/family-albums/${a.id}/photos`, how === 'remove' ? { remove: ids } : { add: ids, name: myName() });
+    if (a.special === 'favorites') pick.photos.forEach((p) => { p.favorite = how === 'add'; }); // the ☆ Favorite buttons follow
+    $('ap-status').textContent = how === 'remove'
+      ? (r.removed ? `Took ${one ? 'it' : plural(r.removed, 'photo')} out of “${a.title}”.` : `${one ? 'It wasn’t' : 'None of them were'} in “${a.title}”.`)
+      : r.added ? `Added ${plural(r.added, 'photo')} to “${a.title}”.` : `${one ? 'It was' : 'They were'} already in “${a.title}”.`;
     pick.onChange?.();
     await drawAlbums();
   } catch (err) {

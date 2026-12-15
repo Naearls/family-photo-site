@@ -33,6 +33,9 @@ import { withSettings, learnSiteUrl, noteEmail, loadSettings, saveSetting } from
 import { setupRoutes } from './setup.js';
 import { updateRoutes } from './updates.js';
 import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
+import { vectorRoutes } from './vectors.js';
+import { lookForRoutes } from './look-for.js';
+import { tagLookRoutes } from './tag-looks.js';
 import { recentlyTagged } from './recent-people.js';
 import { checkRoutes, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
@@ -41,7 +44,7 @@ import { queueLink, listJobs, stopJob, runLinkQueue, anyQueued, LINK_CRON } from
 import { cachedRead, allTags, tagList, noteTags } from './read-cache.js';
 import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
 import { mediaKindParam, mediaKindSql, mediaKindsPresent } from './media-kind.js';
-import { reviewOrder, reviewListSql } from './review-order.js';
+import { reviewOrder, reviewListSql, placeGroupedList } from './review-order.js';
 import { speedRoutes } from './speedtest.js';
 import { manifest, makePhoneKey, listPhoneKeys, stopPhoneKey, findPhoneKey, batchFor, notePhoneUpload, readSentFile } from './phone-app.js';
 
@@ -330,9 +333,19 @@ async function handle(request, env, ctx = null) {
     return json(r, r.error ? r.status : 200);
   }
   // Spotted labels (src/labels.js): what a browser saw in a photo, for search. Anyone signed in.
-  if (path === '/api/labels/pending' || /^\/api\/photos\/[\w-]+\/labels(\/|$)/.test(path)) {
+  if (/^\/api\/labels\/(pending|claim|release)$/.test(path) || /^\/api\/photos\/[\w-]+\/labels(\/|$)/.test(path)) {
     if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
     const res = await labelRoutes(request, url, env);
+    if (res) return res;
+  }
+  // Each photo's numbers for "describe it" search (src/vectors.js). Anyone signed in.
+  if (path === '/api/vectors') {
+    const res = await vectorRoutes(request, url, env);
+    if (res) return res;
+  }
+  // Tag ideas learned from photos already tagged (src/tag-looks.js). Anyone signed in.
+  if (path === '/api/tag-looks') {
+    const res = await tagLookRoutes(request, url, env);
     if (res) return res;
   }
   if (path.startsWith('/api/photos/') || path === '/api/comments') {
@@ -393,6 +406,12 @@ async function handle(request, env, ctx = null) {
   }
   if (FAMILY_PAGES.has(path)) return env.ASSETS.fetch(new Request(new URL(FAMILY_PAGES.get(path), url), request));
 
+  // The family's "Things to look for" (src/look-for.js): the list for scanning, and the admin's changes.
+  if (path === '/api/look-for' || path.startsWith('/api/admin/look-for')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = await lookForRoutes(request, url, env, role);
+    if (res) return res;
+  }
   if (ADMIN_PAGES.has(path) || path.startsWith('/api/admin/')) {
     const familyOk = path.startsWith('/api/admin/') && familyMayUse(request.method, path.slice('/api/admin'.length));
     if (role !== 'admin' && !familyOk) {
@@ -708,7 +727,7 @@ async function filters(env) {
   // Names come fresh (someone just added stays listed); the counts, top tags and years read every photo,
   // so they're kept up to three hours (src/read-cache.js).
   const [people, types, counts] = await Promise.all([
-    env.DB.prepare('SELECT id, name, birthday FROM people ORDER BY name').all(),
+    env.DB.prepare('SELECT id, name, birthday, growing_up FROM people ORDER BY name').all(),
     // Which kinds of file there are (photos, videos, PDFs) for the timeline's Show filter: a few rows, fresh.
     mediaKindsPresent(env.DB),
     cachedRead(env, 'filter-counts', 3 * 3600, async () => {
@@ -720,7 +739,7 @@ async function filters(env) {
       return { perPerson: Object.fromEntries(perPerson.results.map((r) => [r.person_id, r.count])), tags: tags.results, years: years.results };
     }),
   ]);
-  return json({ people: people.results.map((p) => ({ ...p, count: counts.perPerson[p.id] || 0 })), tags: counts.tags, years: counts.years, types });
+  return json({ people: people.results.map((p) => ({ ...p, growing_up: !!p.growing_up, count: counts.perPerson[p.id] || 0 })), tags: counts.tags, years: counts.years, types });
 }
 
 async function admin(request, url, env, role = 'admin', ctx = null) {
@@ -757,8 +776,12 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
     const { total } = await env.DB.prepare(`SELECT COUNT(*) AS total FROM photos WHERE ${where}`).bind(...args).first();
     if (url.searchParams.get('count')) return json({ total });
     // Review's "Sort by" and "Group by upload" (src/review-order.js).
-    const { results } = await env.DB.prepare(reviewListSql(`${PENDING_COLUMNS}, batch_id, created_at`, where, reviewOrder(url.searchParams)))
-      .bind(...args, PENDING_LIMIT).all();
+    const order = reviewOrder(url.searchParams);
+    const columns = `${PENDING_COLUMNS}, batch_id, created_at`;
+    // Group by place: photos taken close together, worked out from their positions (src/review-order.js).
+    const results = order.group === 'place'
+      ? await placeGroupedList(env.DB, columns, where, args, { sort: order.sort, limit: PENDING_LIMIT })
+      : (await env.DB.prepare(reviewListSql(columns, where, order)).bind(...args, PENDING_LIMIT).all()).results;
     return json({ total, photos: results.map(pendingRow) });
   }
 
@@ -909,14 +932,14 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
       if (ctx?.waitUntil) ctx.waitUntil(work); else await work;
     }
     const t1 = Date.now();
-    const { results } = await env.DB.prepare(`SELECT id, name, birthday, pet, no_faces, deceased, passed_on, descriptors, sample_years,
+    const { results } = await env.DB.prepare(`SELECT id, name, birthday, pet, no_faces, deceased, passed_on, growing_up, descriptors, sample_years,
         ${slim ? "'[]'" : '(SELECT json_group_array(photo_id) FROM face_sample_photos WHERE person_id = people.id)'} AS sample_photo_ids,
         ${slim ? 'NULL' : '(SELECT COUNT(*) FROM photo_people WHERE person_id = people.id)'} AS photo_count
       FROM people ORDER BY name`).all();
     const t2 = Date.now();
     // The face samples are stored as JSON already and come to a few MB for a whole family. They're passed
     // through as they are: reading them in and writing them out again took several times the Worker's CPU allowance.
-    const body = results.map(({ descriptors, sample_years, sample_photo_ids, ...p }) => JSON.stringify({ ...p, pet: !!p.pet, no_faces: !!p.no_faces, deceased: !!p.deceased }).slice(0, -1)
+    const body = results.map(({ descriptors, sample_years, sample_photo_ids, ...p }) => JSON.stringify({ ...p, pet: !!p.pet, no_faces: !!p.no_faces, deceased: !!p.deceased, growing_up: !!p.growing_up }).slice(0, -1)
       + `,"descriptors":${descriptors || '[]'},"sample_years":${sample_years || '[]'},"sample_photo_ids":${sample_photo_ids || '[]'}}`);
     // Review orders its "Who is in this photo?" names by who was tagged lately (src/recent-people.js).
     const recent = lite ? [] : await recentlyTagged(env.DB);
@@ -960,6 +983,8 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
       if ('deceased' in body) await env.DB.prepare('UPDATE people SET deceased = ?, passed_on = ? WHERE id = ?').bind(body.deceased ? 1 : 0, body.deceased ? on : null, id).run();
       else await env.DB.prepare('UPDATE people SET passed_on = ? WHERE id = ? AND deceased = 1').bind(on, id).run();
     }
+    // Shown in Growing up on the timeline (admin only, like the rest of this route).
+    if ('growingUp' in body) await env.DB.prepare('UPDATE people SET growing_up = ? WHERE id = ?').bind(body.growingUp ? 1 : 0, id).run();
     if ('birthday' in body) {
       const bd = /^\d{4}-\d{2}-\d{2}$/.test(body.birthday || '') ? body.birthday : null;
       await env.DB.prepare('UPDATE people SET birthday = ? WHERE id = ?').bind(bd, id).run();

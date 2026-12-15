@@ -256,7 +256,10 @@ export async function assignFace(db, photoId, idx, personId, kind = 'face') {
   if (face.person_id === personId) return { ok: true, count: null };
   const person = await db.prepare('SELECT descriptors, pet, no_faces FROM people WHERE id = ?').bind(personId).first();
   if (!person) return { error: 'Not found' };
-  if (person.pet !== K.pet) return { error: kind === 'pet' ? 'Only pets can be marked on an animal' : 'Pets can’t be marked on a face' };
+  if (!person.pet && K.pet) return { error: 'Only pets can be marked on an animal' };
+  // A face box that is really a pet's face (the face finder sometimes boxes a dog): it can be marked as the pet,
+  // which tags the photo, but face recognition doesn't know animals, so it's treated like someone without it.
+  const noSample = person.no_faces || (person.pet && !K.pet);
   const unmark = face.person_id ? await forgetMarkStatements(db, photoId, idx, face.person_id, face.descriptor, K) : [];
   // Their mark on another face of this photo (there should be one at most) moves here.
   const { results: elsewhere } = await db.prepare(`SELECT idx, descriptor FROM ${K.items} WHERE photo_id = ? AND person_id = ? AND idx <> ?`)
@@ -266,8 +269,8 @@ export async function assignFace(db, photoId, idx, personId, kind = 'face') {
     db.prepare(`UPDATE ${K.items} SET person_id = NULL, suggested_id = NULL WHERE photo_id = ? AND idx <> ? AND (person_id = ?3 OR suggested_id = ?3)`)
       .bind(photoId, idx, personId),
   );
-  if (person.no_faces) {
-    // No face recognition for them: the face counts as marked and the photo is tagged, but no sample is
+  if (noSample) {
+    // No face recognition for them (or a pet on a face box): the face counts as marked and the photo is tagged, but no sample is
     // kept and the face data for this face is wiped. Only the box stays, so it isn't offered again.
     await db.batch([
       ...unmark,

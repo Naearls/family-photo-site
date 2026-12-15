@@ -3,6 +3,7 @@
 // them out; deleting an album never deletes a photo. An album's key is "family:<id>", so the album
 // page, the slideshow and share links treat it like any other album.
 //   GET    /api/family-albums[?photo=<id>]   every album (and whether that photo is in each)
+//   GET    /api/family-albums?photos=<id,id>  every album, with how many of those photos are in each (inCount)
 //   POST   /api/family-albums                { title, note?, photoIds?, name? } make one
 //   PUT    /api/family-albums/<id>           { title?, note? } rename it
 //   DELETE /api/family-albums/<id>           delete it (the photos stay on the site)
@@ -65,6 +66,21 @@ export async function listFamilyAlbums(db, photoId = '') {
   return results.map((a) => ({ ...a, key: familyKey(a.id), has: !!a.has }));
 }
 
+export const COUNT_PHOTOS_MAX = 300; // photos=… on the list: enough for a Review pick, short enough for a URL
+
+/** Albums with `inCount`: how many of `ids` are in each, so "Add to album" can offer to take them out again. */
+export async function listFamilyAlbumsFor(db, ids) {
+  const albums = await listFamilyAlbums(db);
+  ids = cleanPhotoIds(ids).slice(0, COUNT_PHOTOS_MAX);
+  const counts = new Map();
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const { results } = await db.prepare(`SELECT album_id, COUNT(*) AS n FROM album_photos WHERE photo_id IN (${marks(chunk.length)}) GROUP BY album_id`).bind(...chunk).all();
+    for (const r of results) counts.set(r.album_id, (counts.get(r.album_id) || 0) + r.n);
+  }
+  return albums.map((a) => ({ ...a, inCount: counts.get(a.id) || 0, has: (counts.get(a.id) || 0) > 0 }));
+}
+
 export async function createAlbum(db, body = {}) {
   const title = oneLine(body.title, TITLE_MAX);
   if (!title) return { error: 'Give the album a name' };
@@ -119,12 +135,14 @@ export async function changePhotos(db, id, body = {}) {
   if (!add.length && !remove.length) return { error: 'No photos chosen' };
   if (add.length + remove.length > PHOTOS_PER_REQUEST) return { error: `Please choose ${PHOTOS_PER_REQUEST} photos or fewer at a time` };
   const added = add.length ? await addPhotos(db, id, add, oneLine(body.name, 40) || null) : 0;
+  let removed = 0;
   for (let i = 0; i < remove.length; i += CHUNK) {
     const chunk = remove.slice(i, i + CHUNK);
-    await db.prepare(`DELETE FROM album_photos WHERE album_id = ? AND photo_id IN (${marks(chunk.length)})`).bind(id, ...chunk).run();
+    const r = await db.prepare(`DELETE FROM album_photos WHERE album_id = ? AND photo_id IN (${marks(chunk.length)})`).bind(id, ...chunk).run();
+    removed += r.meta?.changes ?? chunk.length;
   }
   await db.prepare(`UPDATE albums SET updated_at = ${NOW} WHERE id = ?`).bind(id).run();
-  return { ok: true, added, removed: remove.length };
+  return { ok: true, added, removed };
 }
 
 const reply = (r) => json(r, r.error ? r.status || 400 : 200);
@@ -149,7 +167,10 @@ async function familyAlbumRoute(request, url, env) {
     return reply(r.error ? r : { ...r, album: { id, key: familyKey(id) } });
   }
   if (path === '/api/family-albums') {
-    if (method === 'GET') return json({ albums: await listFamilyAlbums(db, url.searchParams.get('photo')) });
+    if (method === 'GET') {
+      const many = url.searchParams.get('photos');
+      return json({ albums: many !== null ? await listFamilyAlbumsFor(db, many.split(',')) : await listFamilyAlbums(db, url.searchParams.get('photo')) });
+    }
     if (method === 'POST') return reply(await createAlbum(db, body));
     return null;
   }

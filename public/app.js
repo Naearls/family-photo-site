@@ -4,8 +4,8 @@ import { $, MONTHS, MONTH, api, asDate, isPdf, localToday, noPicture, setupPage,
 import { showPhotos } from './viewer.js';
 import { showHeicFallback } from './heic.js';
 import { fingerprintWhenLoaded } from './fingerprint.js';
-import { backgroundCatchUp } from './label-scan.js';
 import { startGrowing } from './growing-up.js';
+import { showLooksLike, hideLooksLike } from './looks-like.js';
 
 const state = { photos: [], nextOffset: 0, loading: false, order: [] };
 const GROUP_MIN = 3; // this many photos from one email in the same month become one card
@@ -132,7 +132,6 @@ async function init() {
   });
   if (q.get('grow') === '1') setGrowing(true);
   else reload();
-  backgroundCatchUp(); // on computers: look at photos nobody has scanned yet, so search can find what's in them
 }
 
 /**
@@ -216,6 +215,11 @@ async function loadMore() {
   if (token !== state.token) return false; // a newer search started
   $('understood').textContent = describe(data.understood);
   $('mode-wrap').hidden = (data.understood?.people.length || 0) < 2;
+  // "Photos that look like …" (looks-like.js): once per search, with its first page.
+  if (!state.photos.length) {
+    const text = $('q').value.trim();
+    if (text && !near) showLooksLike(text, data.understood); else hideLooksLike();
+  }
   state.photos.push(...data.photos);
   state.nextOffset = data.nextOffset;
   render();

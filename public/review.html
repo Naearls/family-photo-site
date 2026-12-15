@@ -45,7 +45,13 @@
           <option value="taken-new">Date taken, newest first</option>
         </select>
       </label>
-      <label class="r-group" id="group-wrap"><input type="checkbox" id="group"> Group by upload</label>
+      <label class="r-group" id="group-wrap">Group by
+        <select id="group">
+          <option value="">Nothing</option>
+          <option value="upload">Upload</option>
+          <option value="place">Place taken</option>
+        </select>
+      </label>
     </div>
     <input id="q" type="search" placeholder="Search: Lena (faces guessed too), beach, 2024…" autocomplete="off" enterkeyhint="search" aria-label="Search these photos">
     <div class="row r-select" id="r-select">
@@ -79,30 +85,39 @@
       <div class="row bulk-actions">
         <button type="button" id="bulk-approve">Approve</button>
         <button type="button" id="bulk-fav" class="secondary" title="Put the picked photos in the family's Favorites album">☆ Favorite</button>
-        <button type="button" id="bulk-album" class="secondary">＋ Add to album</button>
+        <button type="button" id="bulk-album" class="secondary" title="Put the picked photos in an album, or take them out of one">＋/− Album</button>
         <button type="button" id="bulk-list" class="secondary">＋ Add to share list</button>
         <button type="button" id="bulk-delete" class="link danger">Move to Trash</button>
+      </div>
+      <strong class="bulk-sec-title bulk-closed-hide">Tags</strong>
+      <div class="row bulk-tag-row bulk-closed-hide">
+        <input id="bulk-tags" placeholder="Type tags, e.g. beach, birthday" autocomplete="off" aria-label="Tags for the picked photos">
+        <button type="button" id="bulk-add-tags" class="secondary">Add</button>
+      </div>
+      <div class="bulk-recent" id="bulk-recent" hidden>
+        <span class="muted small-text">Recent tags. Tap to add to all picked:</span>
+        <span class="chips-row" id="bulk-recent-chips"></span>
       </div>
       <div class="bulk-extra" id="bulk-extra">
       <div class="bulk-suggest" id="bulk-suggest" hidden>
         <span class="muted small-text">Suggested tags. Tap one to add it to the picked photos it was suggested for:</span>
         <div class="chips-row" id="bulk-suggest-chips"></div>
       </div>
+      <div class="bulk-more" id="bulk-more">
+        <strong class="bulk-sec-title">People</strong>
+        <fieldset class="who" id="bulk-people"><legend>Who is in them?</legend></fieldset>
+        <div class="row bulk-actions">
+          <button type="button" id="bulk-add" class="secondary">Add to selected</button>
+          <button type="button" id="bulk-remove" class="link">Take off selected</button>
+        </div>
+        <p class="muted small-text" id="bulk-hint">Tick people and/or type tags, then choose Add or Take off.</p>
+      </div>
+      <strong class="bulk-sec-title">Date</strong>
       <p id="bulk-date-now" class="bulk-date-now small-text"></p>
       <div class="row bulk-date">
         <input id="bulk-date" placeholder="Date: 6/15/2024, June 2024 or 2024" autocomplete="off" aria-label="Date for the picked photos">
         <button type="button" id="bulk-setdate" class="secondary">Set date</button>
         <span id="bulk-date-hint" class="muted small-text"></span>
-      </div>
-      <div class="bulk-more" id="bulk-more">
-        <strong class="bulk-more-title">Add or take off people and tags</strong>
-        <div class="chips-row" id="bulk-people"></div>
-        <input id="bulk-tags" placeholder="Tags, e.g. beach, birthday" autocomplete="off">
-        <div class="row bulk-actions">
-          <button type="button" id="bulk-add" class="secondary">Add to selected</button>
-          <button type="button" id="bulk-remove" class="link">Take off selected</button>
-        </div>
-        <p class="muted small-text" id="bulk-hint">Tap people and/or type tags, then choose Add or Take off.</p>
       </div>
       </div>
       <p id="bulk-msg" class="muted small-text" aria-live="polite"></p>
@@ -115,7 +130,7 @@
     <button type="button" class="nav next" id="d-next" aria-label="Next photo">›</button>
     <div class="d-media">
       <div class="d-img"><img id="d-img" alt=""><canvas id="d-boxes" class="boxes"></canvas></div>
-      <button type="button" class="d-full" id="d-full" title="Show the photo on the whole screen. Pinch or double-tap to zoom." hidden><span aria-hidden="true">⛶</span> Full screen</button>
+      <button type="button" class="d-full" id="d-full" title="Show the photo on the whole screen (or double-click the photo). Pinch or double-tap to zoom." hidden><span aria-hidden="true">⛶</span> Full screen</button>
       <div class="d-vid" id="d-vid" hidden>
         <video id="d-video" playsinline preload="metadata"></video>
         <div class="vid-bar" id="d-vid-bar">
@@ -136,7 +151,7 @@
       <p class="d-place" id="d-place" hidden></p>
       <div class="row d-quick">
         <button type="button" id="d-fav" class="fav" aria-pressed="false">☆ Favorite</button>
-        <button type="button" id="d-album" class="secondary" title="Put this photo in one of the family's albums">＋ Add to album</button>
+        <button type="button" id="d-album" class="secondary" title="Put this photo in one of the family's albums, or take it out of one">＋/− Album</button>
       </div>
       <fieldset class="who" id="d-who"><legend>Who is in this photo?</legend>
         <input type="search" id="d-who-q" class="who-q" placeholder="Search names, or type a new name" autocomplete="off" enterkeyhint="done" aria-label="Search names" aria-controls="d-who-list">

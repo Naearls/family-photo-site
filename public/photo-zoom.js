@@ -130,3 +130,37 @@ export function photoZoom(dlg, source, { onPrev, onNext, canPrev = () => true, c
 
   return { open };
 }
+
+/**
+ * Double-click (or double-tap on a phone) on `el` calls `open`, as a quicker way than the Full screen
+ * button. `allowed()` says whether it may (no video, no photo yet, etc.). Taps are timed by hand because
+ * phones don't reliably send dblclick; `touch-action: manipulation` stops the browser's own double-tap zoom.
+ */
+export function openOnDoubleTap(el, open, allowed = () => true) {
+  el.style.touchAction = 'manipulation';
+  let lastTap = null, down = null, touched = 0;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    touched = Date.now();
+    down = e.isPrimary ? { x: e.clientX, y: e.clientY } : null; // a second finger: a pinch, not a tap
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'mouse' || !down) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    down = null;
+    if (moved > 10) { lastTap = null; return; } // a swipe
+    const now = Date.now();
+    if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+      lastTap = null;
+      if (allowed()) { e.preventDefault(); open(); }
+    } else lastTap = { t: now, x: e.clientX, y: e.clientY };
+  });
+  el.addEventListener('pointercancel', () => { down = null; lastTap = null; });
+  el.addEventListener('dblclick', (e) => {
+    if (Date.now() - touched < 800) return; // a phone's double tap, already handled above
+    if (!allowed()) return;
+    e.preventDefault();
+    window.getSelection?.()?.removeAllRanges();
+    open();
+  });
+}

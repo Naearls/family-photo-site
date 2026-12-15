@@ -10,7 +10,9 @@
 //
 // The site hands each photo to one browser at a time (src/photo-checks.js), so computers don't repeat each
 // other. In one browser the "photo-helper" lock keeps a single tab working (the Review page takes it too).
-// When nothing is left, iPhone photos that never got their JPEG copy are converted the same way.
+// When nothing is left, iPhone photos that never got their JPEG copy are converted the same way. After that,
+// computers look at older photos not yet scanned for "what's in it" (search), one at a time, handed out by
+// the site like new photos (src/labels.js claimLabels). Phones leave that catch-up to computers.
 
 export const HELPER_LOCK = 'photo-helper';
 const FLAG = 'fp_photo_helper';
@@ -18,6 +20,9 @@ const IDLE_POLL_MS = 90_000;      // a helper looks for new photos this often wh
 const PEOPLE_REFRESH_MS = 15 * 60_000; // face samples added meanwhile are picked up after this long
 const LEFT_CAP = 100;             // the site counts photos left up to this many (src/photo-checks.js)
 const EXACT_REFRESH_MS = 10 * 60_000; // past LEFT_CAP, the exact count is asked for this often (counted down in between)
+const LOOK_EVERY_MS = 60_000;     // while scanning older photos, new ones are looked for this often
+const SCAN_EXACT_MS = 30 * 60_000; // the exact number of older photos left to scan is counted this often
+const SCAN_LOCK = 'photo-helper-scan'; // one tab per browser does the "what's in it" catch-up (label-scan.js SCAN_LOCK)
 
 /** A new channel to the other tabs (each tab's messages reach every other channel object, this one included). */
 export const helperChannel = () => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('photo-helper'));
@@ -35,10 +40,12 @@ export function wakeHelpers() {
   const ch = helperChannel();
   ch?.postMessage({ type: 'wake' });
   ch?.close();
+  woken = true;
   wake?.();
 }
 
 let started = false;
+let woken = false;      // new photos were sent from this browser: look for them now
 let wake = null;        // resolves the idle wait early
 let current = null;     // id of the photo being checked right now, to hand back if the page closes
 let badge = null;
@@ -90,7 +97,7 @@ export function startHelper({ delay = 4000 } = {}) {
   if (!flagged() && !computer) return;
   started = true;
   const ch = helperChannel();
-  ch?.addEventListener('message', (e) => { if (e.data?.type === 'wake') wake?.(); });
+  ch?.addEventListener('message', (e) => { if (e.data?.type === 'wake') { woken = true; wake?.(); } });
   // Closing or leaving the page mid-photo: hand it back so another browser can take it at once.
   window.addEventListener('pagehide', () => {
     if (current && navigator.sendBeacon) {
@@ -136,11 +143,59 @@ async function run(computer) {
     left = r.left; total = r.total || 0; totalAt = Date.now();
   };
 
+  // The "what's in it" catch-up of older photos (computers only). scan = label-scan.js once loaded; next = the
+  // photo claimed after this one, already downloading; counter = how many are left, for the badge.
+  let scan = null, next = null, counter = null;
+  const scanText = () => `Scanning photos for search · ${counter.left.toLocaleString()} left`;
+  const claimNext = async () => {
+    const asked = counter.ask();
+    const r = await scan.claim(1, { count: asked });
+    counter.got(asked, r.left);
+    const p = r.photos[0];
+    next = p ? { p, img: scan.download(p) } : null;
+    claimed.current = p ? [p.id] : [];
+  };
+  // Returns true when it looked at a photo (or there was one to look at), false when there's nothing to do.
+  const scanTurn = async () => {
+    if (!navigator.locks) return false; // without locks every tab would scan at once
+    return navigator.locks.request(SCAN_LOCK, { ifAvailable: true }, async (lock) => {
+      if (!lock) return false; // another tab of this browser is already at it
+      if (!scan) {
+        scan = await import('./label-scan.js');
+        counter = scan.leftCounter(SCAN_EXACT_MS);
+        window.addEventListener('pagehide', () => scan.releaseOnClose(claimed.current));
+      }
+      if (!next) await claimNext();
+      if (!next) return false;
+      // The Review page (another tab) is working: it comes first.
+      if ((await navigator.locks.query())?.held?.some((l) => l.name === HELPER_LOCK)) { await sleep(5000); return true; }
+      showBadge(scanText());
+      const { p, img } = next;
+      next = null;
+      try {
+        await scan.scanClaimed(p, img);
+        counter.done();
+      } catch (err) {
+        console.warn('Background scan for search stopped', err);
+        scanOff = true; // the models didn't load here; leave it to other computers
+        return false;
+      }
+      // Claim the next one now, so its download runs while new photos are looked for.
+      await claimNext().catch(() => { next = null; });
+      return true;
+    });
+  };
+  let scanOff = false, catchingUp = false, lookedAt = 0;
+  const claimed = { current: [] }; // claimed by this page, handed back if it closes
+
   for (;;) {
     if (!flagged()) await visibleAndIdle();
     // On a phone, uploading comes first: wait while this browser is still sending photos.
     if (!computer && await uploading()) { await sleep(20_000); continue; }
-    if (!left && !heicQueue.length) {
+    // While scanning older photos, new photos are looked for once a minute (or at once when this browser uploads),
+    // not before every photo: each look reads the site's database.
+    if (!left && !heicQueue.length && (!catchingUp || Date.now() - lookedAt > LOOK_EVERY_MS || woken)) {
+      lookedAt = Date.now(); woken = false;
       await refreshTotal();
       if (!left) {
         const heic = await getJson(`/api/admin/heic?limit=20&skip=${encodeURIComponent([...skipHeic.keys()].slice(-50).join(','))}`);
@@ -149,6 +204,9 @@ async function run(computer) {
       }
     }
     if (!left && !heicQueue.length) {
+      // Nothing new: computers look at older photos for search (one photo per turn, then new photos come first again).
+      catchingUp = computer && !scanOff && await scanTurn();
+      if (catchingUp) { await new Promise((r) => setTimeout(r, 50)); continue; }
       showBadge('');
       if (!flagged()) return;
       await sleep(IDLE_POLL_MS);

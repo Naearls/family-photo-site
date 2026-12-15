@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { memoryD1 } from './d1.js';
 import { claimChecks, checksLeft, checksTotal, saveCheck, LEFT_CAP } from '../src/photo-checks.js';
 import { heicPending } from '../src/heic.js';
-import { labelsPending } from '../src/labels.js';
+import { labelsPending, claimLabels, labelsLeft, releaseLabels } from '../src/labels.js';
 import { saveFingerprint, lookAlikeCandidates, distance, MATCH_BITS, FP_BANDS } from '../src/near-dupes.js';
 import { cachedRead, forgetCached, allTags } from '../src/read-cache.js';
 import { applyBirthdayTags } from '../src/birthday-tags.js';
@@ -24,6 +24,7 @@ function watched() {
 function fullScans(sql) {
   return db.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((r) => r.detail)
     .filter((d) => /^SCAN photos\b/.test(d) && !/photos_needs_check|photos_heic_todo/.test(d));
+
 }
 
 beforeEach(() => {
@@ -44,6 +45,9 @@ describe('reading few rows', () => {
     await checksTotal(db);
     await heicPending(db, 20);
     await labelsPending(db, { limit: 20 });
+    await claimLabels(db, { now: NOW });
+    await claimLabels(db, { now: NOW, count: 'exact' });
+    await labelsLeft(db);
     await saveFingerprint({ DB: db, PHOTOS: { get: async () => null } }, 'p21', '0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f');
     const reads = seen.filter((sql) => /^\s*(SELECT|WITH)/i.test(sql) && /\bphotos\b/.test(sql));
     expect(reads.length).toBeGreaterThan(5);
@@ -254,5 +258,49 @@ describe('more pages that used to read every photo', () => {
     const rest = await heicPending(db, 3, [all.photos[0].id]);
     expect(rest.photos.map((p) => p.id)).not.toContain(all.photos[0].id);
     expect(rest.photos.length).toBe(3);
+  });
+});
+
+describe('"what\'s in it" catch-up in the background (src/labels.js claimLabels)', () => {
+  beforeEach(() => db.raw.exec('UPDATE photos SET needs_check = 0 WHERE faces_processed = 1'));
+
+  it('hands each photo to one browser, skips new photos still being checked, and counts what is left', async () => {
+    const a = await claimLabels(db, { now: NOW, limit: 2 });
+    const b = await claimLabels(db, { now: NOW, limit: 2 });
+    expect(a.photos).toHaveLength(2);
+    expect(b.photos).toHaveLength(2);
+    expect(new Set([...a.photos, ...b.photos].map((p) => p.id)).size).toBe(4);
+    // Only the 20 already-checked photos are for the catch-up (the other 130 get scanned by their check).
+    expect(a.left).toBe(20);
+    expect((await claimLabels(db, { now: NOW, count: 'none' })).left).toBe(null);
+    for (const p of a.photos) expect(p.needs_labels).toBe(true);
+  });
+
+  it('a saved scan leaves the list; a photo given up on 3 times is not handed out again', async () => {
+    const { photos: [p] } = await claimLabels(db, { now: NOW });
+    const { saveLabels } = await import('../src/labels.js');
+    const { LABELS_VERSION } = await import('../public/labels.js');
+    await saveLabels(db, p.id, { labels: [], version: LABELS_VERSION });
+    expect(db.raw.prepare('SELECT COUNT(*) AS n FROM label_claims WHERE photo_id = ?').get(p.id).n).toBe(0);
+    expect(await labelsLeft(db)).toBe(19);
+
+    db.raw.exec("UPDATE photos SET labels_version = 999 WHERE needs_check = 0 AND id <> 'p3'");
+    for (let i = 0; i < 3; i++) {
+      const { photos } = await claimLabels(db, { now: NOW });
+      expect(photos.map((x) => x.id)).toEqual(['p3']);
+      await releaseLabels(db, { failed: ['p3'] });
+    }
+    expect((await claimLabels(db, { now: NOW })).photos).toEqual([]);
+    expect(await labelsLeft(db)).toBe(0);
+  });
+
+  it('a page closed mid-photo hands it back at once; a stale claim can be taken over', async () => {
+    db.raw.exec("UPDATE photos SET labels_version = 999 WHERE needs_check = 0 AND id <> 'p3'");
+    expect((await claimLabels(db, { now: NOW })).photos).toHaveLength(1);
+    expect((await claimLabels(db, { now: NOW })).photos).toHaveLength(0); // someone has it
+    await releaseLabels(db, { ids: ['p3'] });
+    expect((await claimLabels(db, { now: NOW })).photos).toHaveLength(1);
+    const later = new Date(NOW.getTime() + 11 * 60_000);
+    expect((await claimLabels(db, { now: later })).photos).toHaveLength(1);
   });
 });

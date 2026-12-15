@@ -65,54 +65,104 @@ function setUpNewAlbum() {
   });
 }
 
-const state = { key: '', album: null, photos: [], nextOffset: 0, takingOut: false };
+const state = { key: '', album: null, photos: [], nextOffset: 0, takingOut: false, chosen: new Set() };
 
 async function loadMore() {
   if (state.nextOffset === null) return false;
   const q = new URLSearchParams({ album: state.key, offset: state.nextOffset });
   const data = await api(`/api/photos?${q}`);
   // Albums read best in the order things happened.
-  const start = state.photos.length;
   state.photos.push(...data.photos);
   state.nextOffset = data.nextOffset;
   const order = state.photos;
-  $('album-grid').append(...data.photos.map((p, i) => tile(p, {
+  $('album-grid').append(...data.photos.map((p) => tile(p, {
     label: p.people.length ? p.people.map((x) => withAge(x, p.taken_at)).join(', ') : '',
-    onClick: (e) => (state.takingOut ? takeOut(p, e.currentTarget) : showPhotos(order, start + i, { more: loadMore })),
+    // The list can lose photos (taken out from the photo screen), so look the photo up when it's tapped.
+    onClick: (e) => (state.takingOut ? choose(p, e.currentTarget) : showPhotos(order, order.indexOf(p), { more: loadMore, album: familyAlbum() })),
   })));
   $('more').hidden = data.nextOffset === null;
   $('album-empty').hidden = state.photos.length > 0 || !state.album || state.album.kind !== 'family';
   return data.nextOffset !== null;
 }
 
+/** The album for the photo screen's "− Remove from album" button: only albums the family made. */
+function familyAlbum() {
+  const a = state.album;
+  if (a?.kind !== 'family') return null;
+  return { id: a.id, title: a.title, special: a.special, onChange: refreshCount };
+}
+
 /** Starts the album's photos over (after adding or taking some out). */
 async function reloadAlbum() {
   state.photos = []; state.nextOffset = 0;
   $('album-grid').replaceChildren();
-  const { albums } = await api('/api/albums');
-  state.album = albums.find((x) => x.key === state.key) || state.album;
-  $('album-sub').textContent = state.album?.subtitle || '';
+  await refreshCount();
   await loadMore();
 }
 
-async function takeOut(p, el) {
-  const a = state.album;
-  if (el.disabled) return;
-  el.disabled = true;
-  try {
-    await send(`/api/family-albums/${a.id}/photos`, { remove: [p.id] });
-    el.remove();
-    state.removed = (state.removed || 0) + 1;
-    $('album-msg').textContent = `Took ${state.removed} photo${state.removed === 1 ? '' : 's'} out of the album.`;
-    $('album-empty').hidden = $('album-grid').children.length > 0;
-  } catch (err) { $('album-msg').textContent = err.message; el.disabled = false; }
+/** Updates "N photos" under the title. */
+async function refreshCount() {
+  const { albums } = await api('/api/albums');
+  state.album = albums.find((x) => x.key === state.key) || state.album;
+  $('album-sub').textContent = state.album?.subtitle || '';
+  $('album-empty').hidden = state.photos.length > 0;
+}
+
+const plural = (n) => `${n} photo${n === 1 ? '' : 's'}`;
+
+function say(text, undo = null) {
+  $('album-msg-text').textContent = text;
+  $('album-undo').hidden = !undo;
+  $('album-undo').onclick = undo;
+}
+
+// ---- − Remove photos: tap the ones to take out, then "Remove from album". Nothing changes until then. ----
+function choose(p, el) {
+  const on = !state.chosen.has(p.id);
+  on ? state.chosen.add(p.id) : state.chosen.delete(p.id);
+  el.classList.toggle('out-picked', on);
+  el.setAttribute('aria-pressed', String(on));
+  drawTakeOut();
+}
+
+function drawTakeOut() {
+  const n = state.chosen.size;
+  $('take-out-go').disabled = !n;
+  $('take-out-go').textContent = n ? `Remove ${plural(n)} from album` : 'Remove from album';
+  $('take-out-text').textContent = n
+    ? `${plural(n)} picked. They stay on the site, just not in this album.`
+    : 'Tap the photos to take out of this album. They stay on the site.';
 }
 
 function setTakingOut(on) {
   state.takingOut = on;
+  state.chosen.clear();
   $('album-grid').classList.toggle('taking-out', on);
+  $('album-grid').querySelectorAll('.tile').forEach((t) => { t.classList.remove('out-picked'); on ? t.setAttribute('aria-pressed', 'false') : t.removeAttribute('aria-pressed'); });
   $('take-out-hint').hidden = !on;
   $('take-out').hidden = on;
+  $('add-photos').hidden = on;
+  if (on) { say(''); drawTakeOut(); }
+}
+
+async function takeOutChosen() {
+  const a = state.album;
+  const ids = [...state.chosen];
+  if (!ids.length) return;
+  $('take-out-go').disabled = true;
+  try {
+    const r = await send(`/api/family-albums/${a.id}/photos`, { remove: ids });
+    setTakingOut(false);
+    await reloadAlbum();
+    say(`Took ${plural(r.removed)} out of “${a.title}”.`, async () => {
+      say('Putting them back…');
+      try {
+        await send(`/api/family-albums/${a.id}/photos`, { add: ids, name: myName() });
+        await reloadAlbum();
+        say(`Put ${plural(ids.length)} back.`);
+      } catch (err) { say(err.message); }
+    });
+  } catch (err) { say(err.message); drawTakeOut(); }
 }
 
 /** Tools for an album the family made: add photos, take some out, rename, delete. */
@@ -125,14 +175,12 @@ function setUpFamilyTools() {
   if (a.special === 'favorites') $('album-empty').textContent = 'No favorites yet. Open any photo and tap ☆ Favorite, or tap ＋ Add photos.';
   const addPhotos = () => openPhotoPicker(a, {
     have: state.nextOffset === null ? state.photos.map((p) => p.id) : [],
-    onAdded: async (n) => { $('album-msg').textContent = n ? `Added ${n} photo${n === 1 ? '' : 's'}.` : 'Those were already in the album.'; await reloadAlbum(); },
+    onAdded: async (n) => { say(n ? `Added ${plural(n)}.` : 'Those were already in the album.'); await reloadAlbum(); },
   });
   $('add-photos').addEventListener('click', addPhotos);
   $('take-out').addEventListener('click', () => setTakingOut(true));
-  $('take-out-done').addEventListener('click', async () => {
-    setTakingOut(false);
-    if (state.removed) { state.removed = 0; await reloadAlbum(); }
-  });
+  $('take-out-done').addEventListener('click', () => setTakingOut(false));
+  $('take-out-go').addEventListener('click', takeOutChosen);
   $('rename-album').addEventListener('click', () => {
     $('rename-title').value = state.album.title;
     $('rename-note').value = state.album.note || '';
@@ -149,14 +197,14 @@ function setUpFamilyTools() {
       document.title = `${r.album.title} · ${document.title.split('·').pop().trim()}`;
       $('rename-form').hidden = true;
       await reloadAlbum();
-    } catch (err) { $('album-msg').textContent = err.message; }
+    } catch (err) { say(err.message); }
   });
   $('delete-album').addEventListener('click', async () => {
     if (!confirm(`Delete the album “${state.album.title}”? The photos in it stay on the site.`)) return;
     try {
       await send(`/api/family-albums/${a.id}`, {}, 'DELETE');
       location.href = '/albums';
-    } catch (err) { $('album-msg').textContent = err.message; }
+    } catch (err) { say(err.message); }
   });
   if (new URLSearchParams(location.search).get('add') === '1') {
     history.replaceState(null, '', `/albums?${new URLSearchParams({ album: state.key })}`);

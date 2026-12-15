@@ -1,19 +1,22 @@
 // Looks at photos and videos in this browser and saves what it sees (public/labels.js) so search finds
-// them: things and animals (the picture models in pets.js) and words (Tesseract OCR, in /vendor/ocr).
+// them: things and animals (the picture models in pets.js), scenes such as playgrounds and kids' artwork
+// (MobileCLIP, scenes.js) and words (Tesseract OCR, in /vendor/ocr).
 // Nothing is sent anywhere except the labels themselves, to this site.
 //
 // It runs three ways:
-//  - on the Review page, for each photo shown there (scanPhoto, reusing what Review already found);
+//  - for each new photo, as part of its check (photo-check.js: the background helper and the Review page);
 //  - on the admin page, where "Scan now" works through every photo not looked at yet (catchUp);
-//  - quietly in the background on the timeline, on computers only (not phones), for the same catch-up.
-import { loadPetModels, petModelsLoaded, findObjects, sceneChances } from './pets.js';
+//  - quietly in the background on every page, on computers (photo-helper.js), for the same catch-up.
+import { loadPetModels, findObjects, sceneChances } from './pets.js';
 import { isHeic, convertPhoto } from './heic.js';
+import { loadSceneModel, lookAt, packVector, meanVector } from './scenes.js';
+import { currentLookFor, lookForLabels, untaughtScenes } from './look-for.js';
 import { LABELS_VERSION, thingLabels, textLabels, videoTimes } from './labels.js';
 
 const OCR = '/vendor/ocr/tesseract.esm.min.js'; // a variable, so test tools don't try to bundle it
 const OCR_MAX = 2000; // photos are shrunk to this many pixels on the longer side before reading words
 const VIDEO_MAX = 640;
-const PREFETCH = 2; // photos downloaded ahead during the catch-up
+export const SCAN_LOCK = 'photo-helper-scan'; // held while this browser scans older photos (same name in photo-helper.js)
 const media = (key) => `/media/${encodeURI(key)}`;
 
 let ocrWorker = null;
@@ -91,7 +94,12 @@ async function videoFrames(url) {
       await new Promise((r) => { video.onseeked = r; setTimeout(r, 8000); });
       await new Promise((r) => { video.requestVideoFrameCallback?.(r); setTimeout(r, 500); }); // the new frame is drawn
       const c = canvasOf(video, video.videoWidth, video.videoHeight, VIDEO_MAX);
-      frames.push({ objects: await findObjects(c).catch(() => []), chances: await sceneChances(c).catch(() => null) });
+      frames.push({
+        objects: await findObjects(c).catch(() => []),
+        chances: await sceneChances(c).catch(() => null),
+        look: await lookAt(c).catch((err) => { console.warn('Scene model failed on a frame', err); return null; }),
+      });
+      frames.at(-1).scenes = frames.at(-1).look?.scores || null;
       c.width = 0; c.height = 0;
     }
   } finally {
@@ -100,10 +108,21 @@ async function videoFrames(url) {
   return frames;
 }
 
-async function send(id, labels) {
+/** The family's things to look for in a video: each must be spotted in 2 or more of the frames looked at. */
+function videoLookFor(frames, prepared) {
+  const best = new Map(), seen = new Map();
+  for (const f of frames) for (const l of lookForLabels(f.look?.vector, prepared)) {
+    seen.set(l.label, (seen.get(l.label) || 0) + 1);
+    if (!best.has(l.label) || best.get(l.label).score < l.score) best.set(l.label, l);
+  }
+  const need = frames.length >= 2 ? 2 : 1;
+  return [...best.values()].filter((l) => seen.get(l.label) >= need);
+}
+
+async function send(id, labels, vector) {
   const res = await fetch(`/api/photos/${encodeURIComponent(id)}/labels`, {
     method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ labels, version: LABELS_VERSION }),
+    body: JSON.stringify({ labels, version: LABELS_VERSION, vector: vector ? packVector(vector) : undefined }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Saving labels failed (${res.status})`);
@@ -114,11 +133,17 @@ async function send(id, labels) {
  * Scans one photo or video and saves its labels. Pass `img` (already loaded) and the Review page's
  * `objects`/`chances` to skip work already done. Returns the labels shown on the photo now.
  */
-export async function scanPhoto(p, { img = null, objects = null, chances = null } = {}) {
+export async function scanPhoto(p, { img = null, objects = null, chances = null, look = null } = {}) {
   if (!(await loadPetModels())) throw Object.assign(new Error('The picture models didn’t load in this browser'), { fatal: true });
-  let labels;
+  // Without it, nothing is saved, so another browser (or the next build) can do the photo properly.
+  if (!(await loadSceneModel())) throw Object.assign(new Error('The scene model (playgrounds, artwork) didn’t load in this browser'), { fatal: true });
+  let labels, vector = null;
   if (p.content_type.startsWith('video/')) {
-    labels = thingLabels(await videoFrames(media(p.r2_key)));
+    const frames = await videoFrames(media(p.r2_key));
+    const prepared = await currentLookFor();
+    for (const f of frames) f.scenes = untaughtScenes(f.scenes, prepared);
+    labels = [...thingLabels(frames), ...videoLookFor(frames, prepared)];
+    vector = meanVector(frames.map((f) => f.look?.vector));
   } else {
     let own = false;
     if (!img) {
@@ -129,90 +154,138 @@ export async function scanPhoto(p, { img = null, objects = null, chances = null 
     try {
       objects ||= await findObjects(img).catch(() => []);
       chances ||= await sceneChances(img).catch(() => null);
+      look ||= await lookAt(img).catch((err) => { console.warn('Scene model failed', err); return null; });
+      vector = look?.vector || null;
       // A photo the text reader fails on is still saved; if the reader can't load at all, nothing is
       // saved, so another browser can do the photo properly.
       const words = await readWords(img).catch((err) => { if (err.fatal) throw err; console.warn('Reading words failed', err); return []; });
-      labels = [...thingLabels([{ objects, chances }]), ...textLabels(words)];
+      const prepared = await currentLookFor();
+      labels = [...thingLabels([{ objects, chances, scenes: untaughtScenes(look?.scores, prepared) }]), ...lookForLabels(vector, prepared), ...textLabels(words)];
     } finally { if (own) img.src = ''; }
   }
-  const shown = await send(p.id, labels);
+  const shown = await send(p.id, labels, vector);
   p.needs_labels = false;
   p.labels = shown;
   return shown;
 }
 
-/** Fetches the photos not looked at yet: { photos, left } (total is only counted for the admin page). */
+/** Fetches how many photos are not looked at yet: { photos, left, total } (total is only counted for the admin page). */
 export async function pending(skip = [], limit = 10) {
   const res = await fetch(`/api/labels/pending?limit=${limit}&skip=${encodeURIComponent(skip.join(','))}`, { credentials: 'same-origin' });
   if (!res.ok) throw new Error('Couldn’t get the list of photos to scan');
   return res.json();
 }
 
+async function post(path, body) {
+  const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.status === 401 || res.status === 403) throw Object.assign(new Error('Not signed in'), { stop: true, fatal: true });
+  if (!res.ok) throw new Error('Couldn’t reach the site');
+  return res.json();
+}
+
 /**
- * Works through every photo not looked at yet. `onProgress({ left, total, done, failed })` after each
- * one; `shouldStop()` is checked between photos. Photos this browser can't open are skipped (another
- * browser, such as an iPhone for HEIC, may manage them later).
+ * Takes the next photo(s) not looked at yet for this browser alone (src/labels.js claimLabels), so two
+ * computers never scan the same one: { photos, left }. `count`: 'exact' (every photo left), 'none' (left is
+ * null) or 'capped' (up to 100). Counting reads the site's database, so callers count down by themselves.
  */
-export async function catchUp({ onProgress = () => {}, shouldStop = () => false, pause = () => Promise.resolve() } = {}) {
-  const skip = [];
-  let done = 0, failed = 0;
-  for (;;) {
-    if (shouldStop()) return { done, failed, stopped: true };
-    const { photos, left, total } = await pending(skip, 20);
-    onProgress({ left, total, done, failed });
-    if (!photos.length) return { done, failed, stopped: false };
-    // Download the next few photos while one is being looked at: the download is usually the slow part.
-    const downloads = new Map();
-    const prefetch = (p) => {
-      if (!p || downloads.has(p.id) || !p.content_type.startsWith('image/') || isHeic(p)) return;
-      downloads.set(p.id, fetch(media(p.r2_key), { credentials: 'same-origin' }).then((r) => (r.ok ? r.blob() : null)).catch(() => null));
-    };
-    for (let i = 0; i < photos.length; i++) {
-      const p = photos[i];
-      for (let k = 0; k <= PREFETCH; k++) prefetch(photos[i + k]);
-      if (shouldStop()) return { done, failed, stopped: true };
-      await pause();
-      let img = null, url = null;
-      const blob = await downloads.get(p.id);
-      downloads.delete(p.id);
-      if (blob) {
-        url = URL.createObjectURL(blob);
-        img = await loadImage(url).catch(() => null);
-      }
-      try { await scanPhoto(p, { img }); done++; } catch (err) {
-        if (err.fatal) throw err;
-        console.warn('Scanning a photo failed', p.id, err); failed++; skip.push(p.id);
-      }
-      finally {
-        if (img) img.src = '';
-        if (url) URL.revokeObjectURL(url);
-      }
-      onProgress({ left: Math.max(0, left - done - failed), total, done, failed });
-    }
+export const claim = (limit = 1, { count = 'capped' } = {}) => post('/api/labels/claim', { limit, count });
+
+export const COUNT_CAP = 100; // src/labels.js LABELS_LEFT_CAP
+
+/**
+ * Keeps "how many left" for a catch-up without counting every photo each time: exactly now and then
+ * (every `exactMs`), counted down in between, and counted (up to the cap) once it's small.
+ */
+export function leftCounter(exactMs) {
+  let left = null, at = 0;
+  return {
+    get left() { return left ?? 0; },
+    /** What to ask claim() for next. */
+    ask: () => (left === null || Date.now() - at > exactMs ? 'exact' : left <= COUNT_CAP + 5 ? 'capped' : 'none'),
+    /** The answer to a claim made with ask(). */
+    got(asked, n) {
+      if (asked === 'exact') at = Date.now();
+      if (n !== null && n !== undefined) left = n;
+    },
+    /** A photo was done (or given up on). */
+    done() { if (left) left--; },
+  };
+}
+
+/** Hands photos back: `failed` ones this browser couldn't open (tried again elsewhere a few times at most), `ids` not started. */
+export const release = ({ ids = [], failed = [] } = {}) => post('/api/labels/release', { ids, failed }).catch(() => {});
+
+/** Hands photos back as the page closes. */
+export function releaseOnClose(ids) {
+  if (ids.length && navigator.sendBeacon) navigator.sendBeacon('/api/labels/release', new Blob([JSON.stringify({ ids })], { type: 'text/plain' }));
+}
+
+/** Starts downloading a photo ahead of its scan (the download is usually the slow part). Resolves to an <img> or null. */
+export function download(p) {
+  if (!p.content_type.startsWith('image/') || isHeic(p)) return Promise.resolve(null);
+  return fetch(media(p.r2_key), { credentials: 'same-origin' }).then((r) => (r.ok ? r.blob() : null)).catch(() => null)
+    .then(async (blob) => {
+      if (!blob) return null;
+      const url = URL.createObjectURL(blob);
+      const img = await loadImage(url).catch(() => null);
+      if (img) img.dataset.blobUrl = url; else URL.revokeObjectURL(url);
+      return img;
+    });
+}
+
+/**
+ * Scans one claimed photo, with its download already started (`img`, a promise from download()). Photos
+ * this browser can't open are handed back as failed. Returns true when the labels were saved. Errors with
+ * `fatal` (the models or the text reader didn't load) mean this browser should stop scanning.
+ */
+export async function scanClaimed(p, img) {
+  const loaded = await img;
+  try { await scanPhoto(p, { img: loaded }); return true; } catch (err) {
+    if (err.fatal) { await release({ ids: [p.id] }); throw err; }
+    console.warn('Scanning a photo failed', p.id, err);
+    await release({ failed: [p.id] });
+    return false;
+  } finally {
+    if (loaded) { loaded.src = ''; URL.revokeObjectURL(loaded.dataset.blobUrl); }
   }
 }
 
 /**
- * The quiet background catch-up for the timeline: only on computers (a mouse, at least 4 GB), only once
- * the page has been idle a little, and paused while the tab is hidden. Each photo is looked at once by
- * whichever computer gets to it first.
+ * Works through every photo not looked at yet (the admin page's "Scan now"). `onProgress({ left, done,
+ * failed })` after each one; `shouldStop()` is checked between photos. Photos are claimed a few at a time,
+ * so computers scanning in the background (photo-helper.js) never do the same ones.
  */
-export function backgroundCatchUp() {
-  if (typeof window === 'undefined' || !window.matchMedia?.('(pointer: fine)').matches) return;
-  if ((navigator.deviceMemory || 8) < 4) return;
-  const visible = () => new Promise((r) => {
-    const go = () => (window.requestIdleCallback || setTimeout)(r, { timeout: 3000 });
-    if (document.visibilityState === 'visible') return go();
-    document.addEventListener('visibilitychange', function once() {
-      if (document.visibilityState !== 'visible') return;
-      document.removeEventListener('visibilitychange', once); go();
-    });
-  });
-  setTimeout(async () => {
-    try {
-      const { left } = await pending([], 1);
-      if (!left || !petModelsLoaded() && !(await loadPetModels())) return;
-      await catchUp({ pause: visible });
-    } catch (err) { console.warn('Background scan stopped', err); }
-  }, 15000);
+export async function catchUp(opts = {}) {
+  // The background catch-up in this browser's other tabs (photo-helper.js) steps aside meanwhile.
+  return navigator.locks ? navigator.locks.request(SCAN_LOCK, () => catchUpNow(opts)) : catchUpNow(opts);
+}
+
+async function catchUpNow({ onProgress = () => {}, shouldStop = () => false } = {}) {
+  let done = 0, failed = 0;
+  let held = [];
+  const counter = leftCounter(10 * 60_000);
+  const onClose = () => releaseOnClose(held.map((x) => x.p.id));
+  window.addEventListener('pagehide', onClose);
+  try {
+    for (;;) {
+      if (shouldStop()) return { done, failed, stopped: true };
+      const asked = counter.ask();
+      const { photos, left } = await claim(3, { count: asked });
+      counter.got(asked, left);
+      onProgress({ left: counter.left, done, failed });
+      if (!photos.length) return { done, failed, stopped: false };
+      held = photos.map((p) => ({ p, img: download(p) }));
+      while (held.length) {
+        if (shouldStop()) { await release({ ids: held.map((x) => x.p.id) }); held = []; return { done, failed, stopped: true }; }
+        const { p, img } = held[0];
+        if (await scanClaimed(p, img)) done++; else failed++;
+        held.shift();
+        counter.done();
+        onProgress({ left: counter.left, done, failed });
+      }
+    }
+  } finally {
+    window.removeEventListener('pagehide', onClose);
+    if (held.length) release({ ids: held.map((x) => x.p.id) });
+  }
 }

@@ -11,8 +11,8 @@ import { openShare } from './share.js';
 import { inList, toggleInList, listItems } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
 import { setFavorite, paintFavorite } from './favorite.js';
-import { pinnedFirst, pinButton } from './pins.js';
-import { photoZoom } from './photo-zoom.js';
+import { whoPicker, rememberAdded, rememberRecent } from './who-picker.js';
+import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
 
 const HTML = `
   <button type="button" class="close" id="v-close" aria-label="Close">×</button>
@@ -21,7 +21,8 @@ const HTML = `
   <div class="v-media">
     <img id="v-img" alt="">
     <video id="v-video" controls playsinline preload="metadata" hidden></video>
-    <button type="button" class="d-full" id="v-full" title="Show the photo on the whole screen. Pinch or double-tap to zoom." hidden><span aria-hidden="true">⛶</span> Full screen</button>
+    <p class="v-loading" id="v-loading" role="status" hidden><span class="v-spin" aria-hidden="true"></span> Loading photo…</p>
+    <button type="button" class="d-full" id="v-full" title="Show the photo on the whole screen (or double-click the photo). Pinch or double-tap to zoom." hidden><span aria-hidden="true">⛶</span> Full screen</button>
   </div>
   <div class="v-info">
     <p class="v-caption" id="v-caption"></p>
@@ -48,7 +49,8 @@ const HTML = `
       <button type="button" id="v-story" class="soft" title="Record the story behind this photo">🎙 Tell its story</button>
       <button type="button" id="v-fix" class="soft">Tag people &amp; edit</button>
       <button type="button" id="v-share" class="soft" title="A link anyone can open without the password">🔗 Share link</button>
-      <button type="button" id="v-album" class="soft" title="Put this photo in one of the family's albums">＋ Album</button>
+      <button type="button" id="v-album" class="soft" title="Put this photo in one of the family's albums, or take it out of one">＋/− Album</button>
+      <button type="button" id="v-unalbum" class="soft danger" hidden>− Remove from album</button>
       <button type="button" id="v-list" class="soft" title="Collect photos to share together with one link">＋ Add to list</button>
       <button type="button" id="v-delete" class="soft danger" hidden>Delete</button>
     </div>
@@ -81,10 +83,7 @@ const HTML = `
       <label class="field" id="f-date-wrap">Date taken <input id="f-date" type="date"></label>
       <label class="field" id="f-when-wrap" hidden>Date taken <input id="f-when" placeholder="e.g. 6/15/2024, June 2024, or 2024" autocomplete="off"></label>
       <label class="field">Tags (tap one below to take it off, or type new ones with commas) <input id="f-tags" placeholder="No tags yet"></label>
-      <fieldset class="who"><legend>Who is in it?</legend><div id="f-people" class="chips-row"></div>
-        <button type="button" class="link" id="f-new-open">+ Someone not on the list</button>
-        <div class="row f-new" id="f-new" hidden><input id="f-new-name" placeholder="Their name" maxlength="60" autocomplete="off"><button type="button" id="f-new-add">Add</button></div>
-      </fieldset>
+      <fieldset class="who" id="f-people"><legend>Who is in it?</legend></fieldset>
       </div>
       <label class="field" id="f-note-wrap"><span id="f-note-label">Anything else?</span> <textarea id="f-note" rows="2" maxlength="500" placeholder="e.g. This was at Aunt Sue's, not the lake"></textarea></label>
       <label class="field" id="f-name-wrap">Your name <input id="f-name" autocomplete="name" maxlength="40"></label>
@@ -103,7 +102,7 @@ const ZOOM_HTML = `
   <button type="button" class="zoom-next" aria-label="Next photo">›</button>
   <p class="zoom-hint">Pinch or double-tap to zoom</p>`;
 
-let state = null; // { list, index, more }
+let state = null; // { list, index, more, album }
 
 function ensureDialog() {
   let d = $('viewer');
@@ -123,6 +122,7 @@ function ensureDialog() {
     canPrev: () => !$('v-prev').disabled, canNext: () => !$('v-next').disabled,
   });
   $('v-full').addEventListener('click', zoom.open);
+  openOnDoubleTap($('v-img'), zoom.open, () => !$('v-full').hidden && !$('v-img').hidden && !$('v-img').classList.contains('is-pdf'));
   $('v-close').addEventListener('click', () => d.close());
   d.addEventListener('close', () => { $('v-video').pause(); if (zoomDlg.open) zoomDlg.close(); });
   $('v-prev').addEventListener('click', () => go(state.index - 1));
@@ -149,12 +149,10 @@ function ensureDialog() {
   });
   $('v-delete').addEventListener('click', deleteCurrent);
   $('v-undo').addEventListener('click', undoDelete);
+  $('v-unalbum').addEventListener('click', removeFromAlbum);
   $('f-remove').addEventListener('click', askToRemove);
   $('v-fix-cancel').addEventListener('click', () => $('v-fixer').close());
   $('v-fix-form').addEventListener('submit', sendFix);
-  $('f-new-open').addEventListener('click', () => { $('f-new').hidden = false; $('f-new-open').hidden = true; $('f-new-name').focus(); });
-  $('f-new-add').addEventListener('click', addNewPerson);
-  $('f-new-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addNewPerson(); } });
   $('v-name-cancel').addEventListener('click', () => $('v-name').close('cancel'));
   let x0 = null;
   d.addEventListener('touchstart', (e) => { if (e.target.closest('.v-info, .sheet')) return; x0 = e.touches[0].clientX; }, { passive: true });
@@ -170,32 +168,103 @@ function ensureDialog() {
  * Opens photo `index` of `list`. `more` (optional) is called when moving past the end;
  * it should load more photos into the same list and return whether there may be more after that.
  */
-export function showPhotos(list, index, { more = null } = {}) {
+/**
+ * Opens the photo screen on list[index]. `album` ({ id, title, special?, onChange? }) is set when the photos come
+ * from an album the family made: the screen then has "− Remove from album" for the photo on it.
+ */
+export function showPhotos(list, index, { more = null, album = null } = {}) {
   ensureDialog();
-  state = { list, index, more, hasMore: !!more };
+  state = { list, index, more, hasMore: !!more, album };
   return go(index);
 }
+
+/**
+ * The picture shown on the photo screen: the 800px copy when there is one (small, so it comes quickly, and
+ * usually already loaded by the timeline), else the original. Full screen and "Download full size" use the original.
+ */
+const screenSrc = (p) => (p.thumb_key ? thumb(p) : full(p));
+
+/** Loads `url` in the background; resolves once the browser has it ready to show (or it failed). */
+function preload(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    let done = false;
+    const finish = (ok) => { if (!done) { done = true; resolve(ok); } };
+    img.onload = () => (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => finish(true));
+    img.onerror = () => finish(false);
+    setTimeout(() => finish(false), 30000); // never wait forever: show what we have and let the photo finish loading itself
+    img.src = url;
+  });
+}
+
+/** Gets the photos either side ready, so the arrows usually show the next one at once. */
+function preloadNeighbours(s, i) {
+  for (const n of [i + 1, i - 1, i + 2]) {
+    const p = s.list[n];
+    if (p && !isVideo(p) && (p.thumb_key || !isPdf(p))) new Image().src = screenSrc(p);
+  }
+}
+
+/**
+ * On a big screen the 800px copy would be stretched, so swap in the original once it has loaded.
+ * Phones show the 800px copy as it is (it's already sharp there), which saves their data.
+ */
+function sharpenIfNeeded(p) {
+  const img = $('v-img');
+  if (!p.thumb_key || isPdf(p) || isHeic(p) || isVideo(p)) return;
+  const want = full(p);
+  const check = () => {
+    if (state.list[state.index] !== p || !img.naturalWidth) return;
+    const shown = Math.min(img.clientWidth / img.naturalWidth, img.clientHeight / img.naturalHeight);
+    if (shown <= 1.15) return;
+    preload(want).then((ok) => { if (ok && state.list[state.index] === p) img.src = want; });
+  };
+  if (img.complete && img.naturalWidth) check(); else img.addEventListener('load', check, { once: true });
+}
+
+let goSeq = 0;
 
 async function go(i) {
   const s = state;
   if (i >= s.list.length && s.hasMore) s.hasMore = await s.more();
   if (i < 0 || i >= s.list.length) return;
-  s.index = i;
   const p = s.list[i];
   const video = isVideo(p), pdf = isPdf(p);
+  // Wait for the new photo before changing anything, so the photo and the words under it always match.
+  // Meanwhile the last photo stays, dimmed, with "Loading photo…" over it.
+  const seq = ++goSeq;
+  const first = !$('viewer').open;
+  if (!video && (p.thumb_key || !pdf)) {
+    const url = screenSrc(p);
+    const ready = new URL(url, location.href).href === $('v-img').src && $('v-img').complete;
+    if (!ready) {
+      const slow = setTimeout(() => { if (seq === goSeq) setLoading(true); }, 150);
+      if (first) { $('viewer').classList.add('opening'); $('v-img').removeAttribute('src'); $('viewer').showModal(); }
+      await preload(url);
+      clearTimeout(slow);
+      if (seq !== goSeq) return; // they've already moved on to another photo
+      if (!$('viewer').open) { setLoading(false); return; } // closed while it was loading
+    }
+  }
+  setLoading(false);
+  s.index = i;
   $('v-img').hidden = video;
   $('v-video').hidden = !video;
   $('v-full').hidden = video || (pdf && !p.thumb_key);
-  if (video) { $('v-img').removeAttribute('src'); $('v-video').src = full(p); }
-  else { $('v-video').pause(); $('v-video').removeAttribute('src'); $('v-img').src = full(p); }
+  if (video) { $('v-img').removeAttribute('src'); delete $('v-img').dataset.full; $('v-video').src = full(p); }
+  else {
+    $('v-video').pause(); $('v-video').removeAttribute('src');
+    $('v-img').dataset.full = full(p);
+    $('v-img').src = screenSrc(p);
+    sharpenIfNeeded(p);
+  }
   // A PDF shows its first page here; tapping it, or the button, opens the whole PDF in the browser's viewer.
   $('v-pdf').hidden = !pdf;
   $('v-img').classList.toggle('is-pdf', pdf);
   $('v-img').onclick = pdf ? () => window.open(full(p), '_blank', 'noopener') : null;
   if (pdf) {
     $('v-open-pdf').href = full(p);
-    if (p.thumb_key) $('v-img').src = thumb(p);
-    else {
+    if (!p.thumb_key) {
       $('v-img').removeAttribute('src');
       ensurePdfThumb(p).then((key) => { if (key && state.list[state.index] === p) { $('v-img').src = thumb(p); $('v-full').hidden = false; } });
     }
@@ -205,6 +274,7 @@ async function go(i) {
     convertPhoto(p).then(() => {
       if (state.list[state.index] !== p) return;
       $('v-img').src = full(p);
+      $('v-img').dataset.full = full(p);
       $('v-download').href = full(p);
     }).catch((err) => console.warn('HEIC convert failed', err));
   };
@@ -238,7 +308,16 @@ async function go(i) {
   $('v-next').disabled = i === s.list.length - 1 && !s.hasMore;
   drawListButton();
   $('v-delete').hidden = false; // anyone can delete; the admin can put it back from the Trash
+  $('v-unalbum').hidden = !s.album;
+  if (s.album) $('v-unalbum').title = `Take this photo out of “${s.album.title}”. It stays on the site.`;
   if (!$('viewer').open) $('viewer').showModal();
+  preloadNeighbours(s, i);
+}
+
+function setLoading(on) {
+  if (!on) $('viewer').classList.remove('opening');
+  $('v-loading').hidden = !on;
+  $('viewer').classList.toggle('loading-next', on);
 }
 
 // ---- "See more photos from this location": only when other photos were taken near this one ----
@@ -418,8 +497,8 @@ async function openFixer() {
   $('f-note').placeholder = "e.g. This was at Aunt Sue's, not the lake";
   $('f-note-label').textContent = 'Anything else?';
   $('f-title').textContent = 'Tag people & edit';
-  $('f-intro').textContent = editing ? 'Tap people to tag them. Changes show for everyone right away.'
-    : 'Tap people to tag them. People and tags show for everyone right away. Someone new to the list, a caption or a date goes to the admin to approve first.';
+  $('f-intro').textContent = editing ? 'Tick people to tag them. Changes show for everyone right away.'
+    : 'Tick people to tag them. People and tags show for everyone right away. Someone new to the list, a caption or a date goes to the admin to approve first.';
   $('f-submit').textContent = 'Save';
   $('f-date-wrap').hidden = editing; $('f-when-wrap').hidden = !editing;
   $('f-note-wrap').hidden = editing;
@@ -437,52 +516,43 @@ async function openFixer() {
   fixPeople.clear();
   for (const x of p.people || []) fixPeople.add(x.id);
   newNames.length = 0;
-  $('f-new').hidden = true; $('f-new-open').hidden = false; $('f-new-name').value = '';
-  drawPeople();
   $('v-fixer').showModal();
+  if (fixWho) fixWho.input.value = '';
+  drawPeople(); // after showing, so the list knows its width (2 or 3 names a row)
 }
 
 const newNames = []; // people a family member added who aren't on the family list yet
 
+/** "Who is in it?": a search box with rows of names under it, the same as on the Review page (public/who-picker.js). */
+let fixWho = null;
 function drawPeople() {
-  const box = $('f-people');
-  // Names pinned on this device (★) first, then everyone else in name order.
-  box.replaceChildren(...pinnedFirst(everyone).map((x) => {
-    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle', textContent: x.name });
-    b.setAttribute('aria-pressed', fixPeople.has(x.id));
-    b.addEventListener('click', () => { fixPeople.has(x.id) ? fixPeople.delete(x.id) : fixPeople.add(x.id); b.setAttribute('aria-pressed', fixPeople.has(x.id)); });
-    const chip = Object.assign(document.createElement('span'), { className: 'pin-chip' });
-    chip.append(b, pinButton(x, drawPeople));
-    return chip;
-  }), ...newNames.map((name) => {
-    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle', textContent: `${name} (new) ×`, title: 'Take off' });
-    b.setAttribute('aria-pressed', 'true');
-    b.addEventListener('click', () => { newNames.splice(newNames.indexOf(name), 1); drawPeople(); });
-    return b;
-  }));
+  fixWho ||= whoPicker($('f-people'), {
+    people: () => [...(everyone || []), ...newNames.map((name) => ({ id: `new:${name}`, name: `${name} (new)` }))],
+    isOn: (id) => fixPeople.has(id) || String(id).startsWith('new:'),
+    toggle: (person, on) => {
+      if (String(person.id).startsWith('new:')) { if (!on) newNames.splice(newNames.indexOf(String(person.id).slice(4)), 1); fixWho.render(); return; }
+      on ? fixPeople.add(person.id) : fixPeople.delete(person.id);
+    },
+    onAdd: addNewPerson,
+  });
+  fixWho.render();
 }
 
-/** Someone not on the list: admins add them now; for family it goes to the admin with the rest. */
-async function addNewPerson() {
-  const name = $('f-new-name').value.replace(/\s+/g, ' ').trim();
-  if (!name) { $('f-new-name').focus(); return; }
+/** Someone not on the list: added now (no face recognition unless the admin turns it on); on the older
+ * suggestion path it goes to the admin with the rest. Resolves to the person to tick, or null. */
+async function addNewPerson(name) {
   const known = everyone.find((x) => x.name.toLowerCase() === name.toLowerCase());
-  if (known) fixPeople.add(known.id);
-  else if (editing) {
-    try {
-      // Someone new added while tagging is usually a friend's kid: no face recognition unless the admin turns it on.
-      await api('/api/admin/people', { method: 'POST', body: JSON.stringify({ name, noFaces: true }) });
-      everyone = (await api('/api/filters')).people;
-      const added = everyone.find((x) => x.name.toLowerCase() === name.toLowerCase());
-      if (added) fixPeople.add(added.id);
-    } catch (err) { $('f-status').textContent = err.message; return; }
-  } else if (!newNames.some((n) => n.toLowerCase() === name.toLowerCase())) {
-    newNames.push(name);
-    $('f-status').textContent = `${name} will be added once the admin approves.`;
+  if (known) return known;
+  if (editing) {
+    await api('/api/admin/people', { method: 'POST', body: JSON.stringify({ name, noFaces: true }) });
+    everyone = (await api('/api/filters')).people;
+    const added = everyone.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (added) rememberAdded(added.id);
+    return added || null;
   }
-  $('f-new-name').value = '';
-  $('f-new').hidden = true; $('f-new-open').hidden = false;
-  drawPeople();
+  if (!newNames.some((n) => n.toLowerCase() === name.toLowerCase())) newNames.push(name);
+  $('f-status').textContent = `${name} will be added once the admin approves.`;
+  return null;
 }
 
 /** What changed between the photo and the form. */
@@ -536,6 +606,7 @@ async function sendFix(e) {
         personIds: [...fixPeople], tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
       }) });
       if (r.photo.id === p.id) Object.assign(p, { tags: r.photo.tags, labels: r.photo.labels, people: r.photo.people });
+      rememberRecent([...fixPeople]);
       if (current() === p) go(state.index);
     }
     if (suggesting) {
@@ -576,6 +647,7 @@ async function saveEdit() {
     const r = await api(`/api/admin/photos/${encodeURIComponent(p.id)}`, { method: 'PATCH', body: JSON.stringify(body) });
     const { id, caption, taken_at, taken_at_source, date_precision, tags, labels, people } = r.photo;
     if (id === p.id) Object.assign(p, { caption, taken_at, taken_at_source, date_precision, tags, labels, people });
+    rememberRecent([...fixPeople]);
     $('v-fixer').close();
     if (current() === p) go(state.index);
   } catch (err) {
@@ -585,7 +657,7 @@ async function saveEdit() {
 
 // ---- Deleting (admin) and asking to remove (family) ----
 let removing = false; // the fix sheet is asking the admin to remove the photo
-let lastDeleted = null; // { p, index, list } for Undo
+let lastDeleted = null; // { p, index, list, album? } for Undo (album: it was taken out of that album, not deleted)
 
 /** Family: turns the fix sheet into a request to remove the photo. The admin decides. */
 function askToRemove() {
@@ -647,13 +719,39 @@ async function deleteCurrent() {
   go(Math.min(s.index, s.list.length - 1));
 }
 
+/** "− Remove from album": takes the photo on screen out of the album it was opened from. It stays on the site. */
+async function removeFromAlbum() {
+  const s = state, a = s.album, p = current();
+  if (!a || !p) return;
+  const btn = $('v-unalbum');
+  btn.disabled = true;
+  try {
+    await api(`/api/family-albums/${a.id}/photos`, { method: 'POST', body: JSON.stringify({ remove: [p.id] }) });
+  } catch (err) {
+    toast(err.message, false);
+    return;
+  } finally { btn.disabled = false; }
+  if (a.special === 'favorites') p.favorite = false;
+  tilesOf(p.id).forEach((t) => { t.hidden = true; });
+  lastDeleted = { p, index: s.index, list: s.list, album: a };
+  s.list.splice(s.index, 1);
+  a.onChange?.();
+  toast(`Taken out of “${a.title}”.`, true);
+  if (!s.list.length) { $('viewer').close(); return; }
+  go(Math.min(s.index, s.list.length - 1));
+}
+
 async function undoDelete() {
   const d = lastDeleted;
   if (!d) return;
   lastDeleted = null;
   $('v-undo').hidden = true;
   try {
-    await api('/api/admin/trash/restore', { method: 'POST', body: JSON.stringify({ photoIds: [d.p.id] }) });
+    if (d.album) {
+      await api(`/api/family-albums/${d.album.id}/photos`, { method: 'POST', body: JSON.stringify({ add: [d.p.id], name: myName() }) });
+      if (d.album.special === 'favorites') d.p.favorite = true;
+      d.album.onChange?.();
+    } else await api('/api/admin/trash/restore', { method: 'POST', body: JSON.stringify({ photoIds: [d.p.id] }) });
     tilesOf(d.p.id).forEach((t) => { t.hidden = false; });
     if (d.list === state.list) {
       d.list.splice(Math.min(d.index, d.list.length), 0, d.p);

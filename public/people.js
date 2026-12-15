@@ -1,6 +1,6 @@
 // Family & tagged people page (/admin/people): everyone who can be tagged on photos, whether the site
 // recognizes them by face, by how they look (pets) or not at all, plus their samples and birthdays.
-import { loadModels, loadImage, detect, describeBox, drawBoxes, matchFaces, photoYear } from './faces.js';
+import { loadModels, loadImage, detect, describeBox, drawBoxes, matchFaces, photoYear, faceRuleCheck, OLD_RULE } from './faces.js';
 import { loadPetModels, detectPets, matchPets, describe } from './pets.js';
 import { clickableFaces } from './face-pick.js';
 import { boxDrawing, sameness } from './box-draw.js';
@@ -94,6 +94,15 @@ function personRow(p) {
   });
   goneOn.addEventListener('change', () => post(`/api/admin/people/${p.id}`, { passedOn: goneOn.value }, 'PATCH'));
 
+  // Growing up on the timeline shows only the people ticked here (everyone with photos while nobody is).
+  const growLabel = Object.assign(document.createElement('label'), { className: 'muted small-label check', title: 'Show in Growing up on the timeline' });
+  const grow = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!p.growing_up });
+  growLabel.append(grow, ' In Growing up');
+  grow.addEventListener('change', async () => {
+    try { await post(`/api/admin/people/${p.id}`, { growingUp: grow.checked }, 'PATCH'); p.growing_up = grow.checked; } catch (err) { alert(err.message); grow.checked = !grow.checked; }
+    drawGrowSummary();
+  });
+
   // Renaming (and putting two people together) is on Admin > Tags & names, with every tag.
   const rename = Object.assign(document.createElement('a'), { className: 'small-text', textContent: 'Rename',
     href: `/admin/tags?show=people&q=${encodeURIComponent(p.name)}` });
@@ -123,7 +132,7 @@ function personRow(p) {
     saved.addEventListener('click', () => openSaved(p));
     bottom.append(count, pick, upload, saved);
   }
-  bottom.append(bdLabel, goneLabel, rename, del);
+  bottom.append(bdLabel, growLabel, goneLabel, rename, del);
   li.append(top, bottom);
   return li;
 }
@@ -136,6 +145,31 @@ function drawPeople() {
   const counts = Object.fromEntries(MODES.map(([v]) => [v, people.filter((p) => modeOf(p) === v).length]));
   $('people-summary').textContent = `${people.length === 1 ? '1 person' : `${people.length} people`}: ${counts.face} with face recognition, ${counts.none} without, ${plural(counts.pet, 'pet')}.`;
   $('people-none').hidden = list.length > 0;
+  drawGrowSummary();
+  showFaceCheck();
+}
+
+/** Who Growing up shows, under the people summary. */
+function drawGrowSummary() {
+  const ticked = people.filter((p) => p.growing_up).map((p) => p.name.split(' ')[0]);
+  $('grow-summary').textContent = ticked.length
+    ? `Growing up shows: ${ticked.join(', ')}.`
+    : 'Growing up shows everyone with photos. Tick “In Growing up” to show only certain people.';
+}
+
+// How sure face guesses are, worked out on the family's own saved faces (each one matched as if it were new).
+let faceCheckFor = null;
+function showFaceCheck() {
+  const el = $('face-check');
+  const key = people.map((p) => `${p.id}:${p.descriptors.length}`).join();
+  if (key === faceCheckFor) return;
+  faceCheckFor = key;
+  const now = faceRuleCheck(people), before = faceRuleCheck(people, OLD_RULE);
+  const total = now.right + now.wrong + now.blank;
+  el.hidden = total < 10;
+  const named = (r) => `named ${r.right + r.wrong} (${r.right} right, ${r.wrong} wrong), left ${r.blank} blank`;
+  el.textContent = `How sure face guesses are: matching each of the ${total} saved faces as if it were a new photo, the site ${named(now)}. `
+    + `The looser matching used before 14 Dec 2026 ${named(before)}.`;
 }
 
 async function loadPeople() {

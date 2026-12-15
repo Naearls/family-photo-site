@@ -59,7 +59,7 @@
       <p class="row"><a class="button" id="play" href="/slideshow">▶ Play as a slideshow</a><button type="button" class="secondary" id="share-album">🔗 Share link</button></p>
       <div class="row album-tools" id="album-tools" hidden>
         <button type="button" id="add-photos">＋ Add photos</button>
-        <button type="button" class="secondary" id="take-out">Take photos out</button>
+        <button type="button" class="secondary" id="take-out">− Remove photos</button>
         <button type="button" class="link" id="rename-album">Rename</button>
         <button type="button" class="link danger" id="delete-album">Delete album</button>
       </div>
@@ -68,8 +68,11 @@
         <label class="field">A few words about it (optional) <input id="rename-note" maxlength="300" autocomplete="off"></label>
         <div class="row"><button type="submit">Save</button><button type="button" class="link" id="rename-cancel">Cancel</button></div>
       </form>
-      <p class="small-text" id="take-out-hint" hidden>Tap a photo to take it out of this album. It stays on the site. <button type="button" class="link" id="take-out-done">Done</button></p>
-      <p class="small-text" id="album-msg" role="status"></p>
+      <div class="take-out-bar" id="take-out-hint" hidden>
+        <p class="small-text" id="take-out-text">Tap the photos to take out of this album. They stay on the site.</p>
+        <div class="row"><button type="button" class="danger-fill" id="take-out-go" disabled>Remove from album</button><button type="button" class="link" id="take-out-done">Cancel</button></div>
+      </div>
+      <p class="small-text" id="album-msg" role="status"><span id="album-msg-text"></span> <button type="button" class="link" id="album-undo" hidden>Undo</button></p>
     </div>
     <p class="empty" id="album-empty" hidden>No photos in this album yet. Tap ＋ Add photos, or open any photo and tap ＋ Album.</p>
     <div class="grid" id="album-grid"></div>

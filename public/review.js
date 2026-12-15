@@ -1,18 +1,22 @@
 // Review page: new photos as a grid of small tiles. Faces are matched in the background,
 // one photo at a time. Pick many photos to approve them or add people and tags together.
 import { faceapi, loadModels, matchFaces, photoYear, drawBoxes } from './faces.js';
+import { reguessStoredFaces } from './face-reguess.js';
 import { localToday, whoAmI } from './common.js';
 import { parseDateInput, dateBoxValue, NEEDS_DATE_SOURCES, pickedDatesText } from './date-input.js';
 import { clickableFaces, askWho, NOT_THEM, filterPeople, isNewName } from './face-pick.js';
-import { pinnedFirst, pinnedIds, pinButton } from './pins.js';
+import { pinButton } from './pins.js';
+import { rememberRecent, localRecent, rememberAdded, whoOrder, defaultShown, gridCols, whoPicker, WHO_ROWS } from './who-picker.js';
 import { attachTagComplete } from './tag-complete.js';
 import { attachTagChips } from './tag-chips.js';
 import { closeOnBackdrop } from './dialog-close.js';
 import { isHeic } from './heic.js';
-import { loadPetModels, matchPets } from './pets.js';
+import { loadPetModels, matchPets, describe as describePet } from './pets.js';
+import { loadImage } from './faces.js';
 import { checkPhoto, loadCheck } from './photo-check.js';
 import { HELPER_LOCK, helperChannel, becomeHelper } from './photo-helper.js';
 import { loadTags, addKnownTags } from './tag-complete.js';
+import { rememberTags, recentNotIn } from './recent-tags.js';
 import { isPdf } from './pdf.js';
 import { addToList, openList } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
@@ -20,7 +24,7 @@ import { setFavorite, paintFavorite } from './favorite.js';
 import { showHeicFallback } from './heic.js';
 import { formatDuration, rememberLength, showLengthWhenVisible } from './video-length.js';
 import { videoBar } from './video-seek.js';
-import { photoZoom } from './photo-zoom.js';
+import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
 
 const $ = (id) => document.getElementById(id);
 const media = (key) => `/media/${encodeURI(key)}`;
@@ -75,16 +79,18 @@ const listQ = ({ order = false } = {}) => {
   const text = $('q').value.trim();
   if (text) { u.set('q', text); u.set('today', localToday()); }
   if (order && sortBy !== 'added') u.set('sort', sortBy);
-  if (order && grouped && mode === 'review') u.set('group', '1');
+  if (order && grouped && mode === 'review') u.set('group', grouped);
   return u.toString() ? `?${u}` : '';
 };
-// Needs review's "Sort by" and "Group by upload" (src/review-order.js), remembered on this device.
+// Needs review's "Sort by" and "Group by" upload or place (src/review-order.js), remembered on this device.
 const SORT_KEY = 'fp_review_sort';
 const GROUP_KEY = 'fp_review_group';
 const SORTS = ['added', 'added-new', 'taken', 'taken-new'];
 const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 let sortBy = SORTS.includes(stored(SORT_KEY)) ? stored(SORT_KEY) : 'added';
-let grouped = stored(GROUP_KEY) === '1';
+const GROUPS = ['upload', 'place'];
+/** '' (not grouped), 'upload' or 'place'. '1' is what "Group by upload" was saved as before it had a choice. */
+let grouped = stored(GROUP_KEY) === '1' ? 'upload' : GROUPS.includes(stored(GROUP_KEY)) ? stored(GROUP_KEY) : '';
 /** Modes the sort applies to: Needs review, and Just uploaded (which is one upload, so never grouped). */
 const sorting = () => mode === 'review' || mode === 'batch';
 const SEARCH_MODES = ['review', 'reviewed', 'all'];
@@ -221,9 +227,10 @@ function updateStatus() {
   else $('status').textContent = `Face matching finished for ${plural(items.length, 'photo')}.${more}`;
 }
 
-// ---- Group by upload ---------------------------------------------------------
+// ---- Group by upload or place -------------------------------------------------
 // A heading above each batch (one email, upload, link import or run of phone shares): who sent it, when it
 // came in, how many are here, and a button to pick them all (to tag or approve the whole batch at once).
+// By place, the heading is where they were taken instead (src/review-order.js decides the groups).
 function paintGroups() {
   for (const h of $('grid').querySelectorAll('.r-group-head')) h.remove();
   if (!(grouped && mode === 'review')) return;
@@ -240,15 +247,7 @@ function groupHead(members) {
   const p = members[0].p;
   const head = document.createElement('div');
   head.className = 'r-group-head';
-  const who = p.sender_name || p.sender || 'Upload';
-  const when = p.created_at ? new Date(/Z$/.test(p.created_at) ? p.created_at : `${p.created_at}Z`) : null;
-  const whenText = when && !Number.isNaN(when.getTime())
-    ? when.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: when.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: 'numeric', minute: '2-digit' })
-    : '';
-  const label = document.createElement('span');
-  label.className = 'g-label';
-  label.append(Object.assign(document.createElement('strong'), { textContent: who }),
-    document.createTextNode(`${whenText ? ` · ${whenText}` : ''} · ${plural(members.length, 'photo')}`));
+  const label = grouped === 'place' ? placeLabel(p, members.length) : uploadLabel(p, members.length);
   const pick = document.createElement('button');
   pick.type = 'button'; pick.className = 'link g-pick';
   const ids = members.map((it) => it.p.id);
@@ -261,6 +260,39 @@ function groupHead(members) {
   });
   head.append(label, pick);
   return head;
+}
+
+/** "Gran · Sat, Dec 13, 4:05 PM · 12 photos" */
+function uploadLabel(p, count) {
+  const who = p.sender_name || p.sender || 'Upload';
+  const when = p.created_at ? new Date(/Z$/.test(p.created_at) ? p.created_at : `${p.created_at}Z`) : null;
+  const whenText = when && !Number.isNaN(when.getTime())
+    ? when.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: when.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: 'numeric', minute: '2-digit' })
+    : '';
+  const label = document.createElement('span');
+  label.className = 'g-label';
+  label.append(Object.assign(document.createElement('strong'), { textContent: who }),
+    document.createTextNode(`${whenText ? ` · ${whenText}` : ''} · ${plural(count, 'photo')}`));
+  return label;
+}
+
+/** "📍 Holiday World, Santa Claus, Indiana · 12 photos · map", or "No location". */
+function placeLabel(p, count) {
+  const label = document.createElement('span');
+  label.className = 'g-label';
+  const hasSpot = p.lat != null && p.lon != null;
+  // Each group is one spot (photos taken close together); the name is the town or attraction most of them were
+  // looked up as, so two groups across one city can share a name. The map link shows which spot it is.
+  const name = hasSpot ? `📍 ${p.group_place || 'Place name not looked up yet'}` : 'No location';
+  label.append(Object.assign(document.createElement('strong'), { textContent: name }),
+    document.createTextNode(` · ${plural(count, 'photo')}`));
+  if (hasSpot) {
+    const map = Object.assign(document.createElement('a'), {
+      href: `https://www.google.com/maps?q=${encodeURIComponent(`${p.lat},${p.lon}`)}`, target: '_blank', rel: 'noopener', textContent: 'map',
+    });
+    label.append(document.createTextNode(' · '), map);
+  }
+  return label;
 }
 
 /** Keeps each group's "Pick these" / "Unpick these" in step with what is picked. */
@@ -280,7 +312,7 @@ function showSortControls() {
 
 function setUpSort() {
   $('sort').value = sortBy;
-  $('group').checked = grouped;
+  $('group').value = grouped;
   showSortControls();
   $('sort').addEventListener('change', () => {
     sortBy = SORTS.includes($('sort').value) ? $('sort').value : 'added';
@@ -289,8 +321,8 @@ function setUpSort() {
     load();
   });
   $('group').addEventListener('change', () => {
-    grouped = $('group').checked;
-    try { localStorage.setItem(GROUP_KEY, grouped ? '1' : '0'); } catch { /* private mode */ }
+    grouped = GROUPS.includes($('group').value) ? $('group').value : '';
+    try { localStorage.setItem(GROUP_KEY, grouped); } catch { /* private mode */ }
     handled = [];
     load();
   });
@@ -478,10 +510,11 @@ async function markFace(it, index, person) {
   if (it.facesSaved) {
     // For someone without face recognition the site marks the face but keeps no face data for it.
     await send(`/api/admin/photos/${it.p.id}/faces/${index}/assign`, { personId: person.id });
-  } else if (!person.no_faces) {
+  } else if (!person.no_faces && !person.pet) {
     await send(`/api/admin/people/${person.id}/descriptors`, { descriptor: it.faces[index].descriptor, photoId: it.p.id });
   }
-  if (!person.no_faces) person.descriptors.push(it.faces[index].descriptor);
+  // A pet picked for a face box (the face finder boxed a dog) is only a label: face data never teaches pets.
+  if (!person.no_faces && !person.pet) person.descriptors.push(it.faces[index].descriptor);
   (it.taught ||= {})[index] = person.name;
 }
 
@@ -521,15 +554,17 @@ function refreshSelection() {
   for (const id of [...selected]) if (!items.some((it) => it.p.id === id)) selected.delete(id);
   items.forEach(updateTile);
   const n = selected.size;
+  const opening = $('bulk').hidden && n > 0;
   $('bulk').hidden = n === 0;
+  if (opening) renderBulkPeople(); // the names fill 2 or 3 to a row, known only once the panel shows
   document.body.classList.toggle('has-bulk', n > 0);
   $('sel-count').textContent = `${plural(n, 'photo')} picked`;
   $('bulk-approve').hidden = !reviewing();
   $('bulk-approve').textContent = `Approve ${plural(n, 'photo')}`;
   $('bulk-add').textContent = `Add to ${plural(n, 'photo')}`;
   $('bulk-hint').textContent = reviewing()
-    ? 'Tap people and/or type tags. Approve adds them too, or use Add to keep the photos waiting for review.'
-    : 'Tap people and/or type tags, then choose Add or Take off.';
+    ? 'Tick people and/or type tags. Approve adds them too, or use Add to keep the photos waiting for review.'
+    : 'Tick people and/or type tags, then choose Add or Take off.';
   $('select-all').textContent = n && n === items.length ? 'Clear selection' : 'Select all';
   paintGroupPicks();
   paintBulkFavorite();
@@ -556,6 +591,7 @@ function pickedSuggestions() {
 }
 
 function renderBulkSuggest() {
+  renderBulkRecent();
   const list = mode === 'undated' ? [] : pickedSuggestions();
   $('bulk-suggest').hidden = !list.length;
   const box = $('bulk-suggest-chips');
@@ -563,6 +599,23 @@ function renderBulkSuggest() {
   for (const [tag, its] of list) {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle suggest-chip',
       textContent: its.length > 1 ? `${tag} (${its.length})` : tag });
+    b.addEventListener('click', () => addSuggested(tag, its, b));
+    box.append(b);
+  }
+}
+
+/** The last tags used on this device, for any of them some picked photo doesn't have yet. */
+function renderBulkRecent() {
+  const picked = items.filter((it) => selected.has(it.p.id));
+  const list = mode === 'undated' || !picked.length ? []
+    : recentNotIn([]).filter((t) => picked.some((it) => !it.tags.includes(t.toLowerCase())));
+  $('bulk-recent').hidden = !list.length;
+  const box = $('bulk-recent-chips');
+  box.replaceChildren();
+  for (const tag of list) {
+    const its = picked.filter((it) => !it.tags.includes(tag.toLowerCase()));
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle suggest-chip recent-chip',
+      textContent: tag, title: `Add #${tag} to ${plural(its.length, 'picked photo')}` });
     b.addEventListener('click', () => addSuggested(tag, its, b));
     box.append(b);
   }
@@ -577,6 +630,7 @@ async function addSuggested(tag, its, button) {
       it.tags = [...new Set([...it.tags, tag.toLowerCase()])];
       it.suggested = it.suggested.filter((t) => t !== tag);
     }
+    rememberTags([tag]);
     $('bulk-msg').textContent = `Added #${tag} to ${plural(its.length, 'photo')}.`;
     renderBulkSuggest();
   } catch (err) {
@@ -585,20 +639,18 @@ async function addSuggested(tag, its, button) {
   }
 }
 
+/** "Add or take off people" in the picked-photos panel: the same search box and rows of names as the bigger view. */
+let bulkWho = null;
 function renderBulkPeople() {
-  const box = $('bulk-people');
-  box.replaceChildren();
-  for (const person of pinnedFirst(people)) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'chip-toggle'; b.textContent = person.name;
-    b.setAttribute('aria-pressed', String(chosenPeople.has(person.id)));
-    b.addEventListener('click', () => {
-      chosenPeople.has(person.id) ? chosenPeople.delete(person.id) : chosenPeople.add(person.id);
-      b.setAttribute('aria-pressed', String(chosenPeople.has(person.id)));
-    });
-    box.append(b);
-  }
-  if (!people.length) box.append(Object.assign(document.createElement('span'), { className: 'muted small-text', textContent: 'Add family members on the People page (Admin › People) first.' }));
+  bulkWho ||= whoPicker($('bulk-people'), {
+    people: () => people,
+    isOn: (id) => chosenPeople.has(id),
+    toggle: (person, on) => { on ? chosenPeople.add(person.id) : chosenPeople.delete(person.id); },
+    onAdd: (name) => addPerson(name, false),
+    recent: () => recent,
+    missing: () => refreshPeople(),
+  });
+  bulkWho.render();
 }
 
 /** Copies of one picture were merged: drop the merged-away ones from the list and update the one kept. */
@@ -680,7 +732,7 @@ async function bulk(action) {
         approve: action === 'approve',
         matches: action === 'approve' ? Object.fromEntries(picked.map((it) => [it.p.id, it.matches])) : undefined,
       });
-      if (!remove) addKnownTags(tags);
+      if (!remove) { addKnownTags(tags); rememberTags(tags); }
       const what = [...personIds.map((id) => names.get(id)), ...tags.map((t) => `#${t}`)].join(', ');
       if (action === 'approve') {
         msg.textContent = `Approved ${n}${what ? ` and added ${what}` : ''}.`;
@@ -700,9 +752,11 @@ async function bulk(action) {
         msg.textContent = remove ? `Took ${what} off ${n}.` : `Added ${what} to ${n}.`;
       }
     }
+    if (action !== 'remove' && personIds.length) rememberRecent(personIds);
     chosenPeople.clear();
     renderBulkPeople();
     $('bulk-tags').value = '';
+    renderBulkRecent();
   } catch (err) {
     msg.textContent = err.message;
   } finally {
@@ -794,7 +848,7 @@ async function openDetail(i) {
   const nextP = items[i + 1]?.p;
   if (nextP && !isVideo(nextP) && !isPdf(nextP)) new Image().src = bigSrc(nextP);
 
-  $('d-suggest').hidden = true;
+  renderDetailSuggest(it); // recent tags show at once; the picture's own suggestions join once it's checked
   if (isVideo(p)) { await videoWho(it, i); return; }
   if (isPdf(p)) {
     if (!p.thumb_key) await ensureProcessed(it);
@@ -879,7 +933,7 @@ function addWhoBox(it, person, checked, show = true) {
   });
   label.dataset.id = person.id;
   // ☆ pins them to the top of this list and the "Who is this?" menu.
-  label.append(cb, Object.assign(document.createElement('span'), { className: 'who-name', textContent: person.name, title: person.name }), pinButton(person, () => { showWho(); renderBulkPeople(); }));
+  label.append(cb, Object.assign(document.createElement('span'), { className: 'who-name', textContent: person.name, title: person.name }), pinButton(person, () => { showWho(); renderBulkPeople(); })); // checkbox first so tapping the name ticks it; CSS shows the ☆ in front
   $('d-who-list').append(label);
   boxes[person.id] = cb;
   if (show) showWho();
@@ -891,41 +945,19 @@ function addWhoBox(it, person, checked, show = true) {
  * ticked, then pinned names (★), then people tagged lately, then everyone else by name. Typing narrows it to
  * matching names, with "+ Add <name>" for someone new. The rest stay on the page, hidden, so saving sees every tick.
  */
-const WHO_ROWS = 5;
 /** How many names fill WHO_ROWS rows: the list is a grid that fits 2 names a row on phones and 3 on wider screens. */
-function whoCols() {
-  const cols = getComputedStyle($('d-who-list')).gridTemplateColumns.split(' ').filter((c) => c.endsWith('px')).length;
-  return Math.min(3, Math.max(2, cols));
-}
+function whoCols() { return gridCols($('d-who-list')); }
 function whoMax() { return WHO_ROWS * whoCols(); }
 function showWho() {
   const list = $('d-who-list');
   const q = $('d-who-q').value;
   const typed = q.replace(/\s+/g, ' ').trim();
   const labels = new Map([...list.querySelectorAll('label[data-id]')].map((l) => [Number(l.dataset.id), l]));
-  const all = whoOrder(people.filter((p) => labels.has(Number(p.id))));
+  const all = whoOrder(people.filter((p) => labels.has(Number(p.id))), recent);
   let shown;
   const max = whoMax();
   if (typed) shown = filterPeople(all, typed).slice(0, max);
-  else {
-    const ticked = all.filter((p) => boxes[p.id]?.checked);
-    const rest = all.filter((p) => !boxes[p.id]?.checked);
-    // Someone just added comes straight after the ticked names, ahead of pins, so they can be ticked again on
-    // the next photo without typing. And when pins alone would fill every row, the last row is kept for people
-    // tagged lately who aren't pinned, so a long pinned list never hides them.
-    const added = newlyAdded();
-    const fresh = rest.filter((p) => added.has(Number(p.id))).sort((a, b) => added.get(Number(b.id)) - added.get(Number(a.id)));
-    const others = rest.filter((p) => !added.has(Number(p.id)));
-    const room = Math.max(0, max - ticked.length - fresh.length);
-    const pins = pinnedIds();
-    const pinned = others.filter((p) => pins.has(Number(p.id)));
-    const lately = new Set([...localRecent(), ...recent].map(Number));
-    const unpinned = others.filter((p) => !pins.has(Number(p.id)) && lately.has(Number(p.id)));
-    const keep = pinned.length >= room && unpinned.length ? Math.min(whoCols(), room, unpinned.length) : 0;
-    const head = [...pinned.slice(0, room - keep), ...unpinned.slice(0, keep)];
-    const tail = others.filter((p) => !head.includes(p));
-    shown = [...ticked, ...fresh, ...head, ...tail].slice(0, Math.max(max, ticked.length + fresh.length));
-  }
+  else shown = defaultShown(all, { isOn: (id) => boxes[id]?.checked, max, cols: whoCols(), recent });
   const on = new Set(shown.map((p) => Number(p.id)));
   for (const p of shown) { const l = labels.get(Number(p.id)); l.hidden = false; list.append(l); }
   for (const [id, l] of labels) if (!on.has(id)) { l.hidden = true; list.append(l); }
@@ -939,47 +971,6 @@ function showWho() {
   const more = labels.size - shown.length;
   $('d-who-more').hidden = !!typed || more <= 0;
   $('d-who-more').textContent = `Type to find ${more === 1 ? 'the 1 other person' : `the other ${more} people`}.`;
-}
-
-/** Pinned first, then people tagged lately (this device's saves, then the site's), then by name. */
-function whoOrder(list) {
-  const pins = pinnedIds();
-  const rank = new Map();
-  [...localRecent(), ...recent].forEach((id) => { if (!rank.has(Number(id))) rank.set(Number(id), rank.size); });
-  const key = (p) => [pins.has(Number(p.id)) ? 0 : 1, rank.get(Number(p.id)) ?? Infinity];
-  return [...list].sort((a, b) => {
-    const [pa, ra] = key(a), [pb, rb] = key(b);
-    return pa - pb || (pa === 0 ? 0 : ra - rb) || a.name.localeCompare(b.name);
-  });
-}
-
-const RECENT_KEY = 'fp_recent_people';
-function localRecent() {
-  try { const l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l.map(Number).filter(Number.isFinite) : []; } catch { return []; }
-}
-/** Remembers who was just saved on a photo, so they come near the top of the list next time on this device. */
-function rememberRecent(ids) {
-  const list = [...new Set([...ids.map(Number), ...localRecent()])].slice(0, 30);
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* private mode */ }
-}
-
-/**
- * People added from Review on this device lately (id -> when), kept NEW_DAYS days, so they come first in the
- * "Who is in this photo?" list on the next photos (and after a reload) instead of having to be typed again.
- */
-const NEW_KEY = 'fp_new_people';
-const NEW_DAYS = 3;
-function newlyAdded() {
-  const since = Date.now() - NEW_DAYS * 864e5;
-  try {
-    const l = JSON.parse(localStorage.getItem(NEW_KEY) || '[]');
-    return new Map((Array.isArray(l) ? l : []).filter((x) => Number.isFinite(Number(x?.id)) && x.at > since).map((x) => [Number(x.id), x.at]));
-  } catch { return new Map(); }
-}
-function rememberAdded(id) {
-  const list = [...newlyAdded()].filter(([k]) => k !== Number(id)).map(([k, at]) => ({ id: k, at }));
-  list.unshift({ id: Number(id), at: Date.now() });
-  try { localStorage.setItem(NEW_KEY, JSON.stringify(list.slice(0, 10))); } catch { /* private mode */ }
 }
 
 function clearWhoSearch() {
@@ -1072,15 +1063,21 @@ async function addPerson(name, faces) {
   return people.find((x) => x.id === person.id);
 }
 
-/** Suggested tags under the tags box; tapping one adds it to the box (saved with the photo). */
+/**
+ * Suggested tags under the tags box: the last tags used on this device first, then the ones the
+ * picture check suggested. Tapping one adds it to the box (saved with the photo).
+ */
 function renderDetailSuggest(it) {
-  const inBox = new Set(splitTags($('d-tags').value).map((t) => t.toLowerCase()));
-  const left = it.suggested.filter((t) => !inBox.has(t.toLowerCase()));
+  const inBox = splitTags($('d-tags').value);
+  const recent = recentNotIn(inBox);
+  const skip = new Set([...inBox, ...recent].map((t) => t.toLowerCase()));
+  const left = [...recent, ...it.suggested.filter((t) => !skip.has(t.toLowerCase()))];
   $('d-suggest').hidden = !left.length;
   const box = $('d-suggest-chips');
   box.replaceChildren();
   for (const tag of left) {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle suggest-chip', textContent: tag });
+    if (recent.includes(tag)) { b.classList.add('recent-chip'); b.title = 'Used recently'; }
     b.addEventListener('click', () => {
       const v = $('d-tags').value.trim().replace(/,\s*$/, '');
       $('d-tags').value = v ? `${v}, ${tag}` : tag;
@@ -1096,7 +1093,8 @@ async function nameFace(index, event) {
   if (!it?.faces || !allBoxes(it)[index]) return;
   const isPet = index >= it.faces.length;
   const n = isPet ? index - it.faces.length : index;
-  const choices = isPet ? pets() : humans();
+  // A face box can be a pet's face (the face finder sometimes boxes a dog), so pets are offered there too, after people.
+  const choices = isPet ? pets() : [...humans(), ...pets()];
   if (!choices.length) {
     if (isPet) $('d-status').textContent = 'To name pets, add them on the Admin page and tick Pet.';
     return;
@@ -1106,7 +1104,8 @@ async function nameFace(index, event) {
   const was = it.labels?.[index];
   // Faces only: a name that isn't on the list yet can be added right here. Only the admin chooses
   // whether they get face recognition; anyone else adds them without it (src/index.js POST /people).
-  let person = await askWho(event, choices, { current: was, addNew: isPet ? null : { chooseFaces: isAdmin } });
+  let person = await askWho(event, choices, { current: was, addNew: isPet ? null : { chooseFaces: isAdmin },
+    recent: [...localRecent(), ...recent] });
   if (!person || items[cur] !== it) return;
   if (person.add) {
     try { person = await addPerson(person.add, person.faces); } catch (err) { $('d-status').textContent = err.message; return; }
@@ -1134,15 +1133,73 @@ async function nameFace(index, event) {
       await (isPet ? markPet(it, n, person) : markFace(it, n, person));
     } else if (wasMarked) delete taught[n]; // unticking the old name on Save unmarks the face
     it.labels[index] = person.name;
+    rememberRecent([person.id]); // comes right after the pins next time this menu opens
     takeOffOtherBoxes(it, index, person.name);
+    // A pet picked on a face box: the face box shows where the dog is, so the pet matcher gets a look at it there.
+    let petNote = '';
+    if (isAdmin && person.pet && !isPet) petNote = await petFromFaceBox(it, it.faces[n].box, person).catch((err) => {
+      console.warn('Pet sample from a face box failed', err);
+      return ' The pet matcher couldn’t look at that spot, so no pet sample was saved.';
+    });
     if (was && was !== person.name) untickIfGone(it, was); // the matcher guessed the wrong person
     if (boxes[person.id]) { boxes[person.id].checked = true; boxes[person.id].dataset.touched = '1'; }
     if (reviewing() && !it.matches.includes(person.id)) it.matches.push(person.id);
     showWho();
     redrawBoxes(it);
-    $('d-status').textContent = isAdmin ? `Saved that ${isPet ? 'pet' : 'face'} as ${person.name}, so it will be recognized next time.`
-      : `Ticked ${person.name}. Press Save to keep it.`;
+    $('d-status').textContent = !isAdmin ? `Ticked ${person.name}. Press Save to keep it.`
+      : person.pet && !isPet ? `Marked that box as ${person.name}.${petNote}`
+      : person.no_faces ? `Marked that face as ${person.name}.`
+      : `Saved that ${isPet ? 'pet' : 'face'} as ${person.name}, so it will be recognized next time.`;
   } catch (err) { $('d-status').textContent = err.message; }
+}
+
+/**
+ * The area around a face box where the rest of the animal probably is: about three times the face, centered a
+ * little below it (the body is under the head), kept inside the photo. Natural-size pixels.
+ */
+export function petAreaAround(box, w, h) {
+  const side = Math.min(Math.max(box.width, box.height) * 3, w, h);
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2 + box.height * 0.5;
+  const x = Math.min(Math.max(0, cx - side / 2), w - side), y = Math.min(Math.max(0, cy - side / 2), h - side);
+  return { x, y, width: side, height: side };
+}
+
+/**
+ * Admin picked a pet on a face box (the face finder boxed a dog). Face data can't teach the pet matcher, but the
+ * box shows where the dog is: a pet box the site already found there is marked, or else the pet matcher looks
+ * at the area around the face and that becomes a new pet box marked as them (one of their pet samples).
+ * Returns a sentence for the status line.
+ */
+async function petFromFaceBox(it, faceBox, person) {
+  const pets = it.pets || [];
+  const from = it.faces.length;
+  if (pets.some((_, j) => it.labels[from + j] === person.name && it.petTaught?.[j])) return ''; // already marked on a pet box
+  const cx = faceBox.x + faceBox.width / 2, cy = faceBox.y + faceBox.height / 2;
+  const there = pets.findIndex(({ box: b }, j) => !it.petTaught?.[j] && cx >= b.x && cx <= b.x + b.width && cy >= b.y && cy <= b.y + b.height);
+  if (there >= 0) {
+    await markPet(it, there, person);
+    takeOffOtherBoxes(it, from + there, person.name);
+    it.labels[from + there] = person.name;
+    return ` The pet box around it is now marked as ${person.name} too, so pet matching learns from it.`;
+  }
+  // Pets found earlier but never stored on the server would get out of step with a new stored box.
+  if (!it.size || (pets.length && !it.petsSaved)) return '';
+  if (!(await loadPetModels())) return ' Pet matching isn’t available in this browser, so no pet sample was saved.';
+  const img = await loadImage(media(it.p.r2_key)).catch(() => loadImage(bigSrc(it.p)));
+  try {
+    const k = img.naturalWidth / it.size.w; // a thumbnail is smaller than the photo the boxes were found on
+    const area = petAreaAround(faceBox, it.size.w, it.size.h);
+    const descriptor = await describePet(img, { x: area.x * k, y: area.y * k, width: area.width * k, height: area.height * k });
+    const r = await send(`/api/admin/photos/${it.p.id}/pets/more`, { width: it.size.w, height: it.size.h, faces: [{ box: area, descriptor }], drawn: true });
+    const idx = r.added?.[0];
+    if (idx !== pets.length) return ''; // out of step with what's shown: it shows correctly next time the photo opens
+    it.pets = [...pets, { box: area, descriptor }];
+    it.petsSaved = true;
+    it.labels.push(person.name);
+    await markPet(it, idx, person);
+    takeOffOtherBoxes(it, from + idx, person.name);
+    return ` A pet box was added around it and saved as ${person.name}, so pet matching learns from it.`;
+  } finally { img.src = ''; }
 }
 
 /**
@@ -1231,6 +1288,7 @@ async function saveDetail(approve = true) {
       ...(dateChanged ? { takenAt: date } : {}),
     }, 'PATCH');
     addKnownTags(tags);
+    rememberTags(tags.filter((t) => !it.tags.includes(t.toLowerCase())));
     await send(`/api/admin/photos/${p.id}/people`, { personIds: ids, approve });
     rememberRecent(ids);
     if (!approve) { // still waiting for review: keep it on the page with the changes
@@ -1494,6 +1552,7 @@ function init() {
   });
   $('bulk-approve').addEventListener('click', () => bulk('approve'));
   $('bulk-add').addEventListener('click', () => bulk('add'));
+  $('bulk-add-tags').addEventListener('click', () => bulk('add'));
   $('bulk-remove').addEventListener('click', () => bulk('remove'));
   $('bulk-delete').addEventListener('click', () => bulk('delete'));
   $('bulk-album').addEventListener('click', () => {
@@ -1515,6 +1574,10 @@ function init() {
   });
 
   attachTagComplete($('bulk-tags'));
+  // Enter in the tags box adds them, unless the suggestion list (attached just above) used it to pick a tag.
+  $('bulk-tags').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.defaultPrevented && $('bulk-tags').value.trim()) { e.preventDefault(); bulk('add'); }
+  });
   attachTagComplete($('d-tags'));
   attachTagChips($('d-tags'));
   const dlg = $('detail');
@@ -1542,6 +1605,7 @@ function init() {
     canPrev: () => !$('d-prev').disabled, canNext: () => !$('d-next').disabled,
   });
   $('d-full').addEventListener('click', zoom.open);
+  openOnDoubleTap($('d-img'), zoom.open, () => !$('d-full').hidden && !$('d-img').hidden);
   $('d-prev').addEventListener('click', goPrev);
   $('d-back').addEventListener('click', reopenLast);
   $('d-next').addEventListener('click', () => openDetail(cur + 1));
@@ -1576,6 +1640,15 @@ async function start() {
     for (const p of people) names.set(p.id, p.name);
     renderBulkPeople();
     items.forEach(updateTile);
+    // Guesses made under an older, looser face matching rule are redone with the current one.
+    reguessStoredFaces(people, (matches) => {
+      for (const it of items) {
+        const ids = matches[it.p.id];
+        if (!ids || it.state !== 'checked' || it.labels) continue; // opened already: its names were matched afresh
+        it.matches = ids;
+        updateTile(it);
+      }
+    }).catch((err) => console.warn('Matching faces again failed', err));
   }).catch((err) => { $('status').textContent = err.message; });
   tagsReady = loadTags().then((t) => { allTags = t; });
   isAdmin = (await whoAmI()).role === 'admin'; // also brings the admin's pins from the site

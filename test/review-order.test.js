@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { memoryD1 } from './d1.js';
 import worker from '../src/index.js';
 import { makeSessionCookie } from '../src/auth.js';
-import { reviewListSql } from '../src/review-order.js';
+import { reviewListSql, placeGroups } from '../src/review-order.js';
 import { PENDING_COLUMNS } from '../src/photo-checks.js';
 
 let env, db;
@@ -95,5 +95,69 @@ describe('reads', () => {
       const p = plan(reviewListSql(PENDING_COLUMNS, 'faces_processed = 0', { sort, group: true }));
       expect(p.filter((d) => /^SCAN photos\b/.test(d) && !/USING (COVERING )?INDEX/.test(d)), sort).toEqual([]);
     }
+  });
+});
+
+describe('Group by place', () => {
+  // a1 and c2 were taken at the same spot (different emails, 40 m apart); b and c1 are both "Indianapolis" but
+  // 5 km apart; a2 has no location.
+  beforeEach(() => {
+    const spot = db.raw.prepare('UPDATE photos SET lat = ?, lon = ? WHERE id = ?');
+    spot.run(38.1249, -86.9150, 'a1');
+    spot.run(38.1252, -86.9152, 'c2');
+    spot.run(39.7684, -86.1581, 'b');
+    spot.run(39.8130, -86.1581, 'c1');
+    // Named afterwards, as src/places.js does (changing the position clears the name).
+    db.raw.exec(`UPDATE photos SET place_label = 'Holiday World, Santa Claus, Indiana' WHERE id = 'a1';
+      UPDATE photos SET place_label = 'Indianapolis, Indiana' WHERE id IN ('b', 'c1')`);
+  });
+
+  it('keeps photos from one spot together, splits spots across a city, no-location photos last', async () => {
+    // Oldest upload first: a1's spot (with c2), then b, then c1 on its own, then a2 (no place).
+    expect(await ids('?group=place')).toEqual(['a1', 'c2', 'b', 'c1', 'a2']);
+    expect(await ids('?group=place&sort=added-new')).toEqual(['c2', 'a1', 'c1', 'b', 'a2']);
+    // By date taken: c1 (2022), b (2024-01), a1's spot (2024-05), no place last.
+    expect(await ids('?group=place&sort=taken')).toEqual(['c1', 'b', 'a1', 'c2', 'a2']);
+  });
+
+  it('says which group each photo is in and names it from the photos', async () => {
+    const { photos, total } = await pending('?group=place');
+    expect(total).toBe(5);
+    const by = Object.fromEntries(photos.map((p) => [p.id, p]));
+    expect(by.a1.group_id).toBe(by.c2.group_id);
+    expect(by.b.group_id).not.toBe(by.c1.group_id);
+    expect(by.c2.group_place).toBe('Holiday World, Santa Claus, Indiana'); // c2's own name isn't looked up yet
+    expect(by.b.group_place).toBe('Indianapolis, Indiana');
+    expect(by.a2.group_id).toBe('none');
+    expect(by.a1).toMatchObject({ lat: 38.1249, sender_name: 'Gran' });
+  });
+
+  it('combines with search', async () => {
+    db.raw.exec("INSERT INTO tags (photo_id, tag) VALUES ('c2', 'beach'), ('a2', 'beach')");
+    expect(await ids('?group=place&q=beach')).toEqual(['c2', 'a2']);
+  });
+
+  it('still takes the old group=1 as Group by upload', async () => {
+    expect(await ids('?group=1&sort=taken')).toEqual(await ids('?group=upload&sort=taken'));
+  });
+});
+
+describe('placeGroups', () => {
+  const at = (id, lat, lon, t) => ({ id, lat, lon, at: t });
+  it('groups photos within a mile, and does not chain across town', () => {
+    // 0.5 and 0.9 miles north of the first: one group. Then steps of 0.6 miles further on: each a mile+ from
+    // the first, so a new group, even though each is near the one before.
+    const rows = [at('w1', 39.7684, -86.1581, '1'), at('w2', 39.7756, -86.1581, '2'), at('w3', 39.7814, -86.1581, '3'),
+      at('far', 39.7920, -86.1581, '4')];
+    const g = placeGroups(rows);
+    expect(new Set(g.slice(0, 3).map((r) => r.group_id)).size).toBe(1);
+    expect(g[3].group_id).not.toBe(g[0].group_id);
+  });
+
+  it('names a group after the zoo or park rather than the town', () => {
+    const rows = [{ ...at('z1', 39.7593, -86.1786, '1'), place_label: 'Indianapolis, Indiana' },
+      { ...at('z2', 39.7594, -86.1787, '2'), place_label: 'Indianapolis, Indiana' },
+      { ...at('z3', 39.7595, -86.1786, '3'), place_label: 'Indianapolis Zoo, Indianapolis, Indiana' }];
+    expect(placeGroups(rows).map((r) => r.group_place)).toEqual(Array(3).fill('Indianapolis Zoo, Indianapolis, Indiana'));
   });
 });

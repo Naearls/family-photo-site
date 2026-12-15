@@ -26,6 +26,7 @@
     <a href="#new-photos">New photos</a>
     <a href="#photo-dates">Photo dates</a>
     <a href="#spotted">Search by what’s in photos</a>
+    <a href="#look-for">Things to look for</a>
     <a href="#people">Family &amp; people</a>
     <a href="#tags-names">Tags &amp; names</a>
     <a href="#senders-panel">Who can email photos</a>
@@ -57,6 +58,21 @@
     <h2>Search by what’s in photos</h2>
     <p class="muted">The site spots things in photos (a dog, a cake, the beach, words on a sign or a jersey) so search finds them even when nobody tagged them. It looks at videos every 5 seconds. This happens in your browser, so photos never leave your computer. New photos are looked at on Review, and computers with the site open catch up on older ones by themselves; this button does all of them now. Keep this page open while it runs.</p>
     <p class="row"><button type="button" id="scan-labels">Scan now</button> <button type="button" id="scan-stop" class="link" hidden>Stop</button> <span id="scan-status" class="muted" role="status"></span></p>
+  </section>
+
+  <section class="panel" id="look-for">
+    <h2>Things to look for</h2>
+    <p class="muted">Teach the photo scan about things that matter to your family (fishing, the lake house, dance recitals, a red tractor). Each one is checked against every photo already on the site right away: tap the photos it got right, and only those get it. Photos already tagged with that word, and the ones you tick, teach it what to look for, so it gets better on new photos. Photos where it’s spotted show up in search for that word, and Review suggests it as a tag. This happens in your browser; the first time it downloads the picture model’s word list (about 35 MB).</p>
+    <form id="look-add" class="look-add">
+      <label>Look for <input id="look-label" maxlength="40" placeholder="fishing" required autocomplete="off"></label>
+      <label>Describe it <span class="muted">(optional)</span> <input id="look-phrase" maxlength="200" placeholder="people fishing from a dock" autocomplete="off"></label>
+      <p class="row"><button type="submit" id="look-preview">Preview</button> <span id="look-status" class="muted" role="status"></span></p>
+    </form>
+    <div id="look-found" class="look-found" hidden>
+      <p class="row"><button type="button" id="look-save">Save</button> <button type="button" id="look-more" class="secondary" hidden>Find more like the ticked ones</button> <button type="button" id="look-all" class="link">Tick all</button> <button type="button" id="look-cancel" class="link">Cancel</button></p>
+      <div id="look-grid" class="grid"></div>
+    </div>
+    <ul id="look-list" class="look-list"></ul>
   </section>
 
   <section class="panel" id="people">
@@ -158,6 +174,7 @@
 
   <script src="/admin.js" type="module"></script>
   <script src="/backup-admin.js" type="module"></script>
+  <script src="/admin-look-for.js" type="module"></script>
   <script src="/upload-status.js" type="module"></script>
   <script src="/phone-app.js" type="module"></script>
 </body>

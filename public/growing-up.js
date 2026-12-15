@@ -1,7 +1,9 @@
 // Growing up (a view on the timeline page): one photo of a child for each month, year, or year of
 // age, side by side. The site picks a photo where they're on their own when it can; anyone can choose
-// a different one. A spot with no photos of its own borrows the closest photo from just before or after
-// it (up to CLOSE_BY_DAYS away), so a child photographed a week before their birthday isn't "missing".
+// a different one. A month or year with no photos of its own borrows the closest photo from just before
+// or after it (up to CLOSE_BY_DAYS away). Each year of age shows the photo closest to that birthday,
+// within AGE_WINDOW_DAYS either side, so two ages never share a photo (or a day).
+// Only the people ticked "In Growing up" on Admin > People are offered (everyone, while nobody is).
 import { $, MONTHS, SHORT_MONTH, ageAt, api, asDate, noPicture, pad, tile } from './common.js';
 import { showPhotos } from './viewer.js';
 import { closeOnBackdrop } from './dialog-close.js';
@@ -60,8 +62,7 @@ function labels(period) {
   const bd = person.birthday;
   if (period.startsWith('age-')) {
     const n = +period.slice(4);
-    const r = periodRange(period, bd);
-    return { main: n === 0 ? 'First year' : `Age ${n}`, sub: `${SHORT_MONTH.format(asDate(r.from))} – ${SHORT_MONTH.format(asDate(r.to))}` };
+    return { main: n === 0 ? 'Newborn' : `Age ${n}`, sub: n === 0 ? `Born ${SHORT_MONTH.format(asDate(bd))}` : `Birthday ${SHORT_MONTH.format(asDate(addYears(bd, n)))}` };
   }
   if (period.length === 4) {
     if (!bd || period < bd.slice(0, 4)) return { main: period, sub: '' };
@@ -103,6 +104,46 @@ export function offLabel(off) {
   return `${k} ${unit}${k === 1 ? '' : 's'} ${side}`;
 }
 
+/** How far either side of a birthday (in days) a photo still counts for that year of age: about 3 months. */
+export const AGE_WINDOW_DAYS = 92;
+
+/** The days that count for age `n`: a few months either side of that birthday, never before birth. */
+export function ageWindow(n, birthday) {
+  const day = addYears(birthday, n), shift = (k) => new Date((dayNum(day) + k) * 86400000).toISOString().slice(0, 10);
+  return { day, from: n === 0 ? birthday : shift(-AGE_WINDOW_DAYS), to: shift(AGE_WINDOW_DAYS) };
+}
+
+/**
+ * Photos for one year of age, best first: closest to the birthday, with a nudge toward photos of the
+ * child on their own (up to 30 days' worth) and away from files with no picture. Each has `off`, days
+ * from the birthday (negative before).
+ */
+export function aroundBirthday(n, birthday, photos) {
+  const w = ageWindow(n, birthday), day = dayNum(w.day);
+  const score = (x) => Math.abs(x.off) + 10 * Math.min(3, Math.max(0, (x.people_count || 1) - 1)) + 60 * noPicture(x);
+  return photos
+    .filter((p) => p.taken_at.slice(0, 10) >= w.from && p.taken_at.slice(0, 10) <= w.to)
+    .map((p) => ({ ...p, off: dayNum(p.taken_at) - day }))
+    .sort((a, b) => (score(a) - score(b)) || (Math.abs(a.off) - Math.abs(b.off)) || a.taken_at.localeCompare(b.taken_at));
+}
+
+/** Every year of age from the first to the last that has a photo near its birthday, each with its photos. */
+export function ageSpots(photos, birthday) {
+  const dated = photos.filter((p) => p.taken_at.slice(0, 10) >= birthday);
+  if (!dated.length) return [];
+  const last = new Date((dayNum(dated.at(-1).taken_at) + AGE_WINDOW_DAYS) * 86400000).toISOString().slice(0, 10);
+  const spots = [];
+  for (let n = 0; n <= fullYears(birthday, last); n++) spots.push({ period: `age-${n}`, list: aroundBirthday(n, birthday, dated) });
+  while (spots.length && !spots[0].list.length) spots.shift();
+  while (spots.length && !spots.at(-1).list.length) spots.pop();
+  return spots;
+}
+
+/** "On the birthday", "3 days after the birthday", "2 months before the birthday". */
+export function birthdayLabel(off) {
+  return off === 0 ? 'On the birthday' : `${offLabel(off)} the birthday`;
+}
+
 /** The photo the site shows for a period when nobody chose one: someone on their own if possible. */
 export function autoPick(list) {
   return [...list].sort((a, b) => (a.people_count - b.people_count) || (noPicture(a) - noPicture(b)) || a.taken_at.localeCompare(b.taken_at))[0];
@@ -113,7 +154,8 @@ export async function startGrowing() {
   if (started) { if (person) draw(); return; }
   started = true;
   ({ people } = await api('/api/filters'));
-  people = people.filter((p) => p.count > 0).sort((a, b) => (!!b.birthday - !!a.birthday) || a.name.localeCompare(b.name));
+  const ticked = people.filter((p) => p.growing_up);
+  people = (ticked.length ? ticked : people).filter((p) => p.count > 0).sort((a, b) => (!!b.birthday - !!a.birthday) || a.name.localeCompare(b.name));
   const params = new URLSearchParams(location.search);
   if (!people.length) {
     $('grow-note').textContent = 'Once photos have names on them (from the admin page or @names in emails), each person gets a growing-up view here.';
@@ -150,6 +192,7 @@ function draw() {
     b.setAttribute('aria-pressed', b.dataset.step === step);
     if (b.dataset.step === 'age') b.hidden = !person.birthday;
   }
+  if (step === 'age') return drawAges();
   const byPeriod = new Map();
   for (const p of photos) {
     const k = periodOf(p.taken_at, step, person.birthday);
@@ -157,13 +200,11 @@ function draw() {
     if (!byPeriod.has(k)) byPeriod.set(k, []);
     byPeriod.get(k).push(p);
   }
-  const keys = [...byPeriod.keys()].sort((a, b) => (step === 'age' ? +a.slice(4) - +b.slice(4) : a.localeCompare(b)));
+  const keys = [...byPeriod.keys()].sort();
   const grow = $('grow');
   grow.replaceChildren();
   grow.classList.toggle('by-month', step === 'month');
-  $('grow-note').textContent = !keys.length
-    ? `No photos of ${person.name} yet.`
-    : `${person.name}, ${photos.length} photo${photos.length === 1 ? '' : 's'}. Tap any one to choose a different photo for that spot.${person.birthday ? '' : ' Add a birthday on the admin page to see each year of age.'}`;
+  note(keys.length);
   if (!keys.length) return;
   const periods = periodsBetween(keys[0], keys.at(-1), step);
   // Spots with photos of their own first, so a spot that borrows doesn't repeat a picture shown elsewhere.
@@ -175,34 +216,68 @@ function draw() {
   const usedIds = new Set([...shown.values()].map((p) => p.id));
   for (const period of periods) {
     const list = byPeriod.get(period) || [];
-    const { main, sub } = labels(period);
-    const card = document.createElement('figure');
-    card.className = 'grow-card';
     let chosen = shown.get(period), near = [];
     if (!chosen) {
       near = closeBy(period, step, person.birthday, photos, usedIds);
       chosen = near.find((p) => p.id === picks[period]) || near[0] || null;
       if (chosen) usedIds.add(chosen.id);
     }
-    const choices = list.length ? list : near;
-    if (chosen) {
-      card.append(tile(chosen, { onClick: () => openChooser(period, choices, !list.length) }));
-    } else {
-      card.append(Object.assign(document.createElement('div'), { className: 'tile none', textContent: 'No photo' }));
+    const lines = [];
+    if (chosen && !list.length) lines.push(`Closest photo, ${offLabel(chosen.off)}`);
+    if (list.length > 1) lines.push(`${list.length} photos`);
+    grow.append(card(period, chosen, list.length ? list : near, lines, !list.length));
+  }
+}
+
+/** The line above the photos: how many there are, and how to choose another one. */
+function note(hasAny) {
+  $('grow-note').textContent = !hasAny
+    ? `No photos of ${person.name} yet.`
+    : `${person.name}, ${photos.length} photo${photos.length === 1 ? '' : 's'}. Tap any one to choose a different photo for that spot.${person.birthday ? '' : ' Add a birthday on the admin page to see each year of age.'}`;
+}
+
+function card(period, chosen, choices, lines, borrowed) {
+  const { main, sub } = labels(period);
+  const fig = document.createElement('figure');
+  fig.className = 'grow-card';
+  if (chosen) fig.append(tile(chosen, { onClick: () => openChooser(period, choices, borrowed) }));
+  else fig.append(Object.assign(document.createElement('div'), { className: 'tile none', textContent: 'No photo' }));
+  const cap = document.createElement('figcaption');
+  cap.append(Object.assign(document.createElement('strong'), { textContent: main }));
+  if (sub) cap.append(Object.assign(document.createElement('span'), { textContent: sub }));
+  for (const line of lines) cap.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: line }));
+  fig.append(cap);
+  return fig;
+}
+
+/** Years of age: the photo closest to each birthday (a few months either side), or one the family chose. */
+function drawAges() {
+  const grow = $('grow');
+  grow.replaceChildren();
+  grow.classList.remove('by-month');
+  const spots = ageSpots(photos, person.birthday);
+  note(spots.length);
+  if (!spots.length && photos.length) $('grow-note').textContent += ` None are from within ${Math.round(AGE_WINDOW_DAYS / 30.4)} months of a birthday yet.`;
+  for (const { period, list } of spots) {
+    // A photo the family chose stays, even one from further off (chosen back when any photo that year counted).
+    let chosen = list.find((p) => p.id === picks[period]);
+    if (!chosen && picks[period]) {
+      const p = photos.find((x) => x.id === picks[period]);
+      if (p) chosen = { ...p, off: dayNum(p.taken_at) - dayNum(ageWindow(+period.slice(4), person.birthday).day) };
     }
-    const cap = document.createElement('figcaption');
-    cap.append(Object.assign(document.createElement('strong'), { textContent: main }));
-    if (sub) cap.append(Object.assign(document.createElement('span'), { textContent: sub }));
-    if (chosen && !list.length) cap.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: `Closest photo, ${offLabel(chosen.off)}` }));
-    if (list.length > 1) cap.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: `${list.length} photos` }));
-    card.append(cap);
-    grow.append(card);
+    chosen ||= list[0] || null;
+    const choices = chosen && !list.some((p) => p.id === chosen.id) ? [chosen, ...list] : list;
+    const lines = [];
+    if (chosen) lines.push(birthdayLabel(chosen.off));
+    if (list.length > 1) lines.push(`${list.length} photos near this birthday`);
+    grow.append(card(period, chosen, choices, lines, false));
   }
 }
 
 function openChooser(period, list, borrowed = false) {
   const { main } = labels(period);
-  $('choose-title').textContent = `${person.name.split(' ')[0]}: ${main}${borrowed ? ' (closest photos, none from this time)' : ''}`;
+  const extra = borrowed ? ' (closest photos, none from this time)' : period.startsWith('age-') ? ' (closest to the birthday first)' : '';
+  $('choose-title').textContent = `${person.name.split(' ')[0]}: ${main}${extra}`;
   const grid = $('choose-grid');
   grid.replaceChildren();
   const current = picks[period];
@@ -224,7 +299,7 @@ function openChooser(period, list, borrowed = false) {
     draw();
   };
   $('choose-view').onclick = async () => {
-    const r = periodRange(period, person.birthday);
+    const r = period.startsWith('age-') ? ageWindow(+period.slice(4), person.birthday) : periodRange(period, person.birthday);
     if (borrowed) { // no photos of its own: show the close-by ones instead
       const days = CLOSE_BY_DAYS[step] * 86400000;
       r.from = new Date(Date.parse(`${r.from}T00:00:00Z`) - days).toISOString().slice(0, 10);

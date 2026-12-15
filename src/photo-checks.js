@@ -19,6 +19,13 @@ const MAX_PEOPLE = 30;
 const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 const minutesAgo = (now, m) => iso(new Date(now.getTime() - m * 60_000));
 
+/** Who is marked or guessed on a photo (table `photos`): faces, pets, and people recognized in a video. */
+const MATCH_IDS = `(SELECT json_group_array(x) FROM (
+     SELECT COALESCE(person_id, suggested_id) AS x FROM photo_faces WHERE photo_id = photos.id
+     UNION ALL SELECT COALESCE(person_id, suggested_id) FROM photo_pets WHERE photo_id = photos.id
+     UNION ALL SELECT j.value FROM photo_checks c, json_each(COALESCE(c.people, '[]')) j
+       WHERE c.photo_id = photos.id AND c.status = 'done') WHERE x IS NOT NULL)`;
+
 /** Columns the Review page needs for a photo waiting for review (table `photos`). */
 export const PENDING_COLUMNS = `id, r2_key, thumb_key, content_type, taken_at, taken_at_source, date_precision, caption, sender, lat, lon, place_label,
   (photos.fp IS NULL AND photos.content_type LIKE 'image/%' AND photos.content_type NOT LIKE 'image/hei%') AS needs_fp,
@@ -28,11 +35,7 @@ export const PENDING_COLUMNS = `id, r2_key, thumb_key, content_type, taken_at, t
   ${favoriteColumn('photos.id')},
   (SELECT json_object('w', c.width, 'h', c.height, 'tags', json(COALESCE(c.tags, '[]'))) FROM photo_checks c
      WHERE c.photo_id = photos.id AND c.status = 'done') AS checked,
-  (SELECT json_group_array(x) FROM (
-     SELECT COALESCE(person_id, suggested_id) AS x FROM photo_faces WHERE photo_id = photos.id
-     UNION ALL SELECT COALESCE(person_id, suggested_id) FROM photo_pets WHERE photo_id = photos.id
-     UNION ALL SELECT j.value FROM photo_checks c, json_each(COALESCE(c.people, '[]')) j
-       WHERE c.photo_id = photos.id AND c.status = 'done') WHERE x IS NOT NULL) AS match_ids`;
+  ${MATCH_IDS} AS match_ids`;
 
 /** A row selected with PENDING_COLUMNS, with its JSON parsed. */
 export function pendingRow(r) {
@@ -161,6 +164,45 @@ export async function getCheck(db, photoId) {
   };
 }
 
+// ---- Matching stored faces again ---------------------------------------------------------
+// When the face matching rule changes, photos waiting for Review are marked (photos.reguess, migration 0045).
+// The Review page matches their stored faces again with the current rule (public/face-reguess.js) and sends
+// the new guesses back. Faces someone already marked are left as they are.
+const REGUESS_BATCH = 40;
+
+/** Up to REGUESS_BATCH marked photos, each with its stored faces and when it was taken. */
+export async function reguessBatch(db) {
+  const { results } = await db.prepare(`SELECT p.id, p.taken_at, p.taken_at_source,
+      (SELECT json_group_array(json_object('idx', f.idx, 'person_id', f.person_id, 'descriptor', json(f.descriptor)))
+         FROM photo_faces f WHERE f.photo_id = p.id) AS faces
+    FROM photos p WHERE p.reguess = 1 ORDER BY p.created_at, p.id LIMIT ?`).bind(REGUESS_BATCH).all();
+  return { photos: results.map((r) => ({ ...r, faces: JSON.parse(r.faces || '[]') })) };
+}
+
+/**
+ * Saves new guesses: `photos` is [{ id, guesses: [{ idx, suggestedId }] }]. Only faces nobody marked change, and
+ * only to someone with face recognition on. Returns each photo's marked and guessed people (match_ids).
+ */
+export async function saveReguess(db, body = {}) {
+  const list = (Array.isArray(body.photos) ? body.photos : []).filter((p) => typeof p?.id === 'string').slice(0, REGUESS_BATCH);
+  if (!list.length) return { matches: {} };
+  const stmts = [];
+  for (const p of list) {
+    for (const g of (Array.isArray(p.guesses) ? p.guesses : []).slice(0, 60)) {
+      if (!Number.isInteger(g?.idx)) continue;
+      const who = Number.isInteger(g.suggestedId) ? g.suggestedId : null;
+      stmts.push(db.prepare(`UPDATE photo_faces SET suggested_id = (SELECT id FROM people WHERE id = ? AND pet = 0 AND no_faces = 0)
+        WHERE photo_id = ? AND idx = ? AND person_id IS NULL`).bind(who, p.id, g.idx));
+    }
+    stmts.push(db.prepare('UPDATE photos SET reguess = 0 WHERE id = ?').bind(p.id));
+  }
+  await db.batch(stmts);
+  const ids = list.map((p) => p.id);
+  const { results } = await db.prepare(`SELECT id, ${MATCH_IDS} AS match_ids FROM photos WHERE id IN (${ids.map(() => '?').join(',')})`)
+    .bind(...ids).all();
+  return { matches: Object.fromEntries(results.map((r) => [r.id, JSON.parse(r.match_ids || '[]')])) };
+}
+
 /** Admin routes under /api/admin for background checks. Returns null when the path isn't one of these. */
 export async function checkRoutes(request, path, env, json) {
   const method = request.method;
@@ -182,6 +224,8 @@ export async function checkRoutes(request, path, env, json) {
     try { body = JSON.parse(await request.text()); } catch { /* nothing to release */ }
     return json(await releaseChecks(env.DB, body.ids));
   }
+  if (path === '/checks/reguess' && method === 'GET') return json(await reguessBatch(env.DB));
+  if (path === '/checks/reguess' && method === 'POST') return json(await saveReguess(env.DB, await request.json().catch(() => ({}))));
   if ((m = path.match(/^\/photos\/([\w-]+)\/check$/))) {
     if (method === 'GET') { const r = await getCheck(env.DB, m[1]); return json(r, r.error ? r.status : 200); }
     if (method === 'PUT') {

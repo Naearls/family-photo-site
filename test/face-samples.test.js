@@ -196,8 +196,39 @@ describe('telling close faces apart', () => {
     expect(matchFaces(people, [d(0.29)])[0]).toBeNull();
     // 0.1 from Emma, 0.5 from Jack: Emma.
     expect(matchFaces(people, [d(0.1)])[0].person.name).toBe('Emma');
-    // Someone already on another face of the photo doesn't make it a tie.
-    expect(matchFaces(people, [d(0.29)], null, { taken: [2] })[0].person.name).toBe('Emma');
+    // Someone already marked on another face of the photo still counts: this face looks as much like them.
+    expect(matchFaces(people, [d(0.29)], null, { taken: [2] })[0]).toBeNull();
+  });
+
+  it('needs a clear lead over the next person', async () => {
+    const { matchFaces, OLD_RULE } = await import('../public/faces.js');
+    const people = [kid(1, 'Emma', 0), kid(2, 'Jack', 0.7)];
+    // 0.33 from Emma, 0.37 from Jack: less than the 0.06 lead.
+    expect(matchFaces(people, [d(0.33)])[0]).toBeNull();
+    // 0.40 from Emma, 0.44 from Jack: the old rule (0.03 lead) named Emma, the new one leaves it blank.
+    const far = [kid(1, 'Emma', 0), kid(2, 'Jack', 0.84)];
+    expect(matchFaces(far, [d(0.4)], null, { rule: OLD_RULE })[0].person.name).toBe('Emma');
+    expect(matchFaces(far, [d(0.4)])[0]).toBeNull();
+    // The next person counts even when too far away to be guessed: 0.42 from Emma, 0.52 from Jack is fine,
+    // 0.42 vs 0.46 isn't.
+    expect(matchFaces([kid(1, 'Emma', 0), kid(2, 'Jack', 0.94)], [d(0.42)])[0].person.name).toBe('Emma');
+    expect(matchFaces([kid(1, 'Emma', 0), kid(2, 'Jack', 0.88)], [d(0.42)])[0]).toBeNull();
+  });
+
+  it('one close sample isn’t enough when the person’s other samples are far off', async () => {
+    const { matchFaces } = await import('../public/faces.js');
+    const ian = { id: 1, name: 'Ian', descriptors: [d(0), d(0.9), d(1.2)], sample_years: [null, null, null] };
+    // 0.05 from one of Ian's samples, but 0.85 from the next: averaged, too far.
+    expect(matchFaces([ian], [d(0.05)])[0]).toBeNull();
+    const emma = { id: 2, name: 'Emma', descriptors: [d(0), d(0.1)], sample_years: [null, null] };
+    expect(matchFaces([emma], [d(0.05)])[0].person.name).toBe('Emma');
+  });
+
+  it('a face whose best guess went to a closer face is left blank, not given its second choice', async () => {
+    const { matchFaces } = await import('../public/faces.js');
+    const people = [kid(1, 'Emma', 0), kid(2, 'Jack', 1)];
+    const r = matchFaces(people, [d(0.05), d(0.2)]);
+    expect(r.map((m) => m?.person.name ?? null)).toEqual(['Emma', null]);
   });
 });
 
@@ -240,5 +271,17 @@ describe('turning face recognition back on', () => {
     await assignFace(db, 'a', 0, 1);
     await refreshStaleSamples(db);
     expect(person(1).list).toEqual([5]);
+  });
+});
+
+describe('checking a matching rule on the saved faces', () => {
+  it('counts right, wrong and blank, hiding each saved face from its owner in turn', async () => {
+    const { faceRuleCheck, OLD_RULE } = await import('../public/faces.js');
+    const person = (id, name, ns) => ({ id, name, descriptors: ns.map(d), sample_years: ns.map(() => null) });
+    // One of Jack's saved faces (0.2) sits right among Emma's.
+    const people = [person(1, 'Emma', [0, 0.4, 0.45]), person(2, 'Jack', [0.2, 1.2, 1.3]), { id: 3, name: 'Rex', pet: true, descriptors: [d(0)] }];
+    // Before, that one odd face got Emma's faces called Jack; now they're named rightly or left blank.
+    expect(faceRuleCheck(people, OLD_RULE)).toEqual({ right: 4, wrong: 2, blank: 0 });
+    expect(faceRuleCheck(people)).toEqual({ right: 3, wrong: 1, blank: 2 });
   });
 });

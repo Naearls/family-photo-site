@@ -16,6 +16,8 @@
     "heic-to": "^1.6.7",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
+    "onnx-proto": "^8.0.1",
+    "onnxruntime-web": "^1.31.1",
     "pdfjs-dist": "^6.5.438",
     "tesseract.js": "^7.0.0",
     "tesseract.js-core": "^7.0.0",

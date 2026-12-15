@@ -34,6 +34,13 @@ describe('thingLabels', () => {
     expect(thingLabels([{ objects: [{ cls: 60, score: 0.9 }] }]).map((l) => l.label)).toEqual(['cake']);
     expect(thingLabels([{ objects: [{ cls: 3, score: 0.75 }] }]).map((l) => l.label)).toEqual(['motorcycle']);
   });
+  it('adds playgrounds and artwork from the phrase model when it is sure (scenes.js)', () => {
+    expect(thingLabels([{ scenes: { playground: 0.93, artwork: 0.02 } }])).toEqual([{ label: 'playground', kind: 'thing', score: 0.93 }]);
+    expect(thingLabels([{ scenes: { playground: 0.5, artwork: 0.59 } }])).toEqual([]);
+    // In a video, a playground seen in only one frame doesn't count.
+    expect(thingLabels([{ scenes: { playground: 0.9 } }, { scenes: { playground: 0.1 } }])).toEqual([]);
+    expect(thingLabels([{ scenes: { artwork: 0.8 } }, { scenes: { artwork: 0.7 } }]).map((l) => l.label)).toEqual(['artwork']);
+  });
 });
 
 describe('textLabels', () => {
@@ -137,5 +144,28 @@ describe('migration 0028 (stricter rules for labels already saved)', () => {
     const left = db.prepare("SELECT photo_id || ':' || label AS x FROM photo_labels ORDER BY x").all().map((r) => r.x);
     expect(left).toEqual(['p:beach', 'p:cake', 'p:happy', 'p:motorcycle', 'v:tent']);
     expect(db.prepare('SELECT DISTINCT labels_version AS v FROM photos').all()).toEqual([{ v: 2 }]);
+  });
+});
+
+describe('photo numbers for "describe it" search (migration 0044)', () => {
+  it('saves them with the labels, replaces them on a new scan, and hands out only what changed', async () => {
+    const { vectorsSince } = await import('../src/vectors.js');
+    const db = memoryD1();
+    for (const id of ['a', 'b']) db.raw.prepare("INSERT INTO photos (id, r2_key, content_type, taken_at, taken_at_source) VALUES (?, ?, 'image/jpeg', '2025-06-01T10:00:00', 'exif')").run(id, id);
+    const vec = (n) => Buffer.alloc(512, n).toString('base64');
+    await saveLabels(db, 'a', { labels: [], version: LABELS_VERSION, vector: vec(1) });
+    await saveLabels(db, 'b', { labels: [], version: LABELS_VERSION, vector: 'not numbers' });
+    let page = await vectorsSince(db, '');
+    expect(page.rows).toEqual([['a', vec(1)]]);
+    expect(await vectorsSince(db, page.cursor)).toEqual({ rows: [], cursor: page.cursor, more: false });
+    await new Promise((r) => setTimeout(r, 2));
+    await saveLabels(db, 'b', { labels: [], version: LABELS_VERSION, vector: vec(2) });
+    await saveLabels(db, 'a', { labels: [], version: LABELS_VERSION, vector: vec(3) });
+    page = await vectorsSince(db, page.cursor);
+    expect(page.rows.map((r) => r[0]).sort()).toEqual(['a', 'b']);
+    expect(page.rows.find((r) => r[0] === 'a')[1]).toBe(vec(3));
+    expect((await vectorsSince(db, '', 1)).more).toBe(true);
+    db.raw.prepare("DELETE FROM photos WHERE id = 'a'").run();
+    expect((await vectorsSince(db, '')).rows.map((r) => r[0])).toEqual(['b']);
   });
 });
