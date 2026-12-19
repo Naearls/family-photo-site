@@ -1,4 +1,4 @@
-// Admin page: Dropbox backup section (connect, status, monthly email).
+// Admin › Dropbox backup (/admin/backup) (connect, status, monthly email).
 const $ = (id) => document.getElementById(id);
 
 async function api(path, opts = {}) {
@@ -89,6 +89,6 @@ $('backup-disconnect').addEventListener('click', async () => {
 const back = new URLSearchParams(location.search).get('backup');
 if (back) {
   show(back === 'connected' ? 'Dropbox connected. Press “Back up now” to start, or wait for the hourly run.' : back, back !== 'connected');
-  history.replaceState(null, '', '/admin#backup');
+  history.replaceState(null, '', '/admin/backup');
 }
 load().catch((err) => show(err.message, true));

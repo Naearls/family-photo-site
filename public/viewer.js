@@ -16,6 +16,7 @@ import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
 
 const HTML = `
   <button type="button" class="close" id="v-close" aria-label="Close">×</button>
+  <a href="/" class="home-link v-home" id="v-home" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
   <button type="button" class="nav prev" id="v-prev" aria-label="Previous photo">‹</button>
   <button type="button" class="nav next" id="v-next" aria-label="Next photo">›</button>
   <div class="v-media">
@@ -51,7 +52,7 @@ const HTML = `
       <button type="button" id="v-share" class="soft" title="A link anyone can open without the password">🔗 Share link</button>
       <button type="button" id="v-album" class="soft" title="Put this photo in one of the family's albums, or take it out of one">＋/− Album</button>
       <button type="button" id="v-unalbum" class="soft danger" hidden>− Remove from album</button>
-      <button type="button" id="v-list" class="soft" title="Collect photos to share together with one link">＋ Add to list</button>
+      <button type="button" id="v-list" class="soft" title="Put this in this device's share list, to share several photos together with one link">＋ Share list</button>
       <button type="button" id="v-delete" class="soft danger" hidden>Delete</button>
     </div>
     <p id="v-toast" class="v-toast small-text" role="status" hidden><span id="v-toast-text"></span> <button type="button" class="link" id="v-undo">Undo</button></p>
@@ -349,7 +350,7 @@ function showNearby(p) {
 // ---- Photo list to share (public/share-list.js) ----
 function drawListButton() {
   const on = inList(current().id);
-  $('v-list').textContent = on ? `✓ In your list (${listItems().length})` : '＋ Add to list';
+  $('v-list').textContent = on ? `✓ In share list (${listItems().length})` : '＋ Share list';
   $('v-list').setAttribute('aria-pressed', String(on));
 }
 

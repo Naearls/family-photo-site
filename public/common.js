@@ -3,6 +3,9 @@ import { showHeicFallback } from './heic.js';
 import { fingerprintWhenLoaded } from './fingerprint.js';
 import { isPdf, ensurePdfThumb } from './pdf.js';
 import { usePins } from './pins.js';
+import { tileUrl, useTile } from './tiles.js';
+
+export { useTile };
 
 export { isPdf };
 
@@ -17,6 +20,8 @@ export const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute
 // Stored dates are the camera's local time; parse them as UTC so they display unchanged.
 export const asDate = (s) => new Date(s.length === 10 ? `${s}T00:00:00Z` : s + 'Z');
 export const thumb = (p) => `/media/${encodeURI(p.thumb_key || p.r2_key)}`;
+/** The small grid copy (public/tiles.js), or the thumbnail/original when there's none yet. */
+export const tileSrc = (p) => tileUrl(p) || thumb(p);
 export const full = (p) => `/media/${encodeURI(p.r2_key)}`;
 export const isVideo = (p) => p.content_type.startsWith('video/');
 /** A video or PDF whose picture hasn't been made yet, so there's nothing to show as an image. */
@@ -59,7 +64,26 @@ export const withAge = (person, takenAt) => {
 let mePromise = null;
 /** Who is looking: { role: 'family' | 'admin', siteName }. Asked once per page. */
 // The admin's pinned people come with it, so they're the same on every computer (pins.js).
-export const whoAmI = () => (mePromise ||= api('/api/me').then((me) => { usePins(me); return me; }));
+// The last answer is kept on this device and used at once, so a page doesn't wait a round trip for it; the fresh
+// answer follows and is kept for next time. Cleared at the login page, so a new login never sees an old one.
+const ME_KEY = 'fp_me';
+const meSlot = () => `${ME_KEY}:${/(?:^|; )fp_mode=(\w+)/.exec(document.cookie)?.[1] || ''}`;
+export const whoAmI = () => (mePromise ||= (() => {
+  const fresh = api('/api/me').then((me) => {
+    try { localStorage.setItem(ME_KEY, JSON.stringify({ slot: meSlot(), me })); } catch { /* private mode */ }
+    usePins(me);
+    return me;
+  });
+  let kept = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(ME_KEY) || 'null');
+    if (saved?.slot === meSlot() && saved.me?.role) kept = saved.me;
+  } catch { /* nothing kept */ }
+  if (!kept) return fresh;
+  fresh.catch(() => {}); // logged out: api() already sends the page to the login screen
+  usePins(kept);
+  return Promise.resolve(kept);
+})());
 
 export async function setupPage() {
   const me = await whoAmI();
@@ -101,7 +125,8 @@ export function tile(p, { label, onClick } = {}) {
   btn.type = 'button'; btn.className = 'tile';
   if (p.id) btn.dataset.photoId = p.id; // lets the viewer hide a photo deleted from it
   const img = document.createElement('img');
-  img.loading = 'lazy'; img.decoding = 'async'; img.src = thumb(p);
+  img.loading = 'lazy'; img.decoding = 'async';
+  if (!useTile(img, p)) img.src = thumb(p);
   showHeicFallback(img, p, thumb);
   fingerprintWhenLoaded(img, p); // lets the site spot other copies of this picture
   img.alt = p.caption || (p.people?.length ? p.people.map((x) => x.name).join(', ') : isPdf(p) ? 'PDF document' : 'Family photo');

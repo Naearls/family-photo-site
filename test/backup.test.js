@@ -207,7 +207,7 @@ describe('connecting Dropbox from the admin page', () => {
     const dbx = fakeDropbox();
     const [r2, u2] = req(`/callback?code=c&state=${to.searchParams.get('state')}`, { headers: { Cookie: cookie } });
     const back = await backupAdmin(r2, u2, env, dbx.fetchFn);
-    expect(back.headers.get('Location')).toBe('/admin?backup=connected#backup');
+    expect(back.headers.get('Location')).toBe('/admin/backup?backup=connected');
     const tokenCall = dbx.calls[0].body;
     expect(tokenCall).toMatchObject({ grant_type: 'authorization_code', client_id: 'abc123def456', code: 'c' });
     const challenge = to.searchParams.get('code_challenge');

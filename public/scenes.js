@@ -66,6 +66,9 @@ export function onnxRuntime() {
     const mod = await import(/* @vite-ignore */ ORT);
     mod.env.wasm.wasmPaths = `${location.origin}/vendor/ort/`;
     mod.env.wasm.numThreads = 1; // several threads need special page headers this site doesn't send
+    // The model runs in a worker of its own, so a photo being looked at (about half a second each) doesn't
+    // hold up the page while someone is adding tags. Turned off again below if a browser can't do that.
+    mod.env.wasm.proxy = typeof Worker === 'function';
     return mod;
   })();
   return ortLoading;
@@ -76,7 +79,14 @@ export function loadSceneModel() {
   loading ||= (async () => {
     try {
       ort = await onnxRuntime();
-      session = await ort.InferenceSession.create(MODEL, { executionProviders: ['wasm'] });
+      try {
+        session = await ort.InferenceSession.create(MODEL, { executionProviders: ['wasm'] });
+      } catch (err) {
+        if (!ort.env.wasm.proxy) throw err;
+        console.warn('The scene model could not run in a worker; running it on the page instead', err);
+        ort.env.wasm.proxy = false;
+        session = await ort.InferenceSession.create(MODEL, { executionProviders: ['wasm'] });
+      }
       return true;
     } catch (err) {
       console.error('The scene model did not load', err);

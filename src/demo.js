@@ -15,6 +15,7 @@
 import { hasPassword } from './passwords.js';
 import { SCHEMA_SQL } from './demo-schema.js';
 import { PEOPLE, SENDERS, SOCIAL, DEMO_SITE_NAME, demoPhotos, pexelsUrls } from './demo-seed.js';
+import { tileKey } from './tiles.js';
 
 // Hourly cron (src/backup.js HOURLY_CRON) at this UTC hour starts the demo over: 3 AM Eastern in winter.
 export const DEMO_RESET_HOUR_UTC = 8;
@@ -95,7 +96,7 @@ export async function resetDemo(db, bucket, now = Date.now()) {
   ].join('\n'));
 
   // Anything uploaded during the demo goes; the stock photos stay so they needn't be downloaded again.
-  const keep = new Set([MARKER_KEY, ...demoPhotos().flatMap((p) => [p.r2_key, p.thumb_key])]);
+  const keep = new Set([MARKER_KEY, ...demoPhotos().flatMap((p) => [p.r2_key, p.thumb_key, tileKey(p.thumb_key)])]);
   let cursor;
   do {
     const page = await bucket.list({ cursor, limit: 1000 });

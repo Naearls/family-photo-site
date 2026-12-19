@@ -1,4 +1,5 @@
-// Password login with signed cookies. No user accounts: one family password, one admin password.
+// Password login with signed cookies. No user accounts: one family password, one admin password, and
+// any named logins the admin added (src/passwords.js), whose cookies say which login they are (L<id>).
 const COOKIE = 'fp_session';
 const FAMILY_DAYS = 365; // grandparents shouldn't have to log in often
 const ADMIN_DAYS = 30;
@@ -39,11 +40,14 @@ export function roleForPassword(env, password) {
  */
 const keyFor = (env, role) => (env.SESSION_STAMPS?.[role] ? `${env.SESSION_SECRET}.${env.SESSION_STAMPS[role]}` : env.SESSION_SECRET);
 
-export async function makeSessionCookie(env, role, now = Date.now()) {
+const loginKey = (env, login) => `${env.SESSION_SECRET}.login.${login.stamp}`;
+
+/** A login cookie for a role, or for a named login ({ id, role, stamp }) when one is given. */
+export async function makeSessionCookie(env, role, now = Date.now(), login = null) {
   const days = DAYS[role] || FAMILY_DAYS;
   const exp = Math.floor(now / 1000) + days * 86400;
-  const payload = `${role}.${exp}`;
-  const sig = await hmac(keyFor(env, role), payload);
+  const payload = `${login ? `L${login.id}` : role}.${exp}`;
+  const sig = await hmac(login ? loginKey(env, login) : keyFor(env, role), payload);
   return `${COOKIE}=${payload}.${sig}; Path=/; Max-Age=${days * 86400}; HttpOnly; Secure; SameSite=Lax`;
 }
 
@@ -61,16 +65,30 @@ export function modeCookie(role) {
     : 'fp_mode=; Path=/; Max-Age=0; Secure; SameSite=Lax';
 }
 
-/** Reads the session cookie and returns 'admin', 'family', 'demo', or null. */
-export async function sessionRole(request, env, now = Date.now()) {
+/**
+ * Reads the session cookie: { role, login } with role 'admin', 'family' or 'demo' and, for a named
+ * login, that login (its level as it is now, so making someone an admin works without signing out),
+ * or null. A removed login, or one whose password was changed, no longer counts.
+ */
+export async function sessionLogin(request, env, now = Date.now()) {
   if (!env.SESSION_SECRET) return null;
   const cookies = request.headers.get('Cookie') || '';
   const m = cookies.match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
   if (!m) return null;
-  const [role, exp, sig] = m[1].split('.');
-  if (!role || !exp || !sig) return null;
-  if (!ROLES.has(role)) return null;
+  const [who, exp, sig] = m[1].split('.');
+  if (!who || !exp || !sig) return null;
   if (Number(exp) * 1000 < now) return null;
-  const expected = await hmac(keyFor(env, role), `${role}.${exp}`);
-  return safeEqual(sig, expected) ? role : null;
+  const named = who.match(/^L(\d+)$/);
+  if (named) {
+    const login = (env.LOGINS || []).find((l) => l.id === Number(named[1]));
+    if (!login) return null;
+    return safeEqual(sig, await hmac(loginKey(env, login), `${who}.${exp}`)) ? { role: login.role, login } : null;
+  }
+  if (!ROLES.has(who)) return null;
+  return safeEqual(sig, await hmac(keyFor(env, who), `${who}.${exp}`)) ? { role: who, login: null } : null;
+}
+
+/** Reads the session cookie and returns 'admin', 'family', 'demo', or null. */
+export async function sessionRole(request, env, now = Date.now()) {
+  return (await sessionLogin(request, env, now))?.role ?? null;
 }

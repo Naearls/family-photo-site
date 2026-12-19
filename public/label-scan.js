@@ -3,14 +3,14 @@
 // (MobileCLIP, scenes.js) and words (Tesseract OCR, in /vendor/ocr).
 // Nothing is sent anywhere except the labels themselves, to this site.
 //
-// It runs three ways:
+// It runs two ways:
 //  - for each new photo, as part of its check (photo-check.js: the background helper and the Review page);
-//  - on the admin page, where "Scan now" works through every photo not looked at yet (catchUp);
-//  - quietly in the background on every page, on computers (photo-helper.js), for the same catch-up.
+//  - quietly in the background on every page, on computers (photo-helper.js), for older photos not looked at yet.
 import { loadPetModels, findObjects, sceneChances } from './pets.js';
 import { isHeic, convertPhoto } from './heic.js';
 import { loadSceneModel, lookAt, packVector, meanVector } from './scenes.js';
 import { currentLookFor, lookForLabels, untaughtScenes } from './look-for.js';
+import { whenCalm } from './calm.js';
 import { LABELS_VERSION, thingLabels, textLabels, videoTimes } from './labels.js';
 
 const OCR = '/vendor/ocr/tesseract.esm.min.js'; // a variable, so test tools don't try to bundle it
@@ -93,11 +93,12 @@ async function videoFrames(url) {
       video.currentTime = t;
       await new Promise((r) => { video.onseeked = r; setTimeout(r, 8000); });
       await new Promise((r) => { video.requestVideoFrameCallback?.(r); setTimeout(r, 500); }); // the new frame is drawn
+      await whenCalm(); // between frames, wait until the person isn't clicking or typing (calm.js)
       const c = canvasOf(video, video.videoWidth, video.videoHeight, VIDEO_MAX);
       frames.push({
         objects: await findObjects(c).catch(() => []),
         chances: await sceneChances(c).catch(() => null),
-        look: await lookAt(c).catch((err) => { console.warn('Scene model failed on a frame', err); return null; }),
+        look: await (whenCalm().then(() => lookAt(c))).catch((err) => { console.warn('Scene model failed on a frame', err); return null; }),
       });
       frames.at(-1).scenes = frames.at(-1).look?.scores || null;
       c.width = 0; c.height = 0;
@@ -147,17 +148,21 @@ export async function scanPhoto(p, { img = null, objects = null, chances = null,
   } else {
     let own = false;
     if (!img) {
+      await whenCalm();
       if (isHeic(p)) await convertPhoto(p).catch(() => {}); // Safari can still open the HEIC if this fails
       img = await loadImage(media(p.r2_key));
       own = true;
     }
     try {
+      await whenCalm(); // each heavy step waits until the person isn't clicking or typing (calm.js)
       objects ||= await findObjects(img).catch(() => []);
       chances ||= await sceneChances(img).catch(() => null);
+      if (!look) await whenCalm();
       look ||= await lookAt(img).catch((err) => { console.warn('Scene model failed', err); return null; });
       vector = look?.vector || null;
       // A photo the text reader fails on is still saved; if the reader can't load at all, nothing is
       // saved, so another browser can do the photo properly.
+      await whenCalm();
       const words = await readWords(img).catch((err) => { if (err.fatal) throw err; console.warn('Reading words failed', err); return []; });
       const prepared = await currentLookFor();
       labels = [...thingLabels([{ objects, chances, scenes: untaughtScenes(look?.scores, prepared) }]), ...lookForLabels(vector, prepared), ...textLabels(words)];
@@ -247,45 +252,5 @@ export async function scanClaimed(p, img) {
     return false;
   } finally {
     if (loaded) { loaded.src = ''; URL.revokeObjectURL(loaded.dataset.blobUrl); }
-  }
-}
-
-/**
- * Works through every photo not looked at yet (the admin page's "Scan now"). `onProgress({ left, done,
- * failed })` after each one; `shouldStop()` is checked between photos. Photos are claimed a few at a time,
- * so computers scanning in the background (photo-helper.js) never do the same ones.
- */
-export async function catchUp(opts = {}) {
-  // The background catch-up in this browser's other tabs (photo-helper.js) steps aside meanwhile.
-  return navigator.locks ? navigator.locks.request(SCAN_LOCK, () => catchUpNow(opts)) : catchUpNow(opts);
-}
-
-async function catchUpNow({ onProgress = () => {}, shouldStop = () => false } = {}) {
-  let done = 0, failed = 0;
-  let held = [];
-  const counter = leftCounter(10 * 60_000);
-  const onClose = () => releaseOnClose(held.map((x) => x.p.id));
-  window.addEventListener('pagehide', onClose);
-  try {
-    for (;;) {
-      if (shouldStop()) return { done, failed, stopped: true };
-      const asked = counter.ask();
-      const { photos, left } = await claim(3, { count: asked });
-      counter.got(asked, left);
-      onProgress({ left: counter.left, done, failed });
-      if (!photos.length) return { done, failed, stopped: false };
-      held = photos.map((p) => ({ p, img: download(p) }));
-      while (held.length) {
-        if (shouldStop()) { await release({ ids: held.map((x) => x.p.id) }); held = []; return { done, failed, stopped: true }; }
-        const { p, img } = held[0];
-        if (await scanClaimed(p, img)) done++; else failed++;
-        held.shift();
-        counter.done();
-        onProgress({ left: counter.left, done, failed });
-      }
-    }
-  } finally {
-    window.removeEventListener('pagehide', onClose);
-    if (held.length) release({ ids: held.map((x) => x.p.id) });
   }
 }

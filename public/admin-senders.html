@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Who can email photos in · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
+    <h1>Who can email photos in</h1>
+    <nav><a href="/admin">‹ Admin</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <section class="panel">
+    <p>Photos emailed to the site’s photo address only get in when they come from an address on this list. Add each family member’s email here, with a name so you know who is who. Email from anyone else is turned away, so strangers can’t add photos.</p>
+    <form id="add-sender" class="row">
+      <input name="name" placeholder="Name, e.g. Grandma">
+      <input name="email" type="email" placeholder="grandma@example.com" required>
+      <button type="submit">Add</button>
+    </form>
+    <ul id="senders" class="list"></ul>
+  </section>
+
+  <script src="/admin-senders.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+  <script src="/phone-app.js" type="module"></script>
+</body>
+</html>

@@ -38,7 +38,8 @@ Your site never changes on its own. When a new version is out, **Admin › Updat
 
 ## If something goes wrong
 
-- **To change a password:** sign in with the admin password and open **Admin › Passwords**. Type the new one and press **Change**. Everyone using the old password is signed out and needs the new one.
+- **To change the family or admin password:** in Cloudflare open **Workers & Pages**, click your site, then **Settings › Variables and Secrets**, and set `FAMILY_PASSWORD` or `ADMIN_PASSWORD`. Everyone using the old password is signed out and needs the new one. They can't be changed or removed from the site itself, so nobody can lock you out.
+- **To give someone their own login:** sign in as an admin and open **Admin › Passwords › More logins**. Each login has its own password and is either Family or Admin, and any admin can add, change or remove them.
 - **Forgot the admin password?** In Cloudflare open **Workers & Pages**, click your site, then **Settings › Variables and Secrets**, and set `ADMIN_PASSWORD` to a new one. That one works straight away, in place of the one you lost.
 - **"The site's passwords aren't set up yet" on the sign-in page:** the same Cloudflare page; add `FAMILY_PASSWORD` and `ADMIN_PASSWORD` as secrets.
 - **A photo email bounced:** the sender isn't on the list yet. The Getting started page shows the last address that was turned away, with a button to let them in.

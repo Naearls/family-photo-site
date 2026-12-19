@@ -2,6 +2,13 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.19",
+      "notes": [
+        "Give people their own logins. On Admin › Passwords, under More logins, add a name, a password and whether it is a Family login (photos) or an Admin login (photos and the Admin pages). Use it to make someone else an admin, or to give different groups their own family password. Each login's password can be changed or the login removed without signing anyone else out.",
+        "The main family and admin passwords can now only be changed in Cloudflare (Settings › Variables and Secrets), not on the site, so no admin login can lock anyone out. A main password changed on the site before keeps working until it is set again in Cloudflare."
+      ]
+    },
+    {
       "version": "2026.12.15",
       "notes": [
         "Growing up by age now shows a photo from close to each birthday (up to about 3 months either side) instead of any photo from that year, so two ages never show the same day. A birthday with no photos nearby shows No photo.",

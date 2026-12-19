@@ -16,6 +16,7 @@
 </head>
 <body class="upload-page">
   <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
     <h1>Add photos</h1>
     <nav><a href="/">Back to photos</a></nav>
   </header>
@@ -59,9 +60,18 @@
 
     <section id="link-import" class="link-import">
       <p><strong>Or add from a link</strong></p>
-      <p class="muted small-text">Paste an iCloud Shared Album link and every photo and video in it comes onto the site, with its date and place. No need to save them to your phone first, and no need to stay on this page while they come in. Google Drive and Dropbox links to a photo work too.</p>
+      <p class="muted small-text">Paste a link to shared photos and every photo and video behind it comes onto the site. No need to save them to your phone first, and no need to stay on this page while they come in. Links from these work:</p>
+      <ul class="link-services muted small-text">
+        <li>iCloud Shared Albums (with each photo’s date and place)</li>
+        <li>Google Photos shared albums</li>
+        <li>Google Drive folders and files</li>
+        <li>Dropbox folders and files</li>
+        <li>OneDrive folders and files (work or school OneDrive: files only)</li>
+        <li>WeTransfer</li>
+        <li>iCloud Mail Drop</li>
+      </ul>
       <form id="link-form" class="link-row">
-        <input id="link-url" type="url" inputmode="url" autocomplete="off" placeholder="https://photos.icloud.com/shared/album/…" aria-label="Link to an album or photo">
+        <input id="link-url" type="url" inputmode="url" autocomplete="off" placeholder="Paste a shared album, folder or file link" aria-label="Link to an album, folder or photo">
         <button type="submit" id="link-look">Get photos</button>
       </form>
       <p id="link-status" class="link-status" role="status" hidden></p>
@@ -70,6 +80,22 @@
       </div>
       <div id="link-jobs" class="link-jobs" aria-live="polite" hidden></div>
     </section>
+
+    <dialog id="link-cancel" class="sheet confirm-sheet" aria-labelledby="link-cancel-title">
+      <form method="dialog">
+        <h2 id="link-cancel-title">Cancel this link?</h2>
+        <p id="link-cancel-left"></p>
+        <label class="confirm-remove" id="link-cancel-remove-row">
+          <input type="checkbox" id="link-cancel-remove">
+          <span><span id="link-cancel-remove-text">Also delete the items already added from this link</span>
+            <small>For a link added by mistake. They’re deleted for good, not put in the Trash, including any that were already named or captioned. Photos that were on the site before stay.</small></span>
+        </label>
+        <p class="confirm-btns">
+          <button type="submit" value="keep" class="secondary">Keep going</button>
+          <button type="submit" value="cancel" id="link-cancel-go" class="danger-fill">Cancel this link</button>
+        </p>
+      </form>
+    </dialog>
 
     <p class="share-only-offer">
       <span class="muted">Just want to send something to someone, without putting it on the site?</span>

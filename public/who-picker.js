@@ -137,7 +137,7 @@ export function whoPicker(root, { people, isOn, toggle, onAdd, recent = () => []
   function clear() {
     q.value = '';
     render();
-    if (window.matchMedia?.('(pointer: fine)').matches) q.focus();
+    if (window.matchMedia?.('(any-pointer: fine)').matches) q.focus();
   }
 
   function pick(person) {

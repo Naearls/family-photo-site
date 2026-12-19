@@ -85,7 +85,13 @@ export function askWho(event, people, { current, addNew, title = 'Who is this?',
     menu.setAttribute('role', 'dialog');
     menu.setAttribute('aria-label', title);
     menu.append(el('p', { textContent: title }));
-    const done = (person) => { menu.remove(); document.removeEventListener('pointerdown', outside, true); resolve(person); };
+    const done = (person) => {
+      menu.remove();
+      document.removeEventListener('pointerdown', outside, true);
+      window.visualViewport?.removeEventListener('resize', fit);
+      window.visualViewport?.removeEventListener('scroll', fit);
+      resolve(person);
+    };
     if (current) { // first, so it's easy to find in a long family list
       const no = el('button', { type: 'button', className: 'not-them', textContent: `Not ${current}` });
       no.addEventListener('click', () => done(NOT_THEM));
@@ -151,14 +157,35 @@ export function askWho(event, people, { current, addNew, title = 'Who is this?',
     cancel.addEventListener('click', () => done(null));
     menu.append(search, list, add, cancel);
     const outside = (e) => { if (!menu.contains(e.target)) done(null); };
+    // Phone or tablet layout only with no mouse or trackpad at all: a touchscreen laptop can say its main
+    // pointer is a finger, but it still has a trackpad and a keyboard that doesn't cover the screen.
+    const touch = !window.matchMedia?.('(any-pointer: fine)').matches;
+    function fit() {
+      const vv = window.visualViewport;
+      const top = (vv?.offsetTop || 0) + 8;
+      const height = vv?.height || window.innerHeight;
+      menu.style.left = `${Math.max(8, Math.round(((vv?.width || window.innerWidth) - menu.offsetWidth) / 2 + (vv?.offsetLeft || 0)))}px`;
+      menu.style.top = `${Math.round(top)}px`;
+      const rest = menu.offsetHeight - list.offsetHeight; // title, box, add and Cancel
+      list.style.maxHeight = `${Math.max(96, Math.min(320, Math.floor(height - rest - 16)))}px`;
+    }
     // Inside an open dialog so it shows above it.
     (event.target.closest('dialog') || document.body).append(menu);
     const { innerWidth: vw, innerHeight: vh } = window;
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(event.clientX, vw - r.width - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(event.clientY + 8, vh - r.height - 8))}px`;
-    // Straight into the search box with a mouse; on a phone, wait for a tap so the keyboard doesn't cover the names.
-    if (window.matchMedia?.('(pointer: fine)').matches) search.focus();
+    // Straight into the search box, so a click on the face and typing the name is enough (Enter picks).
+    // On phones and tablets that opens the keyboard, so the menu moves to the top of the screen and
+    // its name list shrinks to fit above the keyboard.
+    if (touch) {
+      menu.classList.add('fm-touch');
+      fit();
+      window.visualViewport?.addEventListener('resize', fit);
+      window.visualViewport?.addEventListener('scroll', fit);
+      search.addEventListener('input', fit); // "+ Add" can appear under the box
+    }
+    search.focus({ preventScroll: true });
     setTimeout(() => document.addEventListener('pointerdown', outside, true));
   });
 }

@@ -7,7 +7,7 @@
 // One memory per database binding (the family's and the demo's are different objects).
 const memories = new WeakMap();
 const memoryOf = (env) => {
-  const db = env?.DB || memories;
+  const db = env?.DB?.[Symbol.for('family-photos.real')] || env?.DB || memories; // under src/db-timing.js
   if (!memories.has(db)) memories.set(db, new Map());
   return memories.get(db);
 };

@@ -1,5 +1,7 @@
 // A hand-picked list of photos to share with one link (src/share.js, kind 'list').
-// Photos are added from the photo viewer ("＋ Add to list") or the Review page's picked photos.
+// Each phone or computer has its own share list. Photos are added from the photo viewer ("＋ Share list"),
+// photos picked on the Timeline and albums (pick-photos.js), or the Review page's picked photos.
+// Making a link copies the list into the link, so you can then start a new list for someone else.
 // The list lives on this device until a link is made; a button at the bottom of the page opens it.
 import { $, api, myName, thumb } from './common.js';
 import { EXPIRY_CHOICES, linkRow } from './share.js';
@@ -37,25 +39,28 @@ export function onListChange(fn) { listeners.add(fn); }
 function changed() { drawButton(); listeners.forEach((fn) => fn(read())); }
 if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === KEY) changed(); });
 
-// ---- The button at the bottom of the page ----
+// ---- The "📋 Share list (3)" button, at the top next to Upload, shown only while the list has photos ----
 function drawButton() {
   let b = $('list-pill');
   const n = read().length;
   if (!b) {
     if (!n) return;
-    b = Object.assign(document.createElement('button'), { type: 'button', id: 'list-pill', className: 'list-pill' });
+    const nav = document.querySelector('header.top nav');
+    b = Object.assign(document.createElement('button'), { type: 'button', id: 'list-pill', className: nav ? 'list-pill-top small' : 'list-pill' });
+    b.title = 'Photos you collected on this device to share together';
     b.addEventListener('click', openList);
-    document.body.append(b);
+    if (nav) nav.prepend(b); else document.body.append(b);
   }
   b.hidden = !n;
-  b.textContent = `📋 Your list (${n}) · Share`;
+  b.textContent = `📋 Share list (${n})`;
+  b.setAttribute('aria-label', `Share list, ${n} photo${n === 1 ? '' : 's'}`);
 }
 
 // ---- The list sheet ----
 const HTML = `
   <div class="sheet-form">
-    <div class="sheet-head"><strong>Your photo list</strong><button type="button" class="link" id="pl-close">Done</button></div>
-    <p class="muted small-text">Share all of these with one link. Anyone you send it to can see just these photos, without the password. To add more, open a photo and tap ＋ Add to list.</p>
+    <div class="sheet-head"><strong>Your share list</strong><button type="button" class="link" id="pl-close">Done</button></div>
+    <p class="muted small-text">This list is just for this phone or computer. Share all of these with one link: anyone you send it to can see just these photos, without the password. To add more, tick photos on the Timeline (☐ Select) and tap ＋ Share list, or open a photo and tap ＋ Share list.</p>
     <div id="pl-grid" class="pl-grid"></div>
     <p id="pl-empty" class="muted" hidden>The list is empty.</p>
     <div id="pl-make" class="sheet-form">
@@ -65,6 +70,10 @@ const HTML = `
     </div>
     <div id="pl-links" class="share-links"></div>
     <p id="pl-status" class="small-text" role="status"></p>
+    <div id="pl-next" class="sheet-form" hidden>
+      <p class="small-text">Sharing different photos with someone else? Start a new list. The link you just made keeps these photos.</p>
+      <button type="button" class="secondary" id="pl-new">Start a new list</button>
+    </div>
     <button type="button" class="link" id="pl-clear">Start a new list</button>
   </div>`;
 
@@ -77,13 +86,17 @@ function ensureSheet() {
   $('pl-days').append(...EXPIRY_CHOICES.map((c) => Object.assign(document.createElement('option'), { value: c.days, textContent: c.label })));
   $('pl-close').addEventListener('click', () => d.close());
   $('pl-go').addEventListener('click', makeLink);
-  $('pl-clear').addEventListener('click', () => {
+  const startNew = () => {
     clearList();
+    $('pl-next').hidden = true;
+    $('pl-clear').hidden = false;
     $('pl-title').value = '';
     $('pl-links').replaceChildren();
     $('pl-status').textContent = '';
     drawList();
-  });
+  };
+  $('pl-clear').addEventListener('click', startNew);
+  $('pl-new').addEventListener('click', startNew);
   onListChange(() => { if (d.open) drawList(); });
   return d;
 }
@@ -122,6 +135,8 @@ async function makeLink() {
     $('pl-links').prepend(linkRow(share, { onStop: () => { $('pl-status').textContent = 'Stopped. That link doesn’t work any more.'; } }));
     try { await navigator.clipboard.writeText(share.url); $('pl-status').textContent = 'Link made and copied. Paste it into a text or email. Changing the list now won’t change this link.'; }
     catch { $('pl-status').textContent = 'Link made. Copy it and paste it into a text or email.'; }
+    $('pl-next').hidden = false;
+    $('pl-clear').hidden = true;
   } catch (err) {
     $('pl-status').textContent = err.message;
   } finally {

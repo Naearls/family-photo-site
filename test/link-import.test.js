@@ -6,7 +6,7 @@ import { memoryD1 } from './d1.js';
 import { parseAlbumLink, streamHost, readBplist, ckDate, ckPlace, ckResource } from '../src/icloud.js';
 import { lookLink, fetchLinkItem } from '../src/link-import.js';
 import { findLinks, fetchLink } from '../src/links.js';
-import { queueLink, runLinkQueue, listJobs, stopJob, anyQueued, localIn } from '../src/link-queue.js';
+import { queueLink, runLinkQueue, listJobs, stopJob, pauseJob, resumeJob, retryJob, cancelJob, anyQueued, localIn } from '../src/link-queue.js';
 
 const withExif = new Uint8Array(readFileSync(new URL('./fixtures/with-exif.jpg', import.meta.url)));
 const noExif = new Uint8Array(readFileSync(new URL('./fixtures/no-exif.jpg', import.meta.url)));
@@ -82,7 +82,7 @@ function fakeICloud(records, files, calls = []) {
 function siteEnv() {
   const DB = memoryD1();
   const objects = new Map();
-  const env = { DB, PHOTOS: { put: async (k, v) => { objects.set(k, v); } } };
+  const env = { DB, PHOTOS: { put: async (k, v) => { objects.set(k, v); }, delete: async (keys) => { for (const k of [].concat(keys)) objects.delete(k); } } };
   const store = {
     putObject: async (key, bytes) => { objects.set(key, bytes); },
     listPeople: async () => [],
@@ -181,7 +181,7 @@ describe('iCloud album links', () => {
     expect((await lookLink(env, 'https://photos.icloud.com/shared/album/0757B_abcDEF123_xyz', down)).error).toContain('couldn’t be opened');
     expect((await lookLink(env, 'https://share.icloud.com/photos/0abcDEF')).error).toContain('not a shared album');
     expect((await lookLink(env, 'https://example.com/x.jpg')).error).toContain('isn’t one the site can read');
-    expect((await lookLink(env, 'https://drive.google.com/drive/folders/1Zz')).error).toContain('folder');
+    expect((await lookLink(env, 'https://drive.google.com/drive/folders/1ZzAbCdEfGhIj', down)).error).toContain('Anyone with the link');
   });
 
   it('reads old-style albums, following Apple’s move to another server', async () => {
@@ -337,5 +337,176 @@ describe('queued links (brought in by the server, no page needed)', () => {
     expect(plan(`SELECT n FROM link_job_items WHERE job_id = ? AND status = 'waiting' ORDER BY n LIMIT 1`, 1).join()).toMatch(/link_job_items_todo|PRIMARY/);
     expect(plan(`SELECT id, meta FROM link_jobs INDEXED BY link_jobs_open WHERE status IN ('waiting', 'running') ORDER BY created_at LIMIT 5`, 0).join()).toContain('link_jobs_open');
     expect(plan(`SELECT n FROM link_job_items WHERE job_id = ? AND status = 'waiting' ORDER BY n LIMIT 1`, 1).some((d) => /^SCAN/.test(d))).toBe(false);
+    expect(plan(`SELECT id FROM link_jobs INDEXED BY link_jobs_line WHERE status IN ('waiting', 'running') ORDER BY line LIMIT 5`, 0).join()).toContain('link_jobs_line');
+    expect(plan(`SELECT id FROM link_jobs INDEXED BY link_jobs_paused WHERE status = 'paused' ORDER BY line LIMIT 5`, 0).join()).toContain('link_jobs_paused');
+  });
+});
+
+describe('links come in one at a time, and can be paused, resumed or cancelled', () => {
+  const noPause = async () => {};
+  // Several albums, each with its own photos (different bytes, so none counts as the same photo).
+  const albums = (...sizes) => {
+    const records = {}, files = {};
+    let k = 0;
+    sizes.forEach((n, a) => {
+      records[a] = [];
+      for (let i = 0; i < n; i++, k++) {
+        records[a].push(master(`M${k}`, { file: `IMG_${k}.JPG` }), asset(`A${k}`, `M${k}`));
+        files[`https://cvws.icloud-content.com/B/M${k}/`] = Uint8Array.from([...noExif.slice(0, -2), k % 250, Math.floor(k / 250), 0xff, 0xd9]);
+      }
+    });
+    return { urls: sizes.map((_, a) => `https://photos.icloud.com/shared/album/0757B_album${a}_xyz`), records, files };
+  };
+  async function queueAll(env, set, metaFor = (a) => ({ ...meta, batchId: `batch-${a}` })) {
+    const jobs = [];
+    for (let a = 0; a < set.urls.length; a++) {
+      const fake = fakeICloud(set.records[a], set.files);
+      jobs.push((await queueLink(env, set.urls[a], metaFor(a), { fetchImpl: fake, now: new Date(Date.now() - 10000 + a * 1000) })).job);
+    }
+    return jobs;
+  }
+  const fetchAll = (set) => fakeICloud(Object.values(set.records).flat(), set.files);
+  const items = (env, id) => env.DB.raw.prepare('SELECT COUNT(*) n FROM link_job_items WHERE job_id = ?').get(id).n;
+
+  it('does not start the next link while the one ahead still has items waiting', async () => {
+    const { env, store } = siteEnv();
+    const set = albums(4, 2);
+    const [first, second] = await queueAll(env, set);
+    await runLinkQueue(env, store, { maxItems: 3, fetchImpl: fetchAll(set), pause: noPause });
+    expect(items(env, second.id)).toBe(2);
+    const jobs = await listJobs(env.DB);
+    expect(jobs.map((j) => [j.id, j.place, j.status, j.added])).toEqual([[first.id, 1, 'running', 3], [second.id, 2, 'waiting', 0]]);
+  });
+
+  it('moves on past items that stopped part way, says why, and tries them again first (or now, with Retry)', async () => {
+    const { env, store } = siteEnv();
+    const set = albums(3, 2);
+    const [first, second] = await queueAll(env, set);
+    const fake = fetchAll(set);
+    await runLinkQueue(env, store, { maxItems: 1, fetchImpl: fake, pause: noPause });
+    // Its last 2 items were claimed 3 minutes ago by a runner that stopped part way (a big video).
+    const ago = (ms) => new Date(Date.now() - ms).toISOString().replace(/\.\d+Z$/, 'Z');
+    env.DB.raw.prepare(`UPDATE link_job_items SET status = 'working', tries = 3, claimed_at = ? WHERE job_id = ?`).run(ago(180000), first.id);
+    await runLinkQueue(env, store, { maxItems: 1, fetchImpl: fake, pause: noPause });
+    expect(items(env, second.id)).toBe(1); // the next link started
+    let jobs = await listJobs(env.DB);
+    expect(jobs[0]).toMatchObject({ id: first.id, added: 1, held: { count: 2 } });
+    expect(Date.parse(jobs[0].held.retryAt) - Date.now()).toBeGreaterThan(6 * 60000);
+    expect(jobs[1]).toMatchObject({ id: second.id, status: 'running', added: 1 });
+    expect(jobs[1].held).toBeUndefined();
+    // Retry: they come in next, ahead of the next link, each with another chance.
+    await retryJob(env.DB, first.id);
+    await runLinkQueue(env, store, { maxItems: 2, fetchImpl: fake, pause: noPause });
+    jobs = await listJobs(env.DB);
+    expect(jobs.find((j) => j.id === first.id)).toMatchObject({ added: 3, left: 0 });
+    expect(items(env, second.id)).toBe(1);
+  });
+
+  it('says how many photos from each finished link are still waiting in Review', async () => {
+    const { env, store } = siteEnv();
+    const set = albums(3, 2);
+    const [a, b] = await queueAll(env, set);
+    await runLinkQueue(env, store, { fetchImpl: fetchAll(set), pause: noPause });
+    let jobs = await listJobs(env.DB);
+    expect(jobs.map((j) => [j.id, j.toReview])).toEqual([[b.id, 2], [a.id, 3]]);
+    env.DB.raw.prepare("UPDATE photos SET faces_processed = 1 WHERE batch_id = 'batch-1'").run(); // all of b approved
+    env.DB.raw.prepare("UPDATE photos SET faces_processed = 1 WHERE id = (SELECT id FROM photos WHERE batch_id = 'batch-0' LIMIT 1)").run();
+    jobs = await listJobs(env.DB);
+    expect(jobs.map((j) => [j.id, j.toReview])).toEqual([[b.id, 0], [a.id, 2]]);
+    const plan = env.DB.raw.prepare(`EXPLAIN QUERY PLAN SELECT batch_id, COUNT(*) FROM photos INDEXED BY photos_batch_pending
+      WHERE faces_processed = 0 AND batch_id IN ('x', 'y') GROUP BY batch_id`).all().map((r) => r.detail).join();
+    expect(plan).toContain('photos_batch_pending');
+  });
+
+  it('does not show items that only just left as held', async () => {
+    const { env } = siteEnv();
+    const [first] = await queueAll(env, albums(2));
+    env.DB.raw.prepare(`UPDATE link_job_items SET status = 'working', tries = 1, claimed_at = ? WHERE job_id = ?`)
+      .run(new Date().toISOString().replace(/\.\d+Z$/, 'Z'), first.id);
+    expect((await listJobs(env.DB))[0].held).toBeUndefined();
+  });
+
+  it('pauses a link so the next one comes in, then resumes it just behind the one coming in', async () => {
+    const { env, store } = siteEnv();
+    const set = albums(4, 2, 2);
+    const [a, b, c] = await queueAll(env, set);
+    const fake = fetchAll(set);
+    await runLinkQueue(env, store, { maxItems: 1, fetchImpl: fake, pause: noPause });
+    expect(await pauseJob(env.DB, a.id)).toMatchObject({ status: 'paused', added: 1, left: 3 });
+    expect(items(env, a.id)).toBe(3); // kept for later
+    // Paused links stay listed (after the ones in line), and the next link moves to the front.
+    let jobs = await listJobs(env.DB);
+    expect(jobs.map((j) => [j.id, j.status, j.place])).toEqual([[b.id, 'waiting', 1], [c.id, 'waiting', 2], [a.id, 'paused', undefined]]);
+    await runLinkQueue(env, store, { maxItems: 1, fetchImpl: fake, pause: noPause }); // b is now coming in
+    expect(await resumeJob(env.DB, a.id)).toMatchObject({ status: 'waiting' });
+    jobs = await listJobs(env.DB);
+    expect(jobs.map((j) => j.id)).toEqual([b.id, a.id, c.id]);
+    expect(await runLinkQueue(env, store, { fetchImpl: fake, pause: noPause })).toMatchObject({ more: false });
+    jobs = await listJobs(env.DB);
+    for (const j of jobs) expect(j).toMatchObject({ status: 'done', left: 0 });
+    expect(jobs.find((j) => j.id === a.id).added).toBe(4);
+  });
+
+  it('keeps a paused link listed after two days, and pasting it again gives back the paused one', async () => {
+    const { env } = siteEnv();
+    const set = albums(2);
+    const [a] = await queueAll(env, set);
+    await pauseJob(env.DB, a.id);
+    const later = new Date(Date.now() + 5 * 86400000);
+    expect((await listJobs(env.DB, { now: later })).map((j) => j.id)).toEqual([a.id]);
+    expect(await queueLink(env, a.url, meta, { fetchImpl: fetchAll(set) })).toMatchObject({ already: true, job: { id: a.id, status: 'paused' } });
+  });
+
+  it('cancels a link, keeping what came in unless asked to remove it', async () => {
+    const { env, store } = siteEnv();
+    const set = albums(4, 2);
+    const [a, b] = await queueAll(env, set);
+    await runLinkQueue(env, store, { maxItems: 2, fetchImpl: fetchAll(set), pause: noPause });
+    const r = await cancelJob(env.DB, a.id);
+    expect(r).toMatchObject({ removed: 0, job: { status: 'stopped', added: 2, left: 2, removed: false } });
+    expect(items(env, a.id)).toBe(0);
+    expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM photos').get().n).toBe(2);
+    // The next link starts.
+    expect((await listJobs(env.DB))[0]).toMatchObject({ id: b.id, place: 1 });
+    // Older pages' Stop does the same.
+    expect(await stopJob(env.DB, b.id)).toMatchObject({ status: 'stopped' });
+  });
+
+  it('cancel and delete: only what the link brought in is deleted for good, named or not', async () => {
+    const { env, store, objects } = siteEnv();
+    const set = albums(3, 1);
+    // Both links came in the same email, with a photo attached to it: they share its batch.
+    const [a] = await queueAll(env, set, () => ({ ...meta, batchId: 'email-batch' }));
+    env.DB.raw.prepare(`INSERT INTO photos (id, r2_key, content_type, taken_at, taken_at_source, batch_id) VALUES ('attached', 'k', 'image/jpeg', '2020-01-01T00:00:00', 'exif', 'email-batch')`).run();
+    await runLinkQueue(env, store, { maxItems: 2, fetchImpl: fetchAll(set), pause: noPause });
+    expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM photos').get().n).toBe(3);
+    const fromA = env.DB.raw.prepare('SELECT photo_id FROM link_job_photos WHERE job_id = ?').all(a.id).map((x) => x.photo_id);
+    expect(fromA).toHaveLength(2);
+    env.DB.raw.prepare(`UPDATE photos SET caption = 'Named already' WHERE id = ?`).run(fromA[0]);
+    const r = await cancelJob(env.DB, a.id, { remove: true, bucket: env.PHOTOS });
+    expect(r).toMatchObject({ removed: 2, job: { status: 'stopped', removed: true } });
+    const left = env.DB.raw.prepare('SELECT id FROM photos ORDER BY id').all().map((x) => x.id);
+    expect(left).toEqual(['attached']);
+    expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM trash').get().n).toBe(0); // not in the Trash: gone
+    expect(objects.size).toBe(0);
+    // Pasting the link again would bring them back.
+    expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM link_imports').get().n).toBe(0);
+  });
+
+  it('an item on its way when the link was cancelled with delete is deleted too', async () => {
+    const { env, store } = siteEnv();
+    const set = albums(2);
+    const [a] = await queueAll(env, set);
+    const fake = fetchAll(set);
+    let cancelled = false;
+    // Cancel while the first photo is being downloaded.
+    const slow = async (u, init) => {
+      if (!cancelled && u.includes('icloud-content')) { cancelled = true; await cancelJob(env.DB, a.id, { remove: true, bucket: env.PHOTOS, now: new Date(Date.now() + 1000) }); }
+      return fake(u, init);
+    };
+    await runLinkQueue(env, store, { maxItems: 1, fetchImpl: slow, pause: noPause });
+    expect(cancelled).toBe(true);
+    expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM photos').get().n).toBe(0);
+    expect(env.DB.raw.prepare('SELECT COUNT(*) n FROM trash').get().n).toBe(0);
   });
 });

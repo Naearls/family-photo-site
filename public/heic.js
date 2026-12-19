@@ -1,6 +1,7 @@
 // iPhone photos often come as HEIC, which only Safari can show. These helpers turn one into a JPEG
 // in this browser (Safari natively, others with the bundled libheif converter) and give it to the
 // site, which then shows the JPEG to everyone and keeps the HEIC file as the original.
+import { whenCalm } from './calm.js';
 
 // Big enough for a full-screen view on any screen, and under the largest canvas iPhones allow.
 const MAX_SIDE = 4096;
@@ -30,6 +31,7 @@ async function decode(blob) {
 
 /** A JPEG Blob of a HEIC Blob, upright and at most MAX_SIDE pixels on its longer side. */
 export async function heicToJpeg(blob) {
+  await whenCalm(); // making the copy holds the page up for a moment: wait until the person isn't busy (calm.js)
   const bmp = await decode(blob);
   try {
     const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));

@@ -1,7 +1,7 @@
 // Map page: every photo that has a location, as small photo pins that bunch together when zoomed out.
 // The site sends only pins (where, and the small picture); a tapped pin fetches the photos it opens.
 // Map pictures come from OpenStreetMap; no account or key is needed.
-import { $, api, noPicture, localToday, setupPage, thumb } from './common.js';
+import { $, api, noPicture, localToday, setupPage, tileSrc } from './common.js';
 import { showPhotos } from './viewer.js';
 
 /* global L */
@@ -10,7 +10,7 @@ let map, cluster, pins = [], token = 0, timer = null;
 const CHUNK = 40;
 
 function pin(p) {
-  const html = noPicture(p) ? '<span class="pin-video">▶</span>' : `<img src="${thumb(p)}" alt="" loading="lazy">`;
+  const html = noPicture(p) ? '<span class="pin-video">▶</span>' : `<img src="${tileSrc(p)}" alt="" loading="lazy">`;
   return L.divIcon({ className: 'photo-pin', html, iconSize: [46, 46], iconAnchor: [23, 23] });
 }
 
@@ -27,7 +27,7 @@ async function init() {
     showCoverageOnHover: false, maxClusterRadius: 60, spiderfyOnMaxZoom: true,
     iconCreateFunction: (c) => {
       const first = c.getAllChildMarkers()[0].options.photo;
-      const img = noPicture(first) ? '' : `<img src="${thumb(first)}" alt="" loading="lazy">`;
+      const img = noPicture(first) ? '' : `<img src="${tileSrc(first)}" alt="" loading="lazy">`;
       return L.divIcon({ className: 'photo-pin many', html: `${img}<span class="pin-count">${c.getChildCount()}</span>`, iconSize: [56, 56], iconAnchor: [28, 28] });
     },
   });

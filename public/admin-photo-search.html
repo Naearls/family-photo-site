@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Photo scanning priorities · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
+    <h1>Photo scanning priorities</h1>
+    <nav><a href="/admin">‹ Admin</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <section class="panel" id="look-for">
+    <p>The site looks at every photo and video and already recognizes hundreds of everyday things on its own: animals, food, places like the beach or a playground, toys, kids’ drawings, and words on signs or shirts. That’s why searching “cake” finds birthday photos nobody tagged.</p>
+    <p>Here you can pick out the specific things your family cares about most, like the lake house, fishing, dance recitals or Grandpa’s red tractor, so the site focuses on finding those.</p>
+    <h2>How to add one</h2>
+    <ol>
+      <li>Type the word (and, if you like, a few words describing it) and press <strong>Preview</strong>.</li>
+      <li>The site shows the photos it thinks match. Tick the ones that really do.</li>
+      <li>Press <strong>Save</strong>. The ticked photos get it as a tag (for example #fishing), and it becomes one of your priorities.</li>
+    </ol>
+    <p><strong>It keeps getting better on its own.</strong> Every photo tagged with that word, whether ticked here or tagged later by anyone in Review or on the photo screen, becomes an example of what it looks like. The site re-learns from them every hour, so new photos are spotted more reliably and Review suggests the tag on ones that look like it. Nobody has to come back to this page.</p>
+    <p class="muted small-text">This runs on your own computer, so your photos are never sent anywhere else. The first time, it downloads a word list (about 35 MB). <span id="scan-status"></span></p>
+    <form id="look-add" class="look-add">
+      <label>Look for <input id="look-label" maxlength="40" placeholder="fishing" required autocomplete="off"></label>
+      <label>Describe it <span class="muted">(optional)</span> <input id="look-phrase" maxlength="200" placeholder="people fishing from a dock" autocomplete="off"></label>
+      <p class="row"><button type="submit" id="look-preview">Preview</button> <span id="look-status" class="muted" role="status"></span></p>
+    </form>
+    <div id="look-found" class="look-found" hidden>
+      <p class="row"><button type="button" id="look-save">Save</button> <button type="button" id="look-more" class="secondary" hidden>Find more like the ticked ones</button> <button type="button" id="look-all" class="link">Tick all</button> <button type="button" id="look-cancel" class="link">Cancel</button></p>
+      <div id="look-grid" class="grid"></div>
+    </div>
+    <h3 id="look-list-head" hidden>Your priorities</h3>
+    <ul id="look-list" class="look-list"></ul>
+  </section>
+
+  <script src="/admin-photo-scan.js" type="module"></script>
+  <script src="/admin-look-for.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+  <script src="/phone-app.js" type="module"></script>
+</body>
+</html>

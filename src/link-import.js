@@ -1,6 +1,6 @@
-// "Add from a link" on the Upload page: paste an iCloud shared album link (or a Google Drive,
-// Dropbox or iCloud Mail Drop file link) and its photos come straight onto the site, without
-// saving them to the phone first. Anyone signed in can use it, like the Upload button.
+// "Add from a link" on the Upload page: paste an iCloud shared album link, a Google Photos album,
+// a Google Drive, OneDrive or WeTransfer link (src/link-services/), or a Dropbox or iCloud Mail Drop
+// file link, and its photos come straight onto the site, without saving them to the phone first. Anyone signed in can use it, like the Upload button.
 //
 // The page asks /api/upload/link/look what's behind the link, then asks /api/upload/link/fetch for
 // one item at a time. One item per request keeps each request small and quick, and lets the page show
@@ -12,15 +12,18 @@ import { parseAlbumLink, isOtherICloudLink, listAlbum, openItem, AlbumError } fr
 import { classify, fetchLink } from './links.js';
 import { saveMedia, mediaType, originalKey, naive } from './ingest.js';
 import { dateFromStored } from './redate.js';
+import { findService, LinkError } from './link-services/index.js';
 
 const IN_MEMORY_BYTES = 90 * 1024 * 1024; // bigger files go straight into storage without being held in memory
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
 
 const NOT_ALBUM = 'That’s an iCloud link to a few photos, not a shared album. Ask whoever sent it to put the photos in a Shared Album and send that link instead (in Photos: Albums, then Shared Albums, then the album, then Invite by link).';
-const UNKNOWN = 'That link isn’t one the site can read. It understands iCloud Shared Album links, and Google Drive, Dropbox and iCloud Mail Drop links to a single photo or video.';
+const UNKNOWN = 'That link isn’t one the site can read. It understands iCloud Shared Albums, Google Photos shared albums, Google Drive, Dropbox and OneDrive folders and files, WeTransfer, and iCloud Mail Drop.';
 
 /** What's behind a link: { kind, title, total, already, items } or { error }. */
 export async function lookLink(env, url, fetchImpl = fetch) {
+  const found = findService(url);
+  if (found) return lookService(env, found, fetchImpl);
   const album = parseAlbumLink(url);
   if (album) {
     try {
@@ -36,6 +39,7 @@ export async function lookLink(env, url, fetchImpl = fetch) {
   if (isOtherICloudLink(url) && !classify(url)) return { error: NOT_ALBUM };
   const link = classify(url);
   if (!link) return { error: UNKNOWN };
+  if (link.album) return { error: UNKNOWN };
   if (link.folder) return { error: `That’s a shared ${link.provider} folder, which the site can’t open yet. Send links to the photos themselves, or save them and use “Choose files”.` };
   const have = await imported(env.DB, [`link:${link.key}`]);
   const items = have.size ? [] : [{ id: 'file', source: link.key, video: false, size: 0, name: '' }];
@@ -47,15 +51,25 @@ export async function lookLink(env, url, fetchImpl = fetch) {
  * Answers { id, taken_at, needsDate } for a new photo, { duplicate, id } for one already here, or { error }.
  */
 export async function fetchLinkItem(env, store, { url, item = {} }, meta, { fetchImpl = fetch, now = new Date() } = {}) {
-  const album = parseAlbumLink(url);
-  const link = album ? null : classify(url);
-  if (!album && (!link || link.folder)) return { error: UNKNOWN };
-  const source = album ? `icloud:${String(item.source || '').slice(0, 120)}` : `link:${link.key}`;
+  const service = findService(url);
+  const album = service ? null : parseAlbumLink(url);
+  const link = album || service ? null : classify(url);
+  if (!album && !service && (!link || link.folder || link.album)) return { error: UNKNOWN };
+  const source = service ? `${service.service.id}:${String(item.source || '').slice(0, 200)}`
+    : album ? `icloud:${String(item.source || '').slice(0, 120)}` : `link:${link.key}`;
   const prior = await env.DB.prepare('SELECT photo_id FROM link_imports WHERE source = ?').bind(source).first();
   if (prior) return { duplicate: true, id: prior.photo_id };
 
   let got;
-  if (album) {
+  if (service) {
+    try {
+      got = await service.service.open(service.link, item, { fetchImpl, env });
+    } catch (err) {
+      if (err instanceof LinkError) return { error: err.message };
+      throw err;
+    }
+    if (!got.date && LOCAL_DATE.test(item.localDate || '')) got.date = item.localDate;
+  } else if (album) {
     try {
       got = await openItem(album, item, fetchImpl);
     } catch (err) {
@@ -69,7 +83,10 @@ export async function fetchLinkItem(env, store, { url, item = {} }, meta, { fetc
     if (r.error) return { error: `That ${link.provider} link ${r.error}` };
     got = { bytes: r.bytes, contentType: r.contentType, filename: r.filename, size: r.bytes.byteLength };
   }
+  return saveGot(env, store, got, { item, meta, now, source, from: service?.service.name || (album ? 'iCloud' : link.provider) });
+}
 
+async function saveGot(env, store, got, { item, meta, now, source, from }) {
   const type = mediaType(got.contentType, got.filename);
   if (!type) {
     got.res?.body?.cancel?.();
@@ -82,7 +99,7 @@ export async function fetchLinkItem(env, store, { url, item = {} }, meta, { fetc
   let id, duplicate = false, row;
   if (got.bytes || length <= IN_MEMORY_BYTES) {
     const bytes = got.bytes || new Uint8Array(await got.res.arrayBuffer());
-    if (!bytes.byteLength) return { error: 'iCloud sent an empty file. Please try again.' };
+    if (!bytes.byteLength) return { error: `${from} sent an empty file. Please try again.` };
     const r = await saveMedia(store, { bytes, contentType: type, filename: got.filename, caption, tags: meta.tags,
       personIds: meta.personIds, sender: meta.sender, batchId: meta.batchId, now,
       knownDate, knownLat: got.lat ?? null, knownLon: got.lon ?? null });
@@ -114,6 +131,25 @@ async function saveLarge(env, store, got, { type, length, knownDate, caption, me
     caption, sender: meta.sender, hash: null, batch_id: meta.batchId };
   await store.insertPhoto(row, meta.tags, meta.personIds);
   return row;
+}
+
+/** A link to one of the services in src/link-services/: list it and leave out what's already here. */
+async function lookService(env, { service, link }, fetchImpl) {
+  let listed;
+  try {
+    listed = await service.list(link, { fetchImpl, env });
+  } catch (err) {
+    if (err instanceof LinkError) return { error: err.message };
+    throw err;
+  }
+  const { title, items, utcDates } = listed;
+  if (!items.length) return { error: `There are no photos or videos behind that ${service.name} link.` };
+  const key = (i) => `${service.id}:${String(i.source).slice(0, 200)}`;
+  const have = await imported(env.DB, items.map(key));
+  const fresh = items.filter((i) => !have.has(key(i)));
+  const kind = items.length === 1 && !title ? 'file' : 'album';
+  return { kind, title: kind === 'file' ? service.name : title || `${service.name} link`, total: items.length,
+    already: items.length - fresh.length, items: fresh, utcDates: !!utcDates };
 }
 
 async function imported(db, keys) {

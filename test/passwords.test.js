@@ -31,34 +31,43 @@ describe('passwords', () => {
     expect(await login('family-old')).toBe('family');
   });
 
-  it('changes the family password, signing out only family logins', async () => {
+  it('won’t change or remove the main family or admin password from the site', async () => {
     const admin = await cookieFor('admin');
-    const family = await cookieFor('family');
-    expect((await call(admin, 'PUT', '/api/admin/passwords', { role: 'family', password: 'blue-pancake' })).status).toBe(200);
-    expect(await login('family-old')).toBeNull();
-    expect(await login('blue-pancake')).toBe('family');
-    expect((await call(family, 'GET', '/api/photos')).status).toBe(401);
-    expect((await call(admin, 'GET', '/api/admin/passwords')).body.sources.family).toBe('site');
-    expect((await call(await cookieFor('family'), 'GET', '/api/photos')).status).toBe(200);
+    for (const role of ['family', 'admin']) {
+      const put = await call(admin, 'PUT', '/api/admin/passwords', { role, password: 'blue-pancake' });
+      expect(put.status).toBe(403);
+      expect(put.body.error).toMatch(/Cloudflare/);
+      expect((await call(admin, 'DELETE', '/api/admin/passwords', { role })).status).toBe(400);
+    }
+    expect(await login('blue-pancake')).toBeNull();
+    expect(await login('family-old')).toBe('family');
+    expect(await login('admin-old')).toBe('admin');
   });
 
-  it('refuses short passwords and one that is already another role’s', async () => {
+  it('keeps a main password saved on the site by an older version until Cloudflare’s is set again', async () => {
+    const { hashPassword } = await import('../src/passwords.js');
+    const { saveSetting } = await import('../src/settings.js');
+    const fp = async (v) => {
+      const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`fp-password:${v}`));
+      return btoa(String.fromCharCode(...new Uint8Array(d))).slice(0, 16);
+    };
+    await saveSetting(db, 'admin_password', `${await hashPassword('saved-earlier')}:${await fp('admin-old')}`);
+    expect(await login('admin-old')).toBeNull();
+    expect(await login('saved-earlier')).toBe('admin');
+    expect((await call(await cookieFor('admin'), 'GET', '/api/admin/passwords')).body.sources.admin).toBe('site');
+    env.ADMIN_PASSWORD = 'reset-in-cloudflare';
+    expect(await login('saved-earlier')).toBeNull();
+    expect(await login('reset-in-cloudflare')).toBe('admin');
+  });
+
+  it('refuses a short demo password and one that is already a main password', async () => {
     const admin = await cookieFor('admin');
-    expect((await call(admin, 'PUT', '/api/admin/passwords', { role: 'family', password: 'abc' })).status).toBe(400);
-    expect((await call(admin, 'PUT', '/api/admin/passwords', { role: 'family', password: 'admin-old' })).body.error).toMatch(/admin password/);
+    expect((await call(admin, 'PUT', '/api/admin/passwords', { role: 'demo', password: 'abc' })).status).toBe(400);
+    expect((await call(admin, 'PUT', '/api/admin/passwords', { role: 'demo', password: 'admin-old' })).body.error).toMatch(/admin password/);
   });
 
   it('is admin only', async () => {
-    expect((await call(await cookieFor('family'), 'PUT', '/api/admin/passwords', { role: 'family', password: 'mine-now' })).status).toBe(403);
-  });
-
-  it('lets a new ADMIN_PASSWORD set in Cloudflare win, for a forgotten password', async () => {
-    await call(await cookieFor('admin'), 'PUT', '/api/admin/passwords', { role: 'admin', password: 'forgotten-one' });
-    expect(await login('admin-old')).toBeNull();
-    expect(await login('forgotten-one')).toBe('admin');
-    env.ADMIN_PASSWORD = 'reset-in-cloudflare';
-    expect(await login('forgotten-one')).toBeNull();
-    expect(await login('reset-in-cloudflare')).toBe('admin');
+    expect((await call(await cookieFor('family'), 'PUT', '/api/admin/passwords', { role: 'demo', password: 'mine-now' })).status).toBe(403);
   });
 
   it('turns the demo password on and off', async () => {

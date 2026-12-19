@@ -1,8 +1,12 @@
 // Finds share links in an email (Google Drive, Dropbox, iCloud Mail Drop) and downloads them.
+// Whole albums and folders (iCloud shared albums, Dropbox and Drive folders, Google Photos albums,
+// OneDrive and WeTransfer links) go into the link queue instead.
 import { parseAlbumLink } from './icloud.js';
+import { findService } from './link-services/index.js';
 // Gmail turns attachments over 25 MB into Google Drive links; iPhone Mail does the same with Mail Drop.
 
 const MAX_LINKS = 40;
+const DROPBOX_HOSTS = new Set(['www.dropbox.com', 'dropbox.com', 'm.dropbox.com', 'dl.dropbox.com', 'dl.dropboxusercontent.com']);
 const MAX_BYTES = 90 * 1024 * 1024; // the Worker holds a file in memory; bigger ones go through the Upload button
 
 /** Returns [{ provider, url, download }] for every share link we know how to fetch, plus folders we can't. */
@@ -20,6 +24,10 @@ export function findLinks(text = '', html = '') {
   return out;
 }
 
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
 function decodeEntities(s) {
   return s.replace(/&amp;/g, '&').replace(/&#x3d;|&#61;/gi, '=').replace(/&quot;/g, '"');
 }
@@ -35,7 +43,7 @@ export function classify(raw) {
 
   if (host === 'drive.google.com' || host === 'docs.google.com' || host === 'drive.usercontent.google.com') {
     if (/\/drive\/(u\/\d+\/)?folders\//.test(u.pathname)) {
-      return { provider: 'Google Drive', key: u.pathname, url: raw, folder: true };
+      return { provider: 'Google Drive folder', key: `svc:${u.pathname}`, url: raw, album: true };
     }
     const id = u.pathname.match(/\/file\/d\/([\w-]{10,})/)?.[1] || u.searchParams.get('id');
     if (!id) return null;
@@ -43,12 +51,22 @@ export function classify(raw) {
       download: `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t` };
   }
 
-  if (host === 'www.dropbox.com' || host === 'dropbox.com' || host === 'dl.dropboxusercontent.com') {
-    if (/^\/(scl\/fo|sh)\//.test(u.pathname)) return { provider: 'Dropbox', key: u.pathname, url: raw, folder: true };
-    if (!/^\/(s|scl\/fi)\//.test(u.pathname) && host !== 'dl.dropboxusercontent.com') return null;
+  // A shared Dropbox folder, Google Photos album, OneDrive or WeTransfer link: brought in through the
+  // link queue like an album (src/link-services/).
+  const service = findService(raw);
+  if (service) return { provider: service.service.name, key: `svc:${raw}`, url: raw, album: true };
+
+  if (DROPBOX_HOSTS.has(host)) {
+    // One file: www.dropbox.com/scl/fi/<id>/<name>?rlkey=…, older /s/<id>/<name>, or a direct dl. link.
+    const direct = host.startsWith('dl.');
+    if (!direct && !/^\/(s|scl\/fi)\//.test(u.pathname)) return null;
     const d = new URL(u);
+    if (!direct) d.hostname = 'www.dropbox.com';
+    d.searchParams.delete('raw');
+    d.searchParams.delete('st');
     d.searchParams.set('dl', '1');
-    return { provider: 'Dropbox', key: `db:${u.pathname}`, url: raw, download: d.toString() };
+    return { provider: 'Dropbox', key: `db:${u.pathname}`, url: raw, download: d.toString(),
+      filename: safeDecode(u.pathname.split('/').pop() || '') };
   }
 
   if (host === 'www.icloud.com' && u.pathname.startsWith('/attachment')) {

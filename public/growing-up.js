@@ -6,6 +6,7 @@
 // Only the people ticked "In Growing up" on Admin > People are offered (everyone, while nobody is).
 import { $, MONTHS, SHORT_MONTH, ageAt, api, asDate, noPicture, pad, tile } from './common.js';
 import { showPhotos } from './viewer.js';
+import { pickable } from './pick-photos.js';
 import { closeOnBackdrop } from './dialog-close.js';
 
 let people = [], person = null, photos = [], picks = {}, step = 'year', started = false;
@@ -240,7 +241,7 @@ function card(period, chosen, choices, lines, borrowed) {
   const { main, sub } = labels(period);
   const fig = document.createElement('figure');
   fig.className = 'grow-card';
-  if (chosen) fig.append(tile(chosen, { onClick: () => openChooser(period, choices, borrowed) }));
+  if (chosen) fig.append(pickable(tile(chosen, { onClick: () => openChooser(period, choices, borrowed) }), chosen));
   else fig.append(Object.assign(document.createElement('div'), { className: 'tile none', textContent: 'No photo' }));
   const cap = document.createElement('figcaption');
   cap.append(Object.assign(document.createElement('strong'), { textContent: main }));

@@ -127,6 +127,18 @@ function saveHeicSkip(skips, id) {
   try { localStorage.setItem(HEIC_SKIP, JSON.stringify(Object.fromEntries([...skips].slice(-200)))); } catch { /* private mode */ }
 }
 
+// One missing grid tile (tiles.js), in one tab of this browser at a time.
+const TILE_LOCK = 'photo-helper-tiles';
+let tiles = null;
+async function tileTurnOnce() {
+  if (!navigator.locks) return false;
+  return navigator.locks.request(TILE_LOCK, { ifAvailable: true }, async (lock) => {
+    if (!lock) return false;
+    tiles ||= await import('./tiles.js');
+    return tiles.tileTurn();
+  });
+}
+
 async function run(computer) {
   let tools = null, people = [], allTags = [], peopleAt = 0;
   const skipHeic = readHeicSkips(); // iPhone photos this browser couldn't convert
@@ -204,8 +216,10 @@ async function run(computer) {
       }
     }
     if (!left && !heicQueue.length) {
-      // Nothing new: computers look at older photos for search (one photo per turn, then new photos come first again).
-      catchingUp = computer && !scanOff && await scanTurn();
+      // Nothing new: computers make small grid copies of older photos (quick, so first), then look at older
+      // photos for search (one photo per turn, then new photos come first again).
+      catchingUp = computer && await tileTurnOnce();
+      if (!catchingUp) catchingUp = computer && !scanOff && await scanTurn();
       if (catchingUp) { await new Promise((r) => setTimeout(r, 50)); continue; }
       showBadge('');
       if (!flagged()) return;

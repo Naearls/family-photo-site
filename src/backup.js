@@ -360,7 +360,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 const backToAdmin = (url, message, cookie) => new Response(null, {
   status: 303,
   headers: {
-    Location: `/admin?backup=${encodeURIComponent(message)}#backup`,
+    Location: `/admin/backup?backup=${encodeURIComponent(message)}`,
     ...(cookie ? { 'Set-Cookie': cookie } : {}),
   },
 });

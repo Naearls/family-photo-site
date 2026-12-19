@@ -29,7 +29,7 @@ async function call(role, method, path, body) {
     method, headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   }), env, {});
-  return { status: res.status, text: await res.text() };
+  return { status: res.status, text: await res.text(), location: res.headers.get('Location') };
 }
 
 describe('family access', () => {
@@ -51,6 +51,17 @@ describe('family access', () => {
     expect((await call('family', 'GET', '/review?batch=x')).text).toBe('asset /review');
     expect((await call('family', 'GET', '/admin')).status).toBe(303);
     expect((await call('family', 'GET', '/trash')).status).toBe(303);
+    for (const page of ['senders', 'passwords', 'photo-search', 'backup', 'dropbox-links', 'updates']) {
+      expect((await call('family', 'GET', `/admin/${page}`)).status, page).toBe(303);
+      expect((await call('family', 'GET', `/admin-${page}.html`)).status, page).toBe(303);
+      expect((await call('admin', 'GET', `/admin/${page}`)).text, page).toBe(`asset /admin-${page}`);
+    }
+    // The two pages that became "Search by what's in photos".
+    for (const old of ['/admin/photo-scan', '/admin/look-for']) {
+      const res = await call('admin', 'GET', old);
+      expect(res.status, old).toBe(301);
+      expect(new URL(res.location).pathname).toBe('/admin/photo-search');
+    }
     expect((await call('family', 'GET', '/api/admin/senders')).status).toBe(403);
   });
 

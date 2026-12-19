@@ -16,6 +16,7 @@
 </head>
 <body class="admin">
   <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
     <h1>Getting started</h1>
     <nav><a href="/admin">Admin</a> <a href="/">Back to photos</a></nav>
   </header>
@@ -73,7 +74,7 @@
         <input id="turned-away-name" placeholder="Their name, e.g. Grandma" maxlength="60">
         <button type="button" id="allow-turned-away">Let them send photos</button>
       </p>
-      <p class="row"><a class="button" href="/admin#add-sender">Add family email addresses</a></p>
+      <p class="row"><a class="button" href="/admin/senders">Add family email addresses</a></p>
     </li>
 
     <li class="panel" id="step-people">
@@ -93,7 +94,7 @@
     <h2>Extras (optional)</h2>
     <ul class="setup-extras">
       <li id="extra-weekly"><span class="tick" aria-hidden="true"></span> <a href="/weekly">Sunday photo email</a>: a weekly email of new photos to anyone who wants it. Needs the domain set up for sending, which that page explains.</li>
-      <li id="extra-backup"><span class="tick" aria-hidden="true"></span> <a href="/admin#backup">Dropbox backup</a>: a second copy of every photo in your Dropbox.</li>
+      <li id="extra-backup"><span class="tick" aria-hidden="true"></span> <a href="/admin/backup">Dropbox backup</a>: a second copy of every photo in your Dropbox.</li>
       <li id="extra-adminEmail"><span class="tick" aria-hidden="true"></span> Daily email of suggested fixes: in Cloudflare, add your address under <a href="https://dash.cloudflare.com/?to=/:account/:zone/email/routing/routes" target="_blank" rel="noopener">Email Routing › Destination addresses</a> and confirm it, then add a variable named <code>ADMIN_EMAIL</code> with that address under your site’s <strong>Settings › Variables and Secrets</strong>.</li>
     </ul>
   </section>

@@ -207,10 +207,10 @@ describe('share links', async () => {
     const html = '<a href="https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=drive_link">IMG_1.MOV</a>';
     const text = 'see https://www.dropbox.com/scl/fi/abc/beach.jpg?rlkey=xyz&dl=0 and https://drive.google.com/drive/folders/1Zz';
     const links = findLinks(text, html);
-    expect(links.map((l) => l.provider)).toEqual(['Google Drive', 'Dropbox', 'Google Drive']);
+    expect(links.map((l) => l.provider)).toEqual(['Google Drive', 'Dropbox', 'Google Drive folder']);
     expect(links[0].download).toContain('drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOp');
     expect(links[1].download).toContain('dl=1');
-    expect(links[2].folder).toBe(true);
+    expect(links[2].album).toBe(true);
     expect(classify('https://www.icloud.com/attachment/?u=https%3A%2F%2Fcvws.icloud-content.com%2Fx&f=IMG.MOV').download).toBe('https://cvws.icloud-content.com/x');
     expect(findLinks('https://example.com/photo.jpg', '')).toEqual([]);
   });

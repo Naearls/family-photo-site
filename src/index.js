@@ -16,8 +16,8 @@ import { socialRoutes, socialAdminRoutes, sendDigest } from './social.js';
 import { saveJpegCopy, heicPending, MAX_JPEG_BYTES } from './heic.js';
 import { applyBirthdayTags } from './birthday-tags.js';
 import { familyMayUse, FAMILY_UNDO_MINUTES } from './family-access.js';
-import { roleForPassword, hasPassword, passwordRoutes } from './passwords.js';
-import { makeSessionCookie, clearSessionCookie, sessionRole, modeCookie } from './auth.js';
+import { whoForPassword, hasPassword, passwordRoutes, loginRoutes } from './passwords.js';
+import { makeSessionCookie, clearSessionCookie, sessionRole, sessionLogin, modeCookie } from './auth.js';
 import { demoAvailable, demoEnv, demoRoutes, nightlyDemoReset, DEMO_RESET_HOUR_UTC, DEMO_PAGE_SCRIPT } from './demo.js';
 import { runBackup, sendMonthlyReport, backupAdmin, HOURLY_CRON } from './backup.js';
 import { weeklyRoutes, unsubscribe, sendWeekly } from './weekly.js';
@@ -34,16 +34,20 @@ import { setupRoutes } from './setup.js';
 import { updateRoutes } from './updates.js';
 import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
 import { vectorRoutes } from './vectors.js';
-import { lookForRoutes } from './look-for.js';
+import { lookForRoutes, refreshExamples } from './look-for.js';
 import { tagLookRoutes } from './tag-looks.js';
 import { recentlyTagged } from './recent-people.js';
 import { checkRoutes, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 import { lookLink, fetchLinkItem } from './link-import.js';
-import { queueLink, listJobs, stopJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
+import { dropboxLinksAdmin } from './link-services/dropbox-admin.js';
+import { queueLink, listJobs, stopJob, pauseJob, resumeJob, retryJob, cancelJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
 import { cachedRead, allTags, tagList, noteTags } from './read-cache.js';
 import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
 import { mediaKindParam, mediaKindSql, mediaKindsPresent } from './media-kind.js';
+import { tileKey, thumbForTile } from './tiles.js';
+import { withDbTiming, timingHeader } from './db-timing.js';
+import { versionedCode, withVersionedCode, freshPageRequest } from './code-files-serve.js';
 import { reviewOrder, reviewListSql, placeGroupedList } from './review-order.js';
 import { speedRoutes } from './speedtest.js';
 import { manifest, makePhoneKey, listPhoneKeys, stopPhoneKey, findPhoneKey, batchFor, notePhoneUpload, readSentFile } from './phone-app.js';
@@ -56,6 +60,7 @@ const ROBOTS_TXT = 'User-agent: *\nDisallow: /\n';
 const PUBLIC_PATHS = new Set(['/login', '/login.html', '/style.css', '/robots.txt', '/favicon.svg',
   '/app-icon-192.png', '/app-icon-512.png', '/app-icon-maskable.png', '/apple-touch-icon.png']);
 const MAX_THUMB_BYTES = 2_000_000;
+const MAX_TILE_BYTES = 500_000;
 // Admin-only pages and the asset each one is served from.
 const ADMIN_PAGES = new Map([
   ['/admin', '/admin'], ['/admin.html', '/admin'],
@@ -63,6 +68,9 @@ const ADMIN_PAGES = new Map([
   ['/trash', '/trash'], ['/trash.html', '/trash'],
   ['/admin/people', '/people'], ['/people.html', '/people'],
   ['/admin/tags', '/tags'], ['/tags.html', '/tags'],
+  // One page each for what used to be sections of the long Admin page (public/admin-*.html).
+  ...['senders', 'passwords', 'photo-search', 'backup', 'dropbox-links', 'updates']
+    .flatMap((p) => [[`/admin/${p}`, `/admin-${p}`], [`/admin-${p}.html`, `/admin-${p}`]]),
   ['/setup', '/setup'], ['/setup.html', '/setup'],
 ]);
 // Pages everyone signed in can use, and the asset each one is served from.
@@ -78,6 +86,7 @@ const DAILY_HOUR_UTC = 14; // the hourly run at 14:23 UTC (morning in the US) do
 
 export default {
   async fetch(request, rawEnv, ctx) {
+    request = freshPageRequest(request); // pages are rewritten below, so always send the page itself
     arrivedAt.set(request, Date.now());
     // Site name, address, admin's name and login secret, from the Getting started page (src/settings.js).
     const realEnv = await withSettings(rawEnv);
@@ -85,7 +94,11 @@ export default {
     if (ctx?.waitUntil) ctx.waitUntil(learn); else await learn;
     // A demo login (tester password) runs everything against the demo's own database and bucket
     // (src/demo.js), so nothing below can reach the family's photos from it.
-    const env = await envFor(request, realEnv);
+    // API answers say how long the database took (Server-Timing, src/db-timing.js).
+    const isApi = new URL(request.url).pathname.startsWith('/api/');
+    const dbTime = { queries: 0, ms: 0 };
+    const baseEnv = await envFor(request, realEnv);
+    const env = isApi ? withDbTiming(baseEnv, dbTime) : baseEnv;
     const res = await handle(request, env, ctx).catch((err) => {
       console.error(err);
       return json({ error: 'Something went wrong' }, 500);
@@ -103,6 +116,9 @@ export default {
     if (env.DEMO && (out.headers.get('Content-Type') || '').startsWith('text/html') && typeof HTMLRewriter !== 'undefined') {
       out = new HTMLRewriter().on('body', { element: (el) => el.append(DEMO_PAGE_SCRIPT, { html: true }) }).transform(out);
     }
+    if (isApi && !out.headers.has('Server-Timing')) out.headers.set('Server-Timing', timingHeader(dbTime, Date.now() - arrivedAt.get(request)));
+    // Scripts from /v/<version>/, kept by browsers for a year, and all loaded at once (src/code-files-serve.js).
+    if (out.status === 200 && (out.headers.get('Content-Type') || '').startsWith('text/html')) out = withVersionedCode(out);
     out.headers.set('X-Robots-Tag', NO_INDEX);
     out.headers.set('Referrer-Policy', 'no-referrer');
     out.headers.set('X-Content-Type-Options', 'nosniff');
@@ -123,7 +139,10 @@ export default {
       return;
     }
     const raw = await new Response(message.raw).arrayBuffer();
-    const summary = await ingestEmail(raw, { sender, store: d1Store(env) });
+    const summary = await ingestEmail(raw, { sender, store: d1Store(env),
+      // Shared Dropbox folders and iCloud albums in the email go into the link queue (src/link-queue.js).
+      queueLink: (link, meta) => queueLink(env, link, meta) });
+    if (summary.queued?.some((q) => !q.nothing)) keepLinksGoing(env, ctx, 25000);
     console.log(`Saved ${summary.saved.length}, duplicates ${summary.duplicates.length}, from ${sender}`);
     if (summary.saved.length) await applyBirthdayTags(env.DB).catch((err) => console.error('Birthday tags failed', err));
 
@@ -189,6 +208,9 @@ export default {
     }
     // Once: a person guessed or marked on more than one face of a photo keeps only the closest face.
     ctx.waitUntil(fixRepeatedFacesOnce(env.DB).catch((err) => console.error('Repeated faces clean-up failed', err)));
+    // Photo scanning priorities learn from photos tagged with them since (src/look-for.js).
+    ctx.waitUntil(refreshExamples(env).then((n) => n && console.log(`Priorities relearned: ${n}`))
+      .catch((err) => console.error('Priority examples failed', err)));
     // Also catches photos that came in by email or were tagged with someone since.
     ctx.waitUntil(applyBirthdayTags(env.DB).then((n) => n && console.log(`Birthday tags: ${n}`))
       .catch((err) => console.error('Birthday tags failed', err)));
@@ -268,6 +290,9 @@ async function handle(request, env, ctx = null) {
   if (PUBLIC_PATHS.has(path)) {
     return env.ASSETS.fetch(request);
   }
+  // The site's own scripts under /v/<version>/ (public, like /app.js itself).
+  const code = await versionedCode(path, url, env);
+  if (code) return code;
   // The phone app (src/phone-app.js). The manifest names the site and its icons, nothing more, and
   // phones read it without the login cookie.
   if (path === '/manifest.webmanifest') {
@@ -280,7 +305,10 @@ async function handle(request, env, ctx = null) {
   const phoneUp = path.match(/^\/api\/phone-upload\/([^/]+)$/);
   if (phoneUp) return phoneUpload(request, env, phoneUp[1]);
 
-  let role = await sessionRole(request, env);
+  const session = await sessionLogin(request, env);
+  let role = session?.role ?? null;
+  // A named admin login (Admin › Passwords › More logins) uploads under its own name, not the main admin's.
+  if (session?.login && role === 'admin') env = { ...env, LOGIN_NAME: session.login.name };
   // Demo logins can use every tool, admin ones too, but only inside the demo. A demo cookie
   // never counts for anything on the family's own stores.
   if (role === 'demo') role = env.DEMO ? 'admin' : null;
@@ -404,6 +432,8 @@ async function handle(request, env, ctx = null) {
     to.search = url.search; to.searchParams.set('grow', '1');
     return Response.redirect(to.toString(), 302);
   }
+  // "Spot things in photos" and "Things to look for" are now one Admin page.
+  if (path === '/admin/photo-scan' || path === '/admin/look-for') return Response.redirect(new URL('/admin/photo-search', url).toString(), 301);
   if (FAMILY_PAGES.has(path)) return env.ASSETS.fetch(new Request(new URL(FAMILY_PAGES.get(path), url), request));
 
   // The family's "Things to look for" (src/look-for.js): the list for scanning, and the admin's changes.
@@ -419,6 +449,10 @@ async function handle(request, env, ctx = null) {
     }
     if (path.startsWith('/api/admin/')) {
       if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+      if (path === '/api/admin/dropbox-links') {
+        if (env.DEMO) return json({ error: 'Dropbox is turned off in the demo.' }, 403);
+        return dropboxLinksAdmin(request, url, env);
+      }
       if (path.startsWith('/api/admin/backup')) {
         // The demo never connects to anyone's Dropbox.
         if (env.DEMO) return json({ error: 'Dropbox backup is turned off in the demo.' }, 403);
@@ -445,6 +479,10 @@ async function handle(request, env, ctx = null) {
         // Testers are admins inside the demo, but must never change the real site's passwords.
         if (env.DEMO) return json({ error: 'Passwords can’t be changed from the demo.' }, 403);
         return passwordRoutes(request, env);
+      }
+      if (path === '/api/admin/logins' || path.startsWith('/api/admin/logins/')) {
+        if (env.DEMO) return json({ error: 'Logins can’t be changed from the demo.' }, 403);
+        return loginRoutes(request, env, path);
       }
       return admin(request, url, env, role, ctx);
     }
@@ -478,15 +516,16 @@ async function login(request, env) {
     return Response.redirect(new URL('/login?setup=1', request.url).toString(), 303);
   }
   const form = await request.formData();
-  let role = await roleForPassword(env, form.get('password'));
-  if (role === 'demo' && !demoAvailable(env)) role = null; // tester password set, but no demo database/bucket
+  let who = await whoForPassword(env, form.get('password'));
+  if (who?.role === 'demo' && !demoAvailable(env)) who = null; // tester password set, but no demo database/bucket
+  const role = who?.role;
   if (!role) {
     await new Promise((r) => setTimeout(r, 1000)); // slow down password guessing
     return Response.redirect(new URL('/login?wrong=1', request.url).toString(), 303);
   }
   const next = role === 'admin' && form.get('admin') ? '/admin' : form.get('next') === 'upload' ? '/upload' : '/';
   const headers = new Headers({ Location: next });
-  headers.append('Set-Cookie', await makeSessionCookie(env, role));
+  headers.append('Set-Cookie', await makeSessionCookie(env, role, Date.now(), who.login));
   headers.append('Set-Cookie', modeCookie(role));
   return new Response(null, { status: 303, headers });
 }
@@ -495,7 +534,18 @@ async function login(request, env) {
 // point in a video: Safari to play one at all, and the search scanner to look at a frame every few seconds.
 export async function media(key, env, request = null) {
   key = decodeURIComponent(key);
-  if (!/^(originals|thumbs|stories)\/[\w./-]+$/.test(key) || key.includes('..')) return json({ error: 'Not found' }, 404);
+  if (!/^(originals|thumbs|tiles|stories)\/[\w./-]+$/.test(key) || key.includes('..')) return json({ error: 'Not found' }, 404);
+  // A grid tile that hasn't been made yet: hand out the 800 px thumbnail instead, kept only briefly so the
+  // small copy is picked up once the background helper has made it (public/tiles.js).
+  if (key.startsWith('tiles/')) {
+    const obj = await env.PHOTOS.get(key) || await env.PHOTOS.get(thumbForTile(key));
+    if (!obj) return json({ error: 'Not found' }, 404);
+    const headers = new Headers();
+    obj.writeHttpMetadata(headers);
+    headers.set('Cache-Control', obj.key === key ? 'private, max-age=31536000, immutable' : 'private, max-age=600');
+    headers.set('ETag', obj.httpEtag);
+    return new Response(obj.body, { headers });
+  }
   const m = (request?.headers.get('Range') || '').match(/^bytes=(\d*)-(\d*)$/);
   let range;
   if (m && m[1]) range = { offset: Number(m[1]), ...(m[2] ? { length: Number(m[2]) - Number(m[1]) + 1 } : {}) };
@@ -535,7 +585,10 @@ const sha256 = async (text) => [...new Uint8Array(await crypto.subtle.digest('SH
   .map((b) => b.toString(16).padStart(2, '0')).join('');
 
 async function listPhotos(url, env) {
-  const peopleRows = (await env.DB.prepare('SELECT id, name, birthday FROM people').all()).results;
+  // The family list is only needed to read a search or name a person; a plain timeline page skips it (each
+  // database question is a round trip from the Worker, tens of ms when the database is in another region).
+  const needPeople = !!(url.searchParams.get('q') || url.searchParams.get('person'));
+  const peopleRows = needPeople ? (await env.DB.prepare('SELECT id, name, birthday FROM people').all()).results : [];
   // Every tag, for reading the search words: only needed with a search, and kept ten minutes (src/read-cache.js).
   const tagRows = url.searchParams.get('q') || url.searchParams.get('tag') ? await allTags(env) : [];
   const today = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('today') || '') ? url.searchParams.get('today') : new Date().toISOString().slice(0, 10);
@@ -762,10 +815,11 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
 
   // Photos still waiting for face review and a thumbnail, oldest upload first unless ?sort= says otherwise. ?count=1 gives just the number.
   // ?batch=<id>: everything from one upload (the Upload page sends people here when it finishes),
-  // whether or not it has been reviewed yet.
+  // whether or not it has been reviewed yet; with &pending=1 only the ones not yet approved.
   if (path === '/pending' && method === 'GET') {
     const batch = url.searchParams.get('batch');
-    let where = batch ? 'batch_id = ?' : 'faces_processed = 0';
+    // &pending=1 with ?batch: only the ones from it still waiting (the Upload page's "Add names and captions").
+    let where = batch ? `batch_id = ?${url.searchParams.get('pending') === '1' ? ' AND faces_processed = 0' : ''}` : 'faces_processed = 0';
     const args = batch ? [String(batch).slice(0, 64)] : [];
     // Review's "Show: Photos / Videos / PDFs": only that kind (indexed, migrations/0035_review_media_kind.sql).
     const kind = mediaKindParam(url.searchParams.get('type'));
@@ -823,8 +877,28 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
     if (!photo) return json({ error: 'Not found' }, 404);
     const key = `thumbs/${photo.taken_at.slice(0, 4)}/${m[1]}.jpg`;
     await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
-    await env.DB.prepare('UPDATE photos SET thumb_key = ? WHERE id = ?').bind(key, m[1]).run();
+    // A new thumbnail means the grid tile (made from it) is out of date too.
+    await env.DB.prepare('UPDATE photos SET thumb_key = ?, tile_done = 0 WHERE id = ?').bind(key, m[1]).run();
     return json({ ok: true, thumb_key: key });
+  }
+  // The small grid copy of a photo's thumbnail (public/tiles.js), stored at tiles/... beside thumbs/...
+  if ((m = path.match(/^\/photos\/([\w-]+)\/tile$/)) && method === 'PUT') {
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_TILE_BYTES) return json({ error: 'Bad tile' }, 400);
+    const photo = await env.DB.prepare('SELECT thumb_key FROM photos WHERE id = ?').bind(m[1]).first();
+    if (!photo) return json({ error: 'Not found' }, 404);
+    const key = tileKey(photo.thumb_key);
+    if (!key) return json({ error: 'No thumbnail yet' }, 409);
+    await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+    await env.DB.prepare('UPDATE photos SET tile_done = 1 WHERE id = ?').bind(m[1]).run();
+    return json({ ok: true });
+  }
+  // Photos whose grid tile is still to be made, newest first (the background helper works through them).
+  if (path === '/tiles' && method === 'GET') {
+    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+    const { results } = await env.DB.prepare(`SELECT id, thumb_key, content_type FROM photos INDEXED BY photos_tile_todo
+      WHERE tile_done = 0 AND thumb_key IS NOT NULL ORDER BY taken_at DESC, id LIMIT ?`).bind(limit).all();
+    return json({ photos: results });
   }
 
   // Saves who is in a photo and marks it reviewed. With `approve: false` (Review page's plain Save) the photo
@@ -1049,7 +1123,7 @@ const PART_SIZE_LIMIT = 95 * 1024 * 1024;
 
 /** Cleans the caption, tags, people and name the uploader typed. */
 /** Whose name admin uploads are saved under. */
-const adminName = (env) => String(env.ADMIN_NAME || 'Admin').trim().slice(0, 60) || 'Admin';
+const adminName = (env) => String(env.LOGIN_NAME || env.ADMIN_NAME || 'Admin').trim().slice(0, 60) || 'Admin';
 
 function readUploadMeta(raw, fallbackName = 'Upload') {
   const m = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
@@ -1102,6 +1176,32 @@ async function upload(request, url, env, role = 'family', ctx = null) {
     const { id } = await request.json();
     const job = await stopJob(env.DB, String(id || ''));
     return job ? json({ job }) : json({ error: 'Not found' }, 404);
+  }
+  // Pause (the next link starts), Resume (just behind the one coming in now), Retry (held items now)
+  // and Cancel, which can also delete what the link already brought in, for good (src/link-queue.js).
+  if (path === '/link/pause' && request.method === 'POST') {
+    const { id } = await request.json();
+    const job = await pauseJob(env.DB, String(id || ''));
+    if (job) keepLinksGoing(env, ctx, 25000);
+    return job ? json({ job }) : json({ error: 'Not found' }, 404);
+  }
+  if (path === '/link/resume' && request.method === 'POST') {
+    const { id } = await request.json();
+    const job = await resumeJob(env.DB, String(id || ''));
+    if (job) keepLinksGoing(env, ctx, 25000);
+    return job ? json({ job }) : json({ error: 'Not found' }, 404);
+  }
+  if (path === '/link/retry' && request.method === 'POST') {
+    const { id } = await request.json();
+    const job = await retryJob(env.DB, String(id || ''));
+    if (job) keepLinksGoing(env, ctx, 25000);
+    return job ? json({ job }) : json({ error: 'Not found' }, 404);
+  }
+  if (path === '/link/cancel' && request.method === 'POST') {
+    const { id, remove } = await request.json();
+    const r = await cancelJob(env.DB, String(id || ''), { remove: remove === true, bucket: env.PHOTOS });
+    if (r.job) keepLinksGoing(env, ctx, 25000);
+    return r.job ? json(r) : json({ error: 'Not found' }, 404);
   }
   if (path === '/link/fetch' && request.method === 'POST') {
     const body = await request.json();

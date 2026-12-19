@@ -4,7 +4,12 @@
 // Everything else goes to the site as usual; nothing is cached, so the site never shows old photos.
 const INBOX = 'fp-inbox';
 
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', (event) => {
+  // Every page, photo and script goes straight to the site without waking this worker first (it only ever
+  // handles the shared files below), which saves a moment on each page on Android. Older browsers skip this.
+  try { event.addRoutes?.({ condition: { requestMethod: 'GET' }, source: 'network' })?.catch?.(() => {}); } catch { /* not supported */ }
+  self.skipWaiting();
+});
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
 self.addEventListener('fetch', (event) => {

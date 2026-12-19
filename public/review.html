@@ -16,11 +16,13 @@
 </head>
 <body class="admin review-page">
   <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
     <h1>Review photos</h1>
     <nav><a href="/upload">Upload</a> <a href="/admin" class="admin-only" hidden>Admin settings</a> <a href="/trash" class="admin-only" hidden>Trash</a> <a href="/">Back to photos</a></nav>
   </header>
 
   <div class="r-toolbar">
+    <h2 id="batch-title" class="batch-title" hidden></h2>
     <div class="chips-row" role="group" aria-label="Which photos">
       <button type="button" class="chip-toggle" id="tab-batch" aria-pressed="false" hidden>Just uploaded</button>
       <button type="button" class="chip-toggle" id="tab-review" aria-pressed="true">Needs review <span id="count"></span></button>

@@ -4,7 +4,7 @@
 export const FAMILY_ADMIN_ROUTES = [
   ['GET', /^\/pending$/], ['GET', /^\/undated$/], ['GET', /^\/reviewed$/], ['POST', /^\/dates$/], ['POST', /^\/redate$/],
   ['POST', /^\/bulk$/], ['POST', /^\/bulk-delete$/],
-  ['PUT', /^\/photos\/[\w-]+\/thumb$/], ['POST', /^\/photos\/[\w-]+\/people$/],
+  ['PUT', /^\/photos\/[\w-]+\/(thumb|tile)$/], ['GET', /^\/tiles$/], ['POST', /^\/photos\/[\w-]+\/people$/],
   ['GET', /^\/photos\/[\w-]+\/(faces|pets)$/], ['POST', /^\/photos\/[\w-]+\/(faces|pets)$/],
   ['PATCH', /^\/photos\/[\w-]+$/], ['DELETE', /^\/photos\/[\w-]+$/],
   ['GET', /^\/heic$/], ['GET', /^\/people$/],

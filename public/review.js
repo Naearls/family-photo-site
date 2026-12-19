@@ -2,7 +2,7 @@
 // one photo at a time. Pick many photos to approve them or add people and tags together.
 import { faceapi, loadModels, matchFaces, photoYear, drawBoxes } from './faces.js';
 import { reguessStoredFaces } from './face-reguess.js';
-import { localToday, whoAmI } from './common.js';
+import { localToday, whoAmI, useTile } from './common.js';
 import { parseDateInput, dateBoxValue, NEEDS_DATE_SOURCES, pickedDatesText } from './date-input.js';
 import { clickableFaces, askWho, NOT_THEM, filterPeople, isNewName } from './face-pick.js';
 import { pinButton } from './pins.js';
@@ -15,6 +15,7 @@ import { loadPetModels, matchPets, describe as describePet } from './pets.js';
 import { loadImage } from './faces.js';
 import { checkPhoto, loadCheck } from './photo-check.js';
 import { HELPER_LOCK, helperChannel, becomeHelper } from './photo-helper.js';
+import { smallPreview, cancelPreview } from './small-preview.js';
 import { loadTags, addKnownTags } from './tag-complete.js';
 import { rememberTags, recentNotIn } from './recent-tags.js';
 import { isPdf } from './pdf.js';
@@ -65,6 +66,10 @@ let mode = 'review';          // 'review' = needs review, 'batch' = one upload, 
                               // 'reviewed' = approved lately, newest first,
                               // 'merges' = copies of one picture that were merged (admin only)
 const batch = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('batch'); // set when the Upload page sent someone here
+// With &name=… (a named link on the Upload page, like "2024 family photos (Dropbox)"): shown as a heading.
+const batchName = typeof location === 'undefined' ? '' : (new URLSearchParams(location.search).get('name') || '').trim().slice(0, 150);
+// With &pending=1 (a link on the Upload page): only that upload's photos still waiting for review.
+const batchPending = typeof location !== 'undefined' && new URLSearchParams(location.search).get('pending') === '1';
 let isAdmin = false;          // only the admin teaches face recognition (tapping a face box saves a face sample)
 /** Modes where faces are matched in the background and saving also approves. */
 const reviewing = () => mode === 'review' || mode === 'batch';
@@ -150,7 +155,7 @@ async function load({ append = false } = {}) {
   let fresh;
   try {
     if (mode === 'batch') {
-      fresh = (await api(`/api/admin/pending?batch=${encodeURIComponent(batch)}${kindQ('&')}${sortBy !== 'added' ? `&sort=${sortBy}` : ''}`)).photos;
+      fresh = (await api(`/api/admin/pending?batch=${encodeURIComponent(batch)}${batchPending ? '&pending=1' : ''}${kindQ('&')}${sortBy !== 'added' ? `&sort=${sortBy}` : ''}`)).photos;
     } else if (mode === 'review') {
       const data = await api(`/api/admin/pending${listQ({ order: true })}`);
       total = data.total;
@@ -337,13 +342,14 @@ function renderTile(it) {
   open.setAttribute('aria-label', it.p.caption || 'Open photo');
   const img = document.createElement('img');
   img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
-  if (it.p.thumb_key) img.src = media(it.p.thumb_key);
-  // No small copy yet (a new photo not checked so far): show the photo itself while it waits its turn, rather
-  // than an empty square for minutes. Only the tiles on screen load (lazy), and the face check reuses the same
-  // download (media is cached). iPhone photos most browsers can't show stay hidden until their copy is made.
+  if (it.p.thumb_key) { if (!useTile(img, it.p, '(max-width: 480px) 34vw, 150px')) img.src = media(it.p.thumb_key); }
+  // No small copy yet (a new photo not checked so far): a small copy of the photo is made in this browser while
+  // it waits its turn, rather than an empty square for minutes. Not the photo itself: dozens of full-size phone
+  // photos in the grid made the page too slow to add tags (small-preview.js). Only tiles near the screen get one,
+  // and the face check reuses the same download (media is cached). iPhone photos most browsers can't show stay
+  // hidden until their copy is made.
   else if (!isVideo(it.p) && !isPdf(it.p) && it.p.content_type.startsWith('image/') && !isHeic(it.p)) {
-    img.src = media(it.p.r2_key);
-    img.addEventListener('error', () => { if (!it.p.thumb_key) img.hidden = true; }, { once: true });
+    smallPreview(img, media(it.p.r2_key)); // the img stays empty (not hidden) until then, so it can be seen on screen
   } else img.hidden = true;
   open.append(img);
   if (isVideo(it.p)) {
@@ -385,7 +391,7 @@ function updateTile(it) {
 
 function setThumb(it, url) {
   const img = it.el?.querySelector('img');
-  if (img) { img.src = url; img.hidden = false; }
+  if (img) { cancelPreview(img); img.src = url; img.hidden = false; }
 }
 
 // ---- Background face matching ----------------------------------------------
@@ -976,7 +982,7 @@ function showWho() {
 function clearWhoSearch() {
   $('d-who-q').value = '';
   showWho();
-  if (window.matchMedia?.('(pointer: fine)').matches) $('d-who-q').focus();
+  if (window.matchMedia?.('(any-pointer: fine)').matches) $('d-who-q').focus();
 }
 
 /** Ticks someone from the search box (Enter or "+ Add"), like ticking their box by hand. */
@@ -1383,6 +1389,7 @@ function setMode(m) {
   mode = m;
   handled = []; // "‹ Back" only goes back within one list
   for (const t of ['review', 'undated', 'batch', 'reviewed', 'all', 'merges']) $(`tab-${t}`).setAttribute('aria-pressed', String(m === t));
+  $('batch-title').hidden = !(m === 'batch' && batchName);
   $('q').hidden = !SEARCH_MODES.includes(m);
   showSortControls();
   $('q').placeholder = m === 'all' ? 'Search: Emma beach 2024, June to August…' : 'Search: Lena (faces guessed too), beach, 2024…';
@@ -1654,6 +1661,11 @@ async function start() {
   isAdmin = (await whoAmI()).role === 'admin'; // also brings the admin's pins from the site
   document.querySelectorAll('.admin-only').forEach((el) => { el.hidden = !isAdmin; });
   $('tab-batch').hidden = !batch;
+  if (batch && batchName) {
+    $('batch-title').textContent = batchName;
+    $('tab-batch').textContent = 'From this link';
+    document.title = `${batchName} · Review photos`;
+  }
   // Merged copies: the chip only shows for the admin, and only once there are some (or when linked here from Admin).
   const show = new URLSearchParams(location.search).get('show');
   $('tab-merges').hidden = true;

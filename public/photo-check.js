@@ -13,6 +13,8 @@ import { PHRASE_MIN } from './labels.js';
 import { currentTagLooks, tagsThatFit } from './tag-looks.js';
 import { fingerprint, sendFingerprint } from './fingerprint.js';
 import { isPdf, pdfFirstPage } from './pdf.js';
+import { saveTileFromBlob } from './tiles.js';
+import { whenCalm } from './calm.js';
 
 const media = (key) => `/media/${encodeURI(key)}`;
 const isVideo = (p) => p.content_type.startsWith('video/');
@@ -41,18 +43,21 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
   const thumb = async (blob) => {
     const { thumb_key } = await api(`/api/admin/photos/${p.id}/thumb`, { method: 'PUT', body: blob });
     p.thumb_key = thumb_key;
+    // The small copy for the photo grids, from the same picture (tiles.js).
+    await saveTileFromBlob(p.id, blob, { top: isPdf(p) }).catch((err) => console.warn('Making the grid tile failed', err));
     onThumb(blob);
   };
   let complete = true; // everything that should have run did, so the check can be saved
   let labels = null;
 
   if (isVideo(p)) {
+    await whenCalm(); // each heavy step waits until the person isn't clicking or typing (calm.js)
     if (!p.thumb_key) {
       const blob = await videoThumb(media(p.r2_key));
       if (blob) await thumb(blob);
     }
     // What's in the video (a frame every few seconds), for search.
-    if (p.needs_labels !== 0 && p.needs_labels !== false) labels = scanPhoto(p);
+    if (p.needs_labels !== 0 && p.needs_labels !== false) { await whenCalm(); labels = scanPhoto(p); }
     // Who is in it: about ten frames are looked at, and the people recognized are ticked (no face boxes).
     if (faceapi) {
       const frames = humans.some((x) => x.descriptors?.length)
@@ -63,12 +68,15 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
   } else if (isPdf(p)) {
     // A PDF gets a picture of its first page. Faces aren't looked for in documents.
     if (!p.thumb_key) {
+      await whenCalm();
       const { blob } = await pdfFirstPage(media(p.r2_key));
       await thumb(blob);
     }
   } else {
     // iPhone (HEIC) photo: make the JPEG copy everyone else will see. If that fails, Safari can still open the HEIC.
+    await whenCalm(); // each heavy step waits until the person isn't clicking or typing (calm.js)
     if (isHeic(p)) await convertPhoto(p).catch((err) => console.warn('HEIC convert failed', err));
+    await whenCalm();
     const img = await loadImage(media(p.r2_key));
     let ownsImg = true;
     try {
@@ -76,23 +84,29 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
       let fp = null;
       try { fp = fingerprint(img); } catch (err) { console.warn('Fingerprint failed', err); }
       if (!p.thumb_key) {
+        await whenCalm();
         const blob = await makeThumb(img, img.naturalWidth, img.naturalHeight);
         if (blob) await thumb(blob);
       }
+      await whenCalm();
       r.faces = await detect(img);
       // Each person is guessed for at most one face in the photo (the closest one).
       const guesses = matchFaces(humans, r.faces.map((f) => f.descriptor), photoYear(p)).map((m) => m?.person.id ?? null);
       let petGuesses = [];
       if (petModelsLoaded()) {
+        await whenCalm();
         const objects = await findObjects(img).catch((err) => { console.warn('Object detection failed', err); return []; });
         if (pets.length) {
+          await whenCalm();
           r.pets = await detectPets(img, { objects }).catch((err) => { console.warn('Pet detection failed', err); return []; });
           petGuesses = matchPets(pets, r.pets.map((f) => f.descriptor)).map((m) => m?.person.id ?? null);
         }
+        await whenCalm();
         const chances = await sceneChances(img).catch(() => null);
         Object.assign(r, { objects, chances });
         // The newer picture model: playgrounds and artwork, the family's own "Things to look for", and
         // tags whose photos this one looks like (learned from the family's tagging).
+        await whenCalm();
         const look = (await loadSceneModel()) ? await lookAt(img).catch(() => null) : null;
         r.look = look;
         const prepared = look ? await currentLookFor() : [];

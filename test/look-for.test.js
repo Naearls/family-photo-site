@@ -2,7 +2,7 @@
 // family's own tagging (src/tag-looks.js, public/tag-looks.js).
 import { describe, it, expect, beforeEach } from 'vitest';
 import { memoryD1 } from './d1.js';
-import { addLookFor, removeLookFor, applyLookFor, lookForRoutes, taggedWith, spottedAs, lookForList } from '../src/look-for.js';
+import { addLookFor, removeLookFor, applyLookFor, lookForRoutes, taggedWith, spottedAs, lookForList, refreshExamples } from '../src/look-for.js';
 import { computeTagLooks } from '../src/tag-looks.js';
 import { prepareLookFor, lookChance, lookForLabels, unpackUnit, LOOK_MIN, averageOf, lookScore, untaughtScenes } from '../public/look-for.js';
 import { tagsThatFit } from '../public/tag-looks.js';
@@ -21,41 +21,60 @@ describe('saving things to look for', () => {
     env.DB.raw.prepare("INSERT INTO tags (photo_id, tag) VALUES ('b', 'fishing')").run();
   });
   const labels = () => env.DB.raw.prepare("SELECT photo_id, label, kind, hidden FROM photo_labels ORDER BY photo_id").all();
+  const tagged = (tag) => env.DB.raw.prepare('SELECT photo_id FROM tags WHERE tag = ? ORDER BY photo_id').all(tag).map((r) => r.photo_id);
 
-  it('adds one, marks the photos where it was spotted, and takes it off again', async () => {
+  it('adds one, tags the ticked photos with it, and takes it off again (the tags stay)', async () => {
     expect((await addLookFor(env, { label: 'Fishing', vec: 'x' })).status).toBe(400);
     const { item } = await addLookFor(env, { label: 'Fishing', vec: packVector(unit(3)) });
     expect(item).toMatchObject({ label: 'fishing', phrase: 'fishing' });
+    await saveLabels(env.DB, 'a', { labels: [{ label: 'fishing', kind: 'look', score: 0.7 }], version: LABELS_VERSION });
     await applyLookFor(env, item.id, [['a', 0.9], ['b', 0.8], ['gone', 0.9], ['c; DROP', 1]]);
-    expect(labels()).toEqual([{ photo_id: 'a', label: 'fishing', kind: 'look', hidden: 0 }]); // b already has the tag
+    expect(tagged('fishing')).toEqual(['a', 'b']);
+    expect(labels()).toEqual([]); // the tag replaces the spotted label
     const listed = await (await lookForRoutes(new Request('https://x/api/look-for'), new URL('https://x/api/look-for'), env, 'family')).json();
     expect(listed.items.map((i) => i.label)).toEqual(['fishing']);
+    await saveLabels(env.DB, 'c', { labels: [{ label: 'fishing', kind: 'look', score: 0.7 }], version: LABELS_VERSION });
     await removeLookFor(env, item.id);
     expect(labels()).toEqual([]);
+    expect(tagged('fishing')).toEqual(['a', 'b']);
     expect((await lookForRoutes(new Request('https://x/api/look-for'), new URL('https://x/api/look-for'), env, 'family')).status).toBe(200);
   });
 
   it('keeps one someone took off, when the description changes', async () => {
-    const { item } = await addLookFor(env, { label: 'lake house', vec: packVector(unit(3)) });
-    await applyLookFor(env, item.id, [['a', 0.9], ['c', 0.7]]);
+    await addLookFor(env, { label: 'lake house', vec: packVector(unit(3)) });
+    await saveLabels(env.DB, 'a', { labels: [{ label: 'lake house', kind: 'look', score: 0.7 }], version: LABELS_VERSION });
+    await saveLabels(env.DB, 'c', { labels: [{ label: 'lake house', kind: 'look', score: 0.7 }], version: LABELS_VERSION });
     env.DB.raw.prepare("UPDATE photo_labels SET hidden = 1 WHERE photo_id = 'c'").run();
     await addLookFor(env, { label: 'lake house', phrase: 'a cabin by a lake', vec: packVector(unit(4)) });
     expect(labels()).toEqual([{ photo_id: 'c', label: 'lake house', kind: 'look', hidden: 1 }]);
   });
 
-  it('saves only the ticked photos, keeps the unticked ones off, and remembers the examples', async () => {
+  it('tags only the ticked photos, keeps the unticked ones off, and remembers the examples', async () => {
     const { item } = await addLookFor(env, { label: 'splash pad', vec: packVector(unit(3)), examples: packVector(unit(9)) });
     await applyLookFor(env, item.id, [['a', 1]], ['c', 'gone']);
-    expect(labels()).toEqual([
-      { photo_id: 'a', label: 'splash pad', kind: 'look', hidden: 0 },
-      { photo_id: 'c', label: 'splash pad', kind: 'look', hidden: 1 },
-    ]);
+    expect(tagged('splash pad')).toEqual(['a']);
+    expect(labels()).toEqual([{ photo_id: 'c', label: 'splash pad', kind: 'look', hidden: 1 }]);
     // a later scan of c can't bring it back
     await saveLabels(env.DB, 'c', { labels: [{ label: 'splash pad', kind: 'look', score: 0.9 }], version: LABELS_VERSION });
-    expect(labels()[1].hidden).toBe(1);
+    expect(labels()[0].hidden).toBe(1);
     expect((await lookForList(env))[0].examples).toBe(packVector(unit(9)));
     expect(await taggedWith(env, 'Fishing')).toEqual(['b']);
-    expect(await spottedAs(env, 'splash pad')).toEqual(['a']);
+    expect(await taggedWith(env, 'splash pad')).toEqual(['a']);
+  });
+
+  it('learns from every photo tagged with it later, without anyone coming back', async () => {
+    const vec = env.DB.raw.prepare('INSERT INTO photo_vectors (photo_id, vec, updated_at) VALUES (?, ?, 1)');
+    vec.run('a', packVector(unit(5))); vec.run('b', packVector(unit(5, 7, 0.5))); vec.run('c', packVector(unit(5, 8, 0.5)));
+    const { item } = await addLookFor(env, { label: 'fishing', vec: packVector(unit(3)), examples: packVector(unit(9)) });
+    expect(await refreshExamples(env)).toBe(1); // b is tagged #fishing already
+    const first = (await lookForList(env))[0].examples;
+    expect(averageOf([unpackUnit(first)])[5]).toBeGreaterThan(0.8);
+    expect(await refreshExamples(env)).toBe(0); // nothing changed: only counted
+    env.DB.raw.prepare("INSERT INTO tags (photo_id, tag) VALUES ('c', 'fishing')").run(); // tagged in Review, say
+    expect(await refreshExamples(env)).toBe(1);
+    const after = unpackUnit((await lookForList(env))[0].examples);
+    expect(after[8]).toBeGreaterThan(0.1);
+    expect(item.label).toBe('fishing');
   });
 
   it('keeps a built-in label off a photo when it is unticked (playground)', async () => {

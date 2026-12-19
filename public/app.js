@@ -1,11 +1,12 @@
 // Timeline page: loads photos newest first, grouped by month. Photos sent in one email
 // (or one upload) are shown together as a single "Grandma sent 8 photos" card.
-import { $, MONTHS, MONTH, api, asDate, isPdf, localToday, noPicture, setupPage, tile, thumb, withAge } from './common.js';
+import { $, MONTHS, MONTH, api, asDate, isPdf, localToday, noPicture, setupPage, tile, thumb, useTile, withAge } from './common.js';
 import { showPhotos } from './viewer.js';
 import { showHeicFallback } from './heic.js';
 import { fingerprintWhenLoaded } from './fingerprint.js';
 import { startGrowing } from './growing-up.js';
 import { showLooksLike, hideLooksLike } from './looks-like.js';
+import { pickable, selectButton } from './pick-photos.js';
 
 const state = { photos: [], nextOffset: 0, loading: false, order: [] };
 const GROUP_MIN = 3; // this many photos from one email in the same month become one card
@@ -95,8 +96,9 @@ function showSuggestions() {
 }
 
 async function init() {
-  await setupPage();
-  filters = await api('/api/filters');
+  // Who is looking, the search suggestions and the first photos are all asked for at once, not one after another.
+  const pageReady = setupPage();
+  const filtersReady = api('/api/filters').catch((err) => { console.warn('Search suggestions not loaded', err); return null; });
   const q = new URLSearchParams(location.search);
   if (q.get('q')) $('q').value = q.get('q');
   if (q.get('tag')) $('q').value = q.get('tag');
@@ -104,7 +106,7 @@ async function init() {
   $('manual').checked = q.get('manual') === '1';
   $('exact').checked = q.get('exact') === '1';
   near = q.get('near');
-  setUpKinds(filters.types || [], q.get('type'));
+  kind = KIND_NAMES[q.get('type')] ? q.get('type') : ''; // the Show buttons come with the filters, below
   $('q').addEventListener('input', () => {
     showSuggestions();
     clearTimeout(searchTimer);
@@ -121,6 +123,7 @@ async function init() {
     reload();
   });
   $('surprise').addEventListener('click', surprise);
+  $('surprise').after(selectButton()); // tick several photos to share or add to an album (pick-photos.js)
   $('clear').addEventListener('click', () => { near = null; $('q').value = ''; $('mode').checked = false; $('manual').checked = false; $('exact').checked = false; kind = ''; showKind(); reload(); });
   $('more').addEventListener('click', loadMore);
   $('grow-toggle').addEventListener('click', () => setGrowing(!document.body.classList.contains('growing')));
@@ -132,6 +135,9 @@ async function init() {
   });
   if (q.get('grow') === '1') setGrowing(true);
   else reload();
+  filters = (await filtersReady) || filters;
+  setUpKinds(filters.types || [], q.get('type'));
+  await pageReady;
 }
 
 /**
@@ -274,7 +280,7 @@ function render() {
   const open = (p) => showPhotos(order, order.indexOf(p), { more: async () => { const more = await loadMore(); order.splice(0, order.length, ...state.order); return more; } });
   const photoTile = (p) => {
     order.push(p);
-    return tile(p, { label: p.people.length ? p.people.map((x) => withAge(x, p.taken_at)).join(', ') : '', onClick: () => open(p) });
+    return pickable(tile(p, { label: p.people.length ? p.people.map((x) => withAge(x, p.taken_at)).join(', ') : '', onClick: () => open(p) }), p);
   };
   const months = layout(state.photos);
   const hasGroups = months.some((m) => m.items.some((it) => it.group));
@@ -311,7 +317,8 @@ function render() {
         // Videos and PDFs still waiting for their picture are left out of the little mosaic.
         for (const p of g.photos.filter((x) => !noPicture(x)).slice(0, 4)) {
           const img = document.createElement('img');
-          img.loading = 'lazy'; img.decoding = 'async'; img.src = thumb(p); img.alt = '';
+          img.loading = 'lazy'; img.decoding = 'async'; img.alt = '';
+          if (!useTile(img, p, '(max-width: 480px) 17vw, 100px')) img.src = thumb(p);
           showHeicFallback(img, p, thumb);
           fingerprintWhenLoaded(img, p);
           mosaic.append(img);
@@ -320,7 +327,7 @@ function render() {
           Object.assign(document.createElement('span'), { className: 'count', textContent: `${g.photos.length}` }),
           Object.assign(document.createElement('span'), { className: 'names', textContent: title }));
         btn.addEventListener('click', () => { if (expandAll) collapsed.delete(g.key); else expanded.add(g.key); render(); });
-        grid.append(btn);
+        grid.append(pickable(btn, null, { group: g.photos })); // ticking the card picks all of them
       }
     }
     sec.append(h, grid);

@@ -1,8 +1,10 @@
-// Admin › "Things to look for": the family's own things for the in-browser picture model to spot
-// (public/look-for.js scores each photo; public/admin-look-for.js is the admin section). Browsers work
-// out the numbers; the site only keeps the list and the photos where each one was spotted.
+// Admin › Photo scanning priorities: the family's own things for the in-browser picture model to spot
+// (public/look-for.js scores each photo; public/admin-look-for.js is the admin page). Browsers work out
+// the numbers; the site keeps the list and the photos where each one was spotted.
+// Each priority is also a tag: photos ticked on the admin page get it as a real tag, and every photo
+// tagged with it (by anyone, anywhere) becomes an example it learns from (refreshExamples, hourly).
 import { cleanLabel, validVector } from './labels.js';
-import { cachedRead, forgetCached } from './read-cache.js';
+import { cachedRead, forgetCached, noteTags } from './read-cache.js';
 
 const MAX_ITEMS = 60;
 const CACHE = 'look-for';
@@ -20,7 +22,7 @@ export async function addLookFor(env, { label, phrase, vec, examples = null } = 
   const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM look_for').first()).n;
   if (n >= MAX_ITEMS) return { error: `At most ${MAX_ITEMS} things to look for`, status: 400 };
   const row = await env.DB.prepare(`INSERT INTO look_for (label, phrase, vec, examples, added_by) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(label) DO UPDATE SET phrase = excluded.phrase, vec = excluded.vec, examples = excluded.examples
+    ON CONFLICT(label) DO UPDATE SET phrase = excluded.phrase, vec = excluded.vec, examples = excluded.examples, examples_n = NULL
     RETURNING id, label, phrase`).bind(label, phrase, vec, examples, by).first();
   // A changed description starts over: its old spots go (ones someone took off stay off).
   await env.DB.prepare("DELETE FROM photo_labels WHERE kind = 'look' AND label = ? AND hidden = 0").bind(label).run();
@@ -42,7 +44,8 @@ export async function removeLookFor(env, id) {
 const goodId = (x) => /^[\w-]{1,80}$/.test(String(x));
 
 /**
- * Saves where one thing was spotted among the photos already on the site: matches = [[photo_id, score]].
+ * Saves the photos someone ticked as showing one priority: matches = [[photo_id, score]]. Each gets the
+ * priority as a real tag (so it shows like any tag and teaches the priority what it looks like).
  * `rejects` are photo ids someone said it isn't in: kept off (also when the built-in scan spotted the same
  * word, such as playground), so a later scan doesn't add it back.
  */
@@ -53,9 +56,12 @@ export async function applyLookFor(env, id, matches = [], rejects = []) {
     .filter((m) => Array.isArray(m) && goodId(m[0]) && Number.isFinite(Number(m[1])));
   const off = (Array.isArray(rejects) ? rejects : []).slice(0, 500).filter(goodId).map(String);
   if (list.length) {
-    await env.DB.batch(list.map(([pid, score]) => env.DB.prepare(`INSERT OR IGNORE INTO photo_labels (photo_id, label, kind, score)
-      SELECT ?1, ?2, 'look', ?3 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?1) AND NOT EXISTS (SELECT 1 FROM tags WHERE photo_id = ?1 AND tag = ?2)`)
-      .bind(String(pid), row.label, Math.max(0, Math.min(1, Number(score))))));
+    // The tag replaces the spotted label, which would only repeat it.
+    await env.DB.batch(list.flatMap(([pid]) => [
+      env.DB.prepare('INSERT OR IGNORE INTO tags (photo_id, tag) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?1)').bind(String(pid), row.label),
+      env.DB.prepare("DELETE FROM photo_labels WHERE photo_id = ? AND label = ? AND kind = 'look' AND hidden = 0").bind(String(pid), row.label),
+    ]));
+    await noteTags(env, [row.label]);
   }
   if (off.length) {
     await env.DB.batch(off.map((pid) => env.DB.prepare(`INSERT INTO photo_labels (photo_id, label, kind, hidden)
@@ -70,6 +76,60 @@ export async function spottedAs(env, label) {
   label = cleanLabel(String(label || '').slice(0, 40));
   if (!label) return [];
   return (await env.DB.prepare("SELECT photo_id FROM photo_labels WHERE label = ? AND hidden = 0 AND kind != 'text' LIMIT 2000").bind(label).all()).results.map((r) => r.photo_id);
+}
+
+const DIMS = 512; // the picture model's numbers per photo (public/scenes.js)
+const MAX_EXAMPLES = 500; // newest tagged photos averaged per priority
+
+/** Unpacks a photo's numbers (public/scenes.js packVector: 512 signed bytes, base64) to unit length. */
+function unpackUnit(s) {
+  const bin = atob(s), v = new Float32Array(DIMS);
+  let n = 0;
+  for (let k = 0; k < DIMS; k++) { v[k] = (bin.charCodeAt(k) << 24) >> 24; n += v[k] * v[k]; }
+  n = Math.sqrt(n) || 1;
+  for (let k = 0; k < DIMS; k++) v[k] /= n;
+  return v;
+}
+/** Packs numbers the same way public/scenes.js packVector does. */
+function packVector(v) {
+  let max = 0, bin = '';
+  for (let k = 0; k < DIMS; k++) max = Math.max(max, Math.abs(v[k]));
+  for (let k = 0; k < DIMS; k++) bin += String.fromCharCode(Math.round((v[k] / (max || 1)) * 127) & 255);
+  return btoa(bin);
+}
+
+/**
+ * Hourly: each priority learns from every photo now tagged with it, so tagging in Review or on the photo
+ * screen sharpens it with nobody coming back to the admin page. Cheap when nothing changed: one count per
+ * priority; the photos' numbers are only read when that count moved. Returns how many were redone.
+ */
+export async function refreshExamples(env) {
+  const items = (await env.DB.prepare('SELECT id, label, examples_n FROM look_for').all()).results;
+  let redone = 0;
+  for (const it of items) {
+    const { n } = await env.DB.prepare(`SELECT COUNT(*) AS n FROM tags t JOIN photo_vectors v ON v.photo_id = t.photo_id
+      WHERE t.tag = ?`).bind(it.label).first();
+    const count = Math.min(n, MAX_EXAMPLES);
+    if (count === it.examples_n) continue;
+    let examples = null;
+    if (count) {
+      const rows = (await env.DB.prepare(`SELECT v.vec FROM tags t JOIN photo_vectors v ON v.photo_id = t.photo_id
+        WHERE t.tag = ? ORDER BY v.updated_at DESC LIMIT ?`).bind(it.label, MAX_EXAMPLES).all()).results;
+      const sum = new Float32Array(DIMS);
+      let used = 0;
+      for (const r of rows) {
+        if (!validVector(r.vec)) continue;
+        const u = unpackUnit(r.vec);
+        for (let k = 0; k < DIMS; k++) sum[k] += u[k];
+        used++;
+      }
+      if (used) examples = packVector(sum);
+    }
+    await env.DB.prepare('UPDATE look_for SET examples = COALESCE(?, examples), examples_n = ? WHERE id = ?').bind(examples, count, it.id).run();
+    redone++;
+  }
+  if (redone) await forgetCached(env, CACHE);
+  return redone;
 }
 
 /** Photos already tagged with a word (examples for a thing to look for). */

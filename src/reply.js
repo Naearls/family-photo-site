@@ -4,7 +4,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The friendly text of the confirmation. */
 export function confirmationText(summary, siteUrl) {
-  const { saved, duplicates, tags, people, videos, pdfs = 0, linkProblems = [] } = summary;
+  const { saved, duplicates, tags, people, videos, pdfs = 0, linkProblems = [], queued = [] } = summary;
   const photos = saved.length - videos - pdfs;
   const lines = [];
   if (saved.length) {
@@ -20,12 +20,24 @@ export function confirmationText(summary, siteUrl) {
   } else if (duplicates.length) {
     lines.push(`Thanks! ${duplicates.length === 1 ? 'That photo is' : 'Those photos are'} already on the family timeline, so we didn’t add ${duplicates.length === 1 ? 'it' : 'them'} again:`, siteUrl);
     if (tags.length || people.length) lines.push('', 'We added your tags and names to the existing photos.');
+  } else if (queued.length) {
+    lines.push('Thanks! We got your email.');
   } else if (linkProblems.length) {
     lines.push('We got your email, but couldn’t add anything from it yet.');
   } else {
     lines.push('We got your email, but didn’t find any photos, videos or PDFs attached.',
       '', 'To add photos, attach them to an email and send it to this address.',
       `Large videos can be added with the Upload button on the site: ${siteUrl}`);
+  }
+  for (const q of queued) {
+    const name = q.title ? `“${q.title}”` : `your ${q.provider} link`;
+    lines.push('', q.nothing
+      ? `Everything in ${name} is already on the site, so there was nothing new to add.`
+      : `We’re bringing in ${q.total ? plural(q.total, 'photo or video', 'photos and videos') : 'the photos'} from ${name}. They’ll show up on the site over the next few minutes, ready to look over on the Review page: ${siteUrl}/review`);
+    if (!q.nothing && (tags.length || people.length) && !saved.length) {
+      if (tags.length) lines.push(`Tags: ${tags.join(', ')}`);
+      if (people.length) lines.push(`People: ${people.join(', ')}`);
+    }
   }
   if (linkProblems.length) {
     lines.push('', 'Something needs a look:', ...linkProblems.map((p) => `- ${p}`), '', `Upload button: ${siteUrl}/upload`);

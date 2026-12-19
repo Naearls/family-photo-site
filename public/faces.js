@@ -1,6 +1,7 @@
 // Face recognition helpers shared by the admin and review pages.
 // Everything runs in this browser using face-api (bundled under /vendor), so faces never leave the computer.
 import { samplesNear } from './face-years.js';
+import { whenCalm } from './calm.js';
 export { photoYear } from './face-years.js';
 
 // How sure the site must be before it puts a name on a face. A wrong name that gets approved teaches the site
@@ -283,6 +284,7 @@ export async function videoFrameFaces(url, n = VIDEO_FACE_FRAMES) {
       video.currentTime = t;
       await new Promise((r) => { video.onseeked = r; setTimeout(r, 8000); });
       await new Promise((r) => { video.requestVideoFrameCallback?.(r); setTimeout(r, 500); }); // the new frame is drawn
+      await whenCalm(); // between frames, wait until the person isn't clicking or typing (calm.js)
       c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
       frames.push(await detect(c));
     }

@@ -2,6 +2,7 @@
 // never depends on an outside CDN. Runs automatically before `wrangler dev`/`deploy`.
 import { cpSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { schemaModule } from './demo-schema.mjs';
+import { codeFilesModule } from './code-files.mjs';
 
 const pkg = 'node_modules/@vladmandic/face-api';
 mkdirSync('public/vendor/models', { recursive: true });
@@ -141,6 +142,10 @@ try {
 // The demo site builds its own database from the same migrations (src/demo.js).
 writeFileSync('src/demo-schema.js', schemaModule());
 console.log('Demo database schema written to src/demo-schema.js');
+
+// The site's code files, what each imports, and their version (src/code-files-serve.js).
+writeFileSync('src/code-files.js', codeFilesModule());
+console.log('Code file list written to src/code-files.js');
 
 // Which GitHub repository and Worker this build came from, so Admin › Updates can link to the
 // right "Get updates" page (src/updates.js). Only the owner/name is kept, never any credentials.

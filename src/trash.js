@@ -5,6 +5,7 @@
 // The hourly Dropbox backup never deletes, so a photo already backed up stays in Dropbox.
 
 import { stalePhotoStatement } from './face-samples.js';
+import { tileKey } from './tiles.js';
 
 export const TRASH_DAYS = 30;
 export const TRASH_LIMIT = 500;     // photos per request
@@ -110,11 +111,11 @@ function insert(db, table, row, verb = 'INSERT OR IGNORE') {
 /** The files a trashed photo owns: its own, plus those of copies merged into it (unless split off again). */
 function filesOf(snapshot) {
   const { photo, rows = {} } = JSON.parse(snapshot);
-  const keys = [photo.r2_key, photo.thumb_key, photo.original_key];
+  const keys = [photo.r2_key, photo.thumb_key, tileKey(photo.thumb_key), photo.original_key];
   for (const st of rows.photo_stories || []) keys.push(st.r2_key); // voice stories go with the photo
   for (const m of rows.photo_merges || []) {
     if (m.split_at) continue;
-    try { const d = JSON.parse(m.snapshot).photo || {}; keys.push(d.r2_key, d.thumb_key, d.original_key); } catch { /* ignore */ }
+    try { const d = JSON.parse(m.snapshot).photo || {}; keys.push(d.r2_key, d.thumb_key, tileKey(d.thumb_key), d.original_key); } catch { /* ignore */ }
   }
   return keys.filter(Boolean);
 }

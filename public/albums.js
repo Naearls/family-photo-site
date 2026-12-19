@@ -1,10 +1,11 @@
 // Albums page: albums the family makes by hand (src/family-albums.js), themed albums the site makes
 // by itself (src/albums.js), and one album's photos.
-import { $, api, myName, setupPage, tile, thumb, withAge } from './common.js';
+import { $, api, myName, setupPage, tile, thumb, useTile, withAge } from './common.js';
 import { openPhotoPicker } from './album-picker.js';
 import { showPhotos } from './viewer.js';
 import { showHeicFallback } from './heic.js';
 import { openShare } from './share.js';
+import { blockPicking, pickable, selectButton, setPicking } from './pick-photos.js';
 
 const SECTIONS = [
   { kind: 'memory', title: 'In loving memory' },
@@ -18,7 +19,8 @@ function card(a) {
   const link = Object.assign(document.createElement('a'), { className: 'album-card', href: `/albums?album=${encodeURIComponent(a.key)}` });
   const pic = Object.assign(document.createElement('span'), { className: 'album-cover' });
   if (a.cover && (a.cover.thumb_key || a.cover.content_type.startsWith('image/'))) {
-    const img = Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: '', src: thumb(a.cover) });
+    const img = Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: '' });
+    if (!useTile(img, a.cover, '(max-width: 480px) 50vw, 260px')) img.src = thumb(a.cover);
     showHeicFallback(img, a.cover, thumb);
     pic.append(img);
   }
@@ -75,11 +77,11 @@ async function loadMore() {
   state.photos.push(...data.photos);
   state.nextOffset = data.nextOffset;
   const order = state.photos;
-  $('album-grid').append(...data.photos.map((p) => tile(p, {
+  $('album-grid').append(...data.photos.map((p) => pickable(tile(p, {
     label: p.people.length ? p.people.map((x) => withAge(x, p.taken_at)).join(', ') : '',
     // The list can lose photos (taken out from the photo screen), so look the photo up when it's tapped.
     onClick: (e) => (state.takingOut ? choose(p, e.currentTarget) : showPhotos(order, order.indexOf(p), { more: loadMore, album: familyAlbum() })),
-  })));
+  }), p)));
   $('more').hidden = data.nextOffset === null;
   $('album-empty').hidden = state.photos.length > 0 || !state.album || state.album.kind !== 'family';
   return data.nextOffset !== null;
@@ -135,6 +137,7 @@ function drawTakeOut() {
 }
 
 function setTakingOut(on) {
+  if (on) setPicking(false); // one kind of ticking at a time
   state.takingOut = on;
   state.chosen.clear();
   $('album-grid').classList.toggle('taking-out', on);
@@ -226,6 +229,9 @@ async function showAlbum(key) {
   $('more').addEventListener('click', loadMore);
   $('share-album').hidden = !a;
   $('share-album').addEventListener('click', () => openShare({ kind: 'album', target: key }));
+  // "☐ Select": tick some of the album's photos to share or put in another album (pick-photos.js).
+  blockPicking(() => state.takingOut);
+  $('share-album').after(selectButton({ className: 'secondary' }));
   if (a?.kind === 'family') setUpFamilyTools();
   await loadMore();
 }

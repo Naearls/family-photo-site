@@ -2,11 +2,10 @@
 // (src/share.js), lets you copy or send it, and stop it again. Used by the photo viewer and albums page.
 import { $, api, myName } from './common.js';
 
+// New links last a week or a month (asked for 2026-12-16). Links made before keep their own end date.
 export const EXPIRY_CHOICES = [
   { days: 30, label: 'For a month' },
   { days: 7, label: 'For a week' },
-  { days: 365, label: 'For a year' },
-  { days: 0, label: 'Until someone stops it' },
 ];
 
 const HTML = `

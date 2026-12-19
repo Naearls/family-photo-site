@@ -8,7 +8,7 @@
 // made the first time it's needed, unless SESSION_SECRET is set as a Worker secret.
 
 export const EDITABLE = { site_name: 60, admin_name: 60 };
-import { savedHashes } from './passwords.js';
+import { savedHashes, savedLogins } from './passwords.js';
 
 const ENV_NAMES = { site_name: 'SITE_NAME', site_url: 'SITE_URL', admin_name: 'ADMIN_NAME', session_secret: 'SESSION_SECRET' };
 const DEFAULTS = { site_name: 'Family Photos', admin_name: 'Admin' };
@@ -67,6 +67,9 @@ export async function withSettings(env) {
   // Passwords changed on the admin page (src/passwords.js), and the salts that sign each role's cookies.
   out.PASSWORD_HASHES = await savedHashes(saved, env);
   out.SESSION_STAMPS = Object.fromEntries(Object.entries(out.PASSWORD_HASHES).map(([r, h]) => [r, h.split(':')[0]]));
+  // The admin's extra named logins (Admin › Passwords › More logins), each with its own password.
+  out.LOGINS = savedLogins(saved);
+  if (saved.login_salt) out.LOGIN_SALT = saved.login_salt;
   // Emails the site sends come from its photo email domain once it has seen one.
   const mailDomain = String(saved.photo_address || '').split('@')[1];
   if (!out.MAIL_DOMAIN && mailDomain) out.MAIL_DOMAIN = mailDomain;

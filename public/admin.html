@@ -14,167 +14,45 @@
   <meta name="apple-mobile-web-app-title" content="Family Photos">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body class="admin admin-page">
+<body class="admin">
   <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
     <h1>Admin</h1>
-    <nav><a href="/setup">Getting started</a> <a href="/admin/review">Review photos</a> <a href="/admin/people">People</a> <a href="/admin/tags">Tags &amp; names</a> <a href="/fixes">Suggested fixes</a> <a href="/trash">Trash</a> <a href="/speed">Speed test</a> <a href="/">Back to photos</a> <a href="/logout">Log out</a></nav>
+    <nav><a href="/">Back to photos</a> <a href="/logout">Log out</a></nav>
   </header>
 
-  <div class="admin-layout">
-  <nav class="admin-jump" id="admin-jump" aria-label="Jump to a section">
-    <a href="#setup-banner" hidden>Finish setting up</a>
-    <a href="#new-photos">New photos</a>
-    <a href="#photo-dates">Photo dates</a>
-    <a href="#spotted">Search by what’s in photos</a>
-    <a href="#look-for">Things to look for</a>
-    <a href="#people">Family &amp; people</a>
-    <a href="#tags-names">Tags &amp; names</a>
-    <a href="#senders-panel">Who can email photos</a>
-    <a href="#passwords">Passwords</a>
-    <a href="#weekly">Sunday photo email</a>
-    <a href="#backup">Dropbox backup</a>
-  </nav>
-  <div class="admin-sections">
-
-  <section class="panel admin-setup-banner" id="setup-banner" hidden>
-    <h2>Finish setting up</h2>
-    <p class="row"><span id="setup-progress"></span> <a class="button" href="/setup">Getting started</a></p>
-  </section>
-
-  <section class="panel" id="new-photos">
+  <main class="admin-index">
+    <p class="muted">Everything for looking after the site, one page each. Pick what you need.</p>
+    <h2>Start here</h2>
+    <ul class="admin-links">
+      <li id="card-setup"><a href="/setup"><strong>Getting started</strong><em class="admin-note" id="setup-progress"></em><span>The step-by-step list for setting up the site: its name and web address, the photo email address, who can send photos, and adding your family. Come back any time; finished steps tick themselves off.</span></a></li>
+    </ul>
     <h2>New photos</h2>
-    <p class="muted">Check who is in new photos, approve lots at once, and add people or tags to many photos together. Face matching happens in your browser, so faces never leave your computer.</p>
-    <p class="row"><a class="button" href="/admin/review">Review photos</a> <span id="pending-count" class="muted"></span></p>
-    <p class="muted small-text">When the same picture comes in twice, the copies are merged into one. To check those or split two apart, see <a href="/admin/review?show=merges">Merged copies</a> on Review.</p>
-  </section>
-
-  <section class="panel" id="photo-dates">
-    <h2>Photo dates</h2>
-    <p class="muted">Some photos came in showing the day they were uploaded instead of the day they were taken, because the site couldn’t read the date inside newer iPhone photos and big videos. This looks inside every photo still marked “needs a date” and fills in the real date (and place) wherever the file has one. Dates you typed in yourself are never changed.</p>
-    <p class="row"><button type="button" id="redate">Find the real dates</button> <span id="redate-status" class="muted" role="status"></span></p>
-  </section>
-
-  <section class="panel" id="spotted">
-    <h2>Search by what’s in photos</h2>
-    <p class="muted">The site spots things in photos (a dog, a cake, the beach, words on a sign or a jersey) so search finds them even when nobody tagged them. It looks at videos every 5 seconds. This happens in your browser, so photos never leave your computer. New photos are looked at on Review, and computers with the site open catch up on older ones by themselves; this button does all of them now. Keep this page open while it runs.</p>
-    <p class="row"><button type="button" id="scan-labels">Scan now</button> <button type="button" id="scan-stop" class="link" hidden>Stop</button> <span id="scan-status" class="muted" role="status"></span></p>
-  </section>
-
-  <section class="panel" id="look-for">
-    <h2>Things to look for</h2>
-    <p class="muted">Teach the photo scan about things that matter to your family (fishing, the lake house, dance recitals, a red tractor). Each one is checked against every photo already on the site right away: tap the photos it got right, and only those get it. Photos already tagged with that word, and the ones you tick, teach it what to look for, so it gets better on new photos. Photos where it’s spotted show up in search for that word, and Review suggests it as a tag. This happens in your browser; the first time it downloads the picture model’s word list (about 35 MB).</p>
-    <form id="look-add" class="look-add">
-      <label>Look for <input id="look-label" maxlength="40" placeholder="fishing" required autocomplete="off"></label>
-      <label>Describe it <span class="muted">(optional)</span> <input id="look-phrase" maxlength="200" placeholder="people fishing from a dock" autocomplete="off"></label>
-      <p class="row"><button type="submit" id="look-preview">Preview</button> <span id="look-status" class="muted" role="status"></span></p>
-    </form>
-    <div id="look-found" class="look-found" hidden>
-      <p class="row"><button type="button" id="look-save">Save</button> <button type="button" id="look-more" class="secondary" hidden>Find more like the ticked ones</button> <button type="button" id="look-all" class="link">Tick all</button> <button type="button" id="look-cancel" class="link">Cancel</button></p>
-      <div id="look-grid" class="grid"></div>
-    </div>
-    <ul id="look-list" class="look-list"></ul>
-  </section>
-
-  <section class="panel" id="people">
-    <h2>Family &amp; tagged people</h2>
-    <p class="muted">Everyone who can be tagged on photos: family with face recognition, pets, and people tagged by hand only (friends’ kids, say), with no face data kept. Add people, pick face samples, set birthdays, and choose how each person is recognized.</p>
-    <p class="row"><a class="button" href="/admin/people">Family &amp; tagged people</a></p>
-  </section>
-
-  <section class="panel" id="tags-names">
-    <h2>Tags &amp; names</h2>
-    <p class="muted">Fix a misspelled tag or person’s name on every photo at once, put two together (say #pool and #swimming pool), or take a tag or name off every photo.</p>
-    <p class="row"><a class="button" href="/admin/tags">Tags &amp; names</a></p>
-  </section>
-
-  <section class="panel" id="senders-panel">
-    <h2>Who can email photos in</h2>
-    <p class="muted">Only these addresses can send photos to the site. Mail from anyone else is turned away.</p>
-    <form id="add-sender" class="row">
-      <input name="name" placeholder="Name, e.g. Grandma">
-      <input name="email" type="email" placeholder="grandma@example.com" required>
-      <button type="submit">Add</button>
-    </form>
-    <ul id="senders" class="list"></ul>
-  </section>
-
-  <section class="panel" id="updates" hidden>
-    <h2>Updates</h2>
-    <p id="updates-current"></p>
-    <div id="updates-new" hidden>
-      <p><strong id="updates-headline"></strong></p>
-      <div id="updates-notes"></div>
-      <p class="muted">To install it: open the update page (sign in to GitHub if it asks), press <strong>Run workflow</strong>, leave the version box empty, and press the green <strong>Run workflow</strong> button. Your site switches over in about 3 minutes. Your photos, names and settings aren’t touched.</p>
-      <p class="row"><a class="button" id="updates-go" target="_blank" rel="noopener">Open the update page</a></p>
-    </div>
-    <details id="updates-back" hidden>
-      <summary>Go back to the version before</summary>
-      <p class="muted">Open the <a id="updates-back-link" target="_blank" rel="noopener">update page</a>, press <strong>Run workflow</strong>, type <strong id="updates-previous"></strong> in the version box, and run it. If the site isn’t working at all, Cloudflare can switch back at once: open your site’s <a id="updates-cf" target="_blank" rel="noopener">Deployments in Cloudflare</a> and choose <strong>Rollback</strong> on the one before.</p>
-    </details>
-    <p class="row"><button type="button" id="updates-check">Check for updates</button> <span id="updates-status" class="muted" role="status"></span></p>
-  </section>
-
-  <section class="panel" id="passwords">
-    <h2>Passwords</h2>
-    <p class="muted">Change a password here any time. Everyone using the old one is signed out and needs the new one; nobody else is affected.</p>
-    <form class="row password-form" data-role="family">
-      <label>Family password <span class="muted small-text" data-source></span>
-        <input name="password" type="text" autocomplete="off" minlength="6" placeholder="New family password" required></label>
-      <button type="submit">Change</button> <span class="muted" role="status"></span>
-    </form>
-    <form class="row password-form" data-role="admin">
-      <label>Admin password (yours) <span class="muted small-text" data-source></span>
-        <input name="password" type="password" autocomplete="new-password" minlength="6" placeholder="New admin password" required></label>
-      <button type="submit">Change</button> <span class="muted" role="status"></span>
-    </form>
-    <form class="row password-form" data-role="demo">
-      <label>Demo (tester) password <span class="muted small-text" data-source></span>
-        <input name="password" type="text" autocomplete="off" minlength="6" placeholder="Opens the demo site with made-up photos" required></label>
-      <button type="submit">Set</button> <button type="button" data-off hidden>Turn the demo off</button> <span class="muted" role="status"></span>
-    </form>
-  </section>
-
-  <section class="panel" id="weekly">
-    <h2>Sunday photo email</h2>
-    <p class="muted">Who gets the weekly “new photos” email, whether it is set up, and a button to send this week’s now to see it.</p>
-    <p class="row"><a class="button" href="/weekly">Sunday photo email</a></p>
-  </section>
-
-
-  <section class="panel" id="backup">
-    <h2>Dropbox backup</h2>
-    <p class="muted">Every hour, new photos and videos are copied to your Dropbox, into Apps › (your app’s name). Once a day a copy of the names, tags and captions goes there too. Photos deleted here stay in Dropbox. The site can only see that one folder, nothing else in your Dropbox.</p>
-    <p id="backup-message" hidden></p>
-    <p id="backup-summary" class="muted">Loading…</p>
-
-    <h3>1. Dropbox app</h3>
-    <p class="muted">In the Dropbox app’s Settings tab, add this Redirect URI: <code id="backup-redirect"></code></p>
-    <form id="backup-key" class="row">
-      <input name="appKey" placeholder="App key from the Dropbox app’s Settings tab" autocomplete="off" spellcheck="false">
-      <button type="submit">Save app key</button>
-    </form>
-
-    <h3>2. Connect</h3>
-    <div class="row">
-      <a id="backup-connect" class="button" href="/api/admin/backup/connect">Connect Dropbox</a>
-      <button type="button" id="backup-run">Back up now</button>
-      <button type="button" id="backup-disconnect" class="danger">Disconnect</button>
-    </div>
-
-    <h3>3. Monthly “all good” email</h3>
-    <p class="muted">Sent on the 1st of each month, plus a warning if the backup stops working for 2 days. The address must first be added and confirmed in Cloudflare under Email Routing › Destination addresses.</p>
-    <form id="backup-report" class="row">
-      <input name="reportTo" type="email" placeholder="you@example.com">
-      <button type="submit">Save</button>
-      <button type="button" id="backup-test">Send a test</button>
-    </form>
-  </section>
-  </div>
-  </div>
+    <ul class="admin-links">
+      <li><a href="/admin/review"><strong>Review photos</strong><em class="admin-note" id="pending-count"></em><span>Every new photo waits here. Check who is in it, add tags, a caption or a date, then approve it. You can do lots of photos at once.</span></a></li>
+      <li><a href="/admin/review?show=merges"><strong>Merged copies</strong><span>When the same picture is sent twice, the site keeps just one. Look here to see those, or to split two apart if it got it wrong.</span></a></li>
+      <li><a href="/admin/senders"><strong>Who can email photos in</strong><span>The list of email addresses allowed to send photos to the site. Email from anyone not on the list is turned away.</span></a></li>
+      <li><a href="/admin/dropbox-links"><strong>Dropbox folder links</strong><span>A one-time setup so the family can add a whole shared Dropbox folder of photos by pasting or emailing its link.</span></a></li>
+      <li><a href="/fixes"><strong>Suggested fixes</strong><span>Changes family members have suggested, like a wrong date or name. Accept or turn down each one.</span></a></li>
+      <li><a href="/trash"><strong>Trash</strong><span>Deleted photos stay here for 30 days. Bring one back, or delete it for good.</span></a></li>
+    </ul>
+    <h2>People, tags and search</h2>
+    <ul class="admin-links">
+      <li><a href="/admin/people"><strong>Family and people</strong><span>Everyone who can be tagged in photos: family, pets, and friends tagged by hand. Add people, set birthdays, and show the site a few photos of each face so it can recognize them.</span></a></li>
+      <li><a href="/admin/tags"><strong>Tags and names</strong><span>Fix a misspelled tag or name on every photo at once, combine two tags that mean the same thing, or remove one completely.</span></a></li>
+      <li><a href="/admin/photo-search"><strong>Photo scanning priorities</strong><span>The site already recognizes everyday things in photos (a dog, a cake, the beach) so search finds them without tags. Pick the things your family cares about most, like the lake house, so it focuses on finding those too.</span></a></li>
+    </ul>
+    <h2>Keeping the site safe</h2>
+    <ul class="admin-links">
+      <li id="card-passwords"><a href="/admin/passwords"><strong>Passwords</strong><span>Give people or groups their own family or admin logins, see where the main passwords are set, or set the demo password for people trying out a pretend copy of the site.</span></a></li>
+      <li><a href="/admin/backup"><strong>Dropbox backup</strong><span>Keep a second copy of every photo and video in your Dropbox, copied automatically every hour.</span></a></li>
+      <li><a href="/weekly"><strong>Sunday photo email</strong><span>A weekly email of the newest photos. Choose who gets it, or send this week’s now to see what it looks like.</span></a></li>
+      <li id="card-updates" hidden><a href="/admin/updates"><strong>Updates</strong><em class="admin-note" id="updates-note"></em><span>See whether a newer version of the site is ready, with new features and fixes, and how to switch to it.</span></a></li>
+      <li><a href="/speed"><strong>Speed test</strong><span>If the site feels slow, this checks which part is slow so it can be fixed.</span></a></li>
+    </ul>
+  </main>
 
   <script src="/admin.js" type="module"></script>
-  <script src="/backup-admin.js" type="module"></script>
-  <script src="/admin-look-for.js" type="module"></script>
   <script src="/upload-status.js" type="module"></script>
   <script src="/phone-app.js" type="module"></script>
 </body>

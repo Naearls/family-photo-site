@@ -3,6 +3,7 @@
 // phones ask first, since it downloads about 35 MB the first time.
 import { $, api, tile, withAge } from './common.js';
 import { showPhotos } from './viewer.js';
+import { pickable } from './pick-photos.js';
 import { describeSearch, forgetPhotos } from './describe-search.js';
 
 const LOADED = 'describeLoaded'; // set once the words half has downloaded on this device
@@ -70,10 +71,10 @@ export async function showLooksLike(text, understood) {
   const list = found.map((f) => byId.get(f.id)).filter(Boolean);
   note.textContent = `${list.length} found by what's in them, best matches first.`;
   if (list.length) $('nomatch').hidden = true; // "No photos match" is only about the tags and words
-  grid.replaceChildren(...list.map((p, i) => tile(p, {
+  grid.replaceChildren(...list.map((p, i) => pickable(tile(p, {
     label: p.people.length ? p.people.map((x) => withAge(x, p.taken_at)).join(', ') : '',
     onClick: () => showPhotos(list, i),
-  })));
+  }), p)));
 }
 
 /** Hides the row (search cleared). */

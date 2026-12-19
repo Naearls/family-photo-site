@@ -3,6 +3,8 @@
 // a browser with pdf.js (copied into /vendor/pdfjs at build time) and saved as the thumbnail, the same
 // way video thumbnails are made. Whichever page meets a PDF without a picture first makes it.
 
+import { saveTileFromBlob } from './tiles.js';
+
 const BASE = '/vendor/pdfjs';
 const SIDE = 1000;       // pixels on the long side: sharp on the timeline, readable-ish in the viewer
 const QUALITY = 0.85;
@@ -70,6 +72,7 @@ export function ensurePdfThumb(p) {
       const res = await fetch(`/api/admin/photos/${encodeURIComponent(p.id)}/thumb`, { method: 'PUT', body: blob, credentials: 'same-origin' });
       if (!res.ok) throw new Error(`Saving the PDF picture failed (${res.status})`);
       p.thumb_key = (await res.json()).thumb_key;
+      await saveTileFromBlob(p.id, blob, { top: true }).catch((err) => console.warn('Making the grid tile failed', err));
       return p.thumb_key;
     }).catch((err) => { console.warn('PDF picture failed', err); return null; });
     chain = job;

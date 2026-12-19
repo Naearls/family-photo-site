@@ -53,7 +53,14 @@ function loadWords() {
     const bytes = new Uint8Array(info.size);
     let at = 0;
     for (const p of parts) { bytes.set(new Uint8Array(p), at); at += p.byteLength; }
-    const session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+    let session;
+    try {
+      session = await ort.InferenceSession.create(bytes.slice(), { executionProviders: ['wasm'] });
+    } catch (err) {
+      if (!ort.env.wasm.proxy) throw err;
+      ort.env.wasm.proxy = false; // this browser can't run it in a worker (scenes.js): on the page, then
+      session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+    }
     return { ort, session, split: wordSplitter(pieces), info, rowFiles: new Map() };
   })();
   words.catch(() => { words = null; }); // try again next time

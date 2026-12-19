@@ -28,6 +28,8 @@
     <p class="error" id="setup" hidden>The site’s passwords aren’t set up yet. Add FAMILY_PASSWORD and ADMIN_PASSWORD as secrets under the Worker’s Settings → Variables and Secrets.</p>
   </form>
   <script>
+    // Who was logged in on this device (public/common.js whoAmI): forgotten, so the next login starts afresh.
+    try { localStorage.removeItem('fp_me'); } catch {}
     const q = new URLSearchParams(location.search);
     if (q.has('wrong')) document.getElementById('wrong').hidden = false;
     if (q.has('setup')) document.getElementById('setup').hidden = false;

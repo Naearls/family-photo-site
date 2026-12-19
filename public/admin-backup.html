@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Dropbox backup · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
+    <h1>Dropbox backup</h1>
+    <nav><a href="/admin">‹ Admin</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <section class="panel" id="backup">
+    <p>Keeps a second copy of every photo and video in your own Dropbox, so nothing is lost if something ever goes wrong with the site. New photos are copied every hour, and once a day a list of everyone’s names, tags and captions goes there too.</p>
+    <p class="muted">Everything lands in one folder, Dropbox › Apps › (your app’s name). The site can only see that folder, nothing else in your Dropbox. Photos deleted from the site stay in Dropbox.</p>
+    <p id="backup-message" hidden></p>
+    <p id="backup-summary" class="muted">Loading…</p>
+
+    <h3>1. Make a Dropbox app</h3>
+    <p class="muted">In the Dropbox app’s Settings tab, add this Redirect URI: <code id="backup-redirect"></code></p>
+    <form id="backup-key" class="row">
+      <input name="appKey" placeholder="App key from the Dropbox app’s Settings tab" autocomplete="off" spellcheck="false">
+      <button type="submit">Save app key</button>
+    </form>
+
+    <h3>2. Connect</h3>
+    <div class="row">
+      <a id="backup-connect" class="button" href="/api/admin/backup/connect">Connect Dropbox</a>
+      <button type="button" id="backup-run">Back up now</button>
+      <button type="button" id="backup-disconnect" class="danger">Disconnect</button>
+    </div>
+
+    <h3>3. Monthly “all good” email</h3>
+    <p class="muted">On the 1st of each month you get an email saying the backup is working, and a warning if it ever stops for 2 days. The address must first be added and confirmed in Cloudflare under Email Routing › Destination addresses.</p>
+    <form id="backup-report" class="row">
+      <input name="reportTo" type="email" placeholder="you@example.com">
+      <button type="submit">Save</button>
+      <button type="button" id="backup-test">Send a test</button>
+    </form>
+  </section>
+
+  <script src="/backup-admin.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+  <script src="/phone-app.js" type="module"></script>
+</body>
+</html>

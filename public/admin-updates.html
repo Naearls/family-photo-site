@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+  <title>Updates · Family Photos</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#c2603a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Family Photos">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header class="top">
+    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
+    <h1>Updates</h1>
+    <nav><a href="/admin">‹ Admin</a> <a href="/">Back to photos</a></nav>
+  </header>
+
+  <section class="panel" id="updates">
+    <p>Now and then the site gets new features and fixes. This page tells you when a newer version is ready and how to switch to it. Your photos, names and settings are never touched by an update.</p>
+    <p id="updates-current" class="muted">Checking…</p>
+    <div id="updates-new" hidden>
+      <p><strong id="updates-headline"></strong></p>
+      <div id="updates-notes"></div>
+      <p class="muted">To install it: open the update page (sign in to GitHub if it asks), press <strong>Run workflow</strong>, leave the version box empty, and press the green <strong>Run workflow</strong> button. Your site switches over in about 3 minutes.</p>
+      <p class="row"><a class="button" id="updates-go" target="_blank" rel="noopener">Open the update page</a></p>
+    </div>
+    <details id="updates-back" hidden>
+      <summary>Go back to the version before</summary>
+      <p class="muted">Open the <a id="updates-back-link" target="_blank" rel="noopener">update page</a>, press <strong>Run workflow</strong>, type <strong id="updates-previous"></strong> in the version box, and run it. If the site isn’t working at all, Cloudflare can switch back at once: open your site’s <a id="updates-cf" target="_blank" rel="noopener">Deployments in Cloudflare</a> and choose <strong>Rollback</strong> on the one before.</p>
+    </details>
+    <p class="row"><button type="button" id="updates-check">Check for updates</button> <span id="updates-status" class="muted" role="status"></span></p>
+  </section>
+
+  <script src="/admin-updates.js" type="module"></script>
+  <script src="/upload-status.js" type="module"></script>
+  <script src="/phone-app.js" type="module"></script>
+</body>
+</html>

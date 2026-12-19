@@ -47,6 +47,23 @@ start().catch((err) => console.warn('Upload badge failed', err));
 
 // Links queued on the Upload page come in on the server; this browser queued one, so show how far
 // they've got and lend a hand while a page is open (link-queue.js). The Upload page shows its own list.
+const DONE_SHOW_MS = 60000;
+const DONE_KEY = 'fp_link_done_at';
+let doneTimer = null;
+/** When this browser first showed "✓ added from links" (kept so a page change doesn't restart the minute). */
+function doneShownAt() {
+  try {
+    const at = Number(localStorage.getItem(DONE_KEY));
+    if (at) return at;
+    localStorage.setItem(DONE_KEY, String(Date.now()));
+  } catch { /* private mode */ }
+  return Date.now();
+}
+function finishDone() {
+  mark(false);
+  try { localStorage.removeItem(DONE_KEY); } catch { /* private mode */ }
+}
+
 async function links() {
   if (!marked() || location.pathname === '/upload') return;
   const since = (() => { try { return Number(localStorage.getItem('fp_link_jobs')) || 0; } catch { return 0; } })();
@@ -56,7 +73,7 @@ async function links() {
   const badge = document.createElement('a');
   badge.className = 'upload-badge link-badge';
   badge.setAttribute('role', 'status');
-  badge.addEventListener('click', () => { if (badge.dataset.done === 'true') mark(false); });
+  badge.addEventListener('click', () => { if (badge.dataset.done === 'true') finishDone(); });
   document.body.append(badge);
   onJobs((all) => {
     const list = mine(all);
@@ -67,13 +84,21 @@ async function links() {
       badge.href = '/upload';
       badge.dataset.done = 'false';
       badge.hidden = false;
+      clearTimeout(doneTimer);
+      try { localStorage.removeItem(DONE_KEY); } catch { /* private mode */ } // its minute starts once they're in
       return;
     }
     const added = list.reduce((n, j) => n + j.added, 0);
     if (!added) { badge.hidden = true; mark(false); return; }
+    // "Added" shows for about a minute (counted across pages), then goes for good so it isn't in the way.
+    const firstShown = doneShownAt();
+    const leftMs = DONE_SHOW_MS - (Date.now() - firstShown);
+    if (leftMs <= 0) { badge.hidden = true; finishDone(); return; }
+    clearTimeout(doneTimer);
+    doneTimer = setTimeout(() => { badge.hidden = true; finishDone(); }, leftMs);
     const finished = list.filter((j) => j.added);
     badge.textContent = `✓ ${added.toLocaleString()} added from ${finished.length === 1 ? 'a link' : 'links'} · tap to add names`;
-    badge.href = finished.length === 1 ? `/review?batch=${encodeURIComponent(finished[0].batchId)}` : '/review';
+    badge.href = finished.length === 1 ? `/review?batch=${encodeURIComponent(finished[0].batchId)}&pending=1${finished[0].kind === 'album' && finished[0].title ? `&name=${encodeURIComponent(finished[0].title)}` : ''}` : '/review';
     badge.dataset.done = 'true';
     badge.hidden = false;
   });

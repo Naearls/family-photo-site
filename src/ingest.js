@@ -303,7 +303,7 @@ export function mediaType(mimeType, filename) {
  * insertPhoto(row, tags, personIds), mergeInto(id, tags, personIds, caption).
  * Returns a summary used for the confirmation email.
  */
-export async function ingestEmail(raw, { sender, store, now = new Date(), newId = () => crypto.randomUUID(), fetchImpl = fetch }) {
+export async function ingestEmail(raw, { sender, store, now = new Date(), newId = () => crypto.randomUUID(), fetchImpl = fetch, queueLink = null }) {
   const email = await PostalMime.parse(raw);
   const subject = email.subject || '';
   const body = email.text || (email.html || '').replace(/<[^>]+>/g, ' ');
@@ -313,7 +313,7 @@ export async function ingestEmail(raw, { sender, store, now = new Date(), newId 
   const caption = captionFromSubject(subject);
   const emailDate = email.date ? new Date(email.date) : null;
   const batchId = newId();
-  const saved = [], duplicates = [], linkProblems = [];
+  const saved = [], duplicates = [], linkProblems = [], queued = [];
 
   const save = async (file) => {
     const r = await saveMedia(store, { ...file, caption, tags, personIds, sender, batchId, fallbackDate: emailDate, now, newId });
@@ -330,6 +330,21 @@ export async function ingestEmail(raw, { sender, store, now = new Date(), newId 
 
   // Share links (Gmail turns big attachments into Google Drive links).
   for (const link of findLinks(email.text, email.html)) {
+    // A whole folder or album (a shared Dropbox folder, an iCloud shared album) goes into the same
+    // queue as links pasted on the Upload page (src/link-queue.js), so it can take as long as it needs.
+    if (link.album && queueLink) {
+      let r;
+      try {
+        r = await queueLink(link.url, { tags, personIds, caption, sender, batchId });
+      } catch (err) {
+        console.error('Queueing an emailed link failed', err);
+        r = { error: 'couldn’t be opened just now. Please try again later, or paste it on the Upload page.' };
+      }
+      if (r.error) linkProblems.push(/^[A-Z]/.test(r.error) ? `${link.provider} link: ${r.error}` : `A ${link.provider} link ${r.error}`);
+      else if (r.nothing) queued.push({ provider: link.provider, title: r.title || '', total: r.total || 0, nothing: true });
+      else queued.push({ provider: link.provider, title: r.job?.title || '', total: r.job?.total || 0 });
+      continue;
+    }
     const got = await fetchLink(link, fetchImpl);
     if (got.error) { linkProblems.push(`A ${link.provider} link ${got.error}`); continue; }
     const file = { mimeType: got.contentType, filename: got.filename };
@@ -338,7 +353,7 @@ export async function ingestEmail(raw, { sender, store, now = new Date(), newId 
   }
 
   return {
-    subject, messageId: email.messageId || null, saved, duplicates, tags, linkProblems,
+    subject, messageId: email.messageId || null, saved, duplicates, tags, linkProblems, queued,
     people: people.map((p) => p.name),
     videos: saved.filter((r) => r.content_type.startsWith('video/')).length,
     pdfs: saved.filter((r) => isPdfType(r.content_type)).length,

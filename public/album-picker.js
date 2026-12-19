@@ -3,7 +3,7 @@
 //                            Tap an album to put the photos in, "− Take out" on an album that already has
 //                            some of them to take them out again, or type a name to make a new album with them.
 //   openPhotoPicker(album)   "Add photos" on an album's page: search or scroll, tap photos, add them.
-import { $, api, myName, thumb } from './common.js';
+import { $, api, myName, thumb, useTile } from './common.js';
 import { showHeicFallback } from './heic.js';
 import { closeOnBackdrop } from './dialog-close.js';
 
@@ -191,7 +191,8 @@ async function loadPhotos() {
 function cell(p) {
   const b = Object.assign(document.createElement('button'), { type: 'button', className: 'pl-cell pp-cell' });
   if (p.thumb_key || p.content_type.startsWith('image/')) {
-    const img = Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: p.caption || '', src: thumb(p) });
+    const img = Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: p.caption || '' });
+    if (!useTile(img, p, '100px')) img.src = thumb(p);
     showHeicFallback(img, p, thumb);
     b.append(img);
   } else b.append(p.content_type.startsWith('video/') ? '▶' : '📄');

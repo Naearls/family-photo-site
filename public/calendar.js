@@ -1,7 +1,8 @@
 // Calendar page: one month at a time, each day showing a photo and how many were taken.
-import { $, DAY, MONTH, MONTHS, api, asDate, pad, setupPage, thumb, tile, withAge } from './common.js';
+import { $, DAY, MONTH, MONTHS, api, asDate, pad, setupPage, thumb, tile, useTile, withAge } from './common.js';
 import { showPhotos } from './viewer.js';
 import { showHeicFallback } from './heic.js';
+import { pickable, selectButton, setPicking } from './pick-photos.js';
 
 let months = []; // [{ month: "2024-06", count }]
 let current = null;
@@ -28,6 +29,7 @@ async function init() {
   $('prev').addEventListener('click', () => step(-1));
   $('next').addEventListener('click', () => step(1));
   $('back').addEventListener('click', () => {
+    setPicking(false);
     if (history.state?.fromMonth) history.back();
     else { history.replaceState(null, '', `?month=${current}`); route(); }
   });
@@ -100,7 +102,8 @@ async function show(month) {
         mosaic.className = `cal-mosaic n${Math.min(pics.length, 4)}`;
         for (const p of pics.slice(0, 4)) {
           const img = document.createElement('img');
-          img.loading = 'lazy'; img.decoding = 'async'; img.alt = ''; img.src = thumb(p);
+          img.loading = 'lazy'; img.decoding = 'async'; img.alt = '';
+          if (!useTile(img, p, '(max-width: 480px) 14vw, 160px')) img.src = thumb(p);
           showHeicFallback(img, p, thumb);
           mosaic.append(img);
         }
@@ -132,10 +135,12 @@ async function openDay(day, push) {
   }
   list.reverse(); // morning first
   $('day-note').textContent = `${list.length} photo${list.length === 1 ? '' : 's'}. Tap one to see it full size.`;
-  $('day-grid').replaceChildren(...list.map((p, i) => tile(p, {
+  $('day-grid').replaceChildren(...list.map((p, i) => pickable(tile(p, {
     label: p.people.length ? p.people.map((x) => withAge(x, p.taken_at)).join(', ') : '',
     onClick: () => showPhotos(list, i),
-  })));
+  }), p)));
+  // "☐ Select": tick several to share or add to an album (pick-photos.js).
+  if (!$('day-note').nextElementSibling?.classList.contains('select-toggle')) $('day-note').after(selectButton());
 }
 
 init();

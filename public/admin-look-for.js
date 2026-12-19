@@ -1,9 +1,9 @@
-// Admin › "Things to look for": the family's own things for the photo scan to spot (src/look-for.js).
+// Admin › Photo scanning priorities (/admin/photo-search): the family's own things for the photo scan to spot (src/look-for.js).
 // The words are turned into the picture model's numbers here in the browser (describe-search.js) and
 // checked against every photo already scanned (their numbers are kept in this browser). Photos already
 // tagged with the word are used as examples, and so are the ones ticked in the preview: with examples,
 // photos are matched by looking like them, which is much more reliable than the words alone. Only the
-// ticked photos get the label; the unticked ones shown are kept off it. New photos are checked during
+// ticked photos get it as a real tag; the unticked ones shown are kept off it. New photos are checked during
 // their scan (label-scan.js).
 import { api, tile } from './common.js';
 import { describeVector, syncPhotoVectors, forgetPhotos } from './describe-search.js';
@@ -27,6 +27,7 @@ async function loadList() {
   const list = $('look-list');
   if (!list) return;
   const { items = [] } = await api('/api/look-for').catch(() => ({}));
+  if ($('look-list-head')) $('look-list-head').hidden = !items.length;
   list.replaceChildren(...items.map((it) => {
     const li = document.createElement('li');
     const name = Object.assign(document.createElement('a'), { href: `/?q=${encodeURIComponent(it.label)}`, textContent: it.label });
@@ -41,7 +42,7 @@ async function loadList() {
     });
     const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Remove' });
     remove.addEventListener('click', async () => {
-      if (!confirm(`Stop looking for “${it.label}”? It comes off the photos where it was spotted (tags people added stay).`)) return;
+      if (!confirm(`Stop looking for “${it.label}”? It comes off photos where it was only spotted. The #${it.label} tag stays on photos that have it (remove it on Tags & names if you want it gone).`)) return;
       remove.disabled = true;
       try { await api(`/api/admin/look-for/${it.id}`, { method: 'DELETE' }); li.remove(); }
       catch (err) { remove.disabled = false; $('look-status').textContent = err.message; }
@@ -72,7 +73,7 @@ function candidates(p) {
 
 function updateButtons() {
   const n = preview.picked.size;
-  $('look-save').textContent = n ? `Save and add to the ${n} ticked photo${n === 1 ? '' : 's'}` : 'Save (no photos ticked; new photos are still checked)';
+  $('look-save').textContent = n ? `Save and tag the ${n} ticked photo${n === 1 ? '' : 's'} #${preview.label}` : 'Save (no photos ticked; new photos are still checked)';
   $('look-more').hidden = !n;
   $('look-all').textContent = preview.shown.length && preview.shown.every((id) => preview.picked.has(id)) ? 'Untick all' : 'Tick all';
 }
@@ -106,7 +107,7 @@ async function render() {
     : p.learn && p.picked.size ? 'Using the photos you ticked as examples.' : 'Matched by the words alone (no photos are tagged with it yet).';
   const marked = p.spotted.size ? ` The ${p.spotted.size} the scan had already marked start ticked: untick any that are wrong.` : '';
   $('look-status').textContent = p.shown.length
-    ? `${how} ${found.length} possible match${found.length === 1 ? '' : 'es'}${found.length > SHOWN ? ` (best ${SHOWN} shown)` : ''}. Tap the right ones to tick them; only ticked photos get it.${marked}`
+    ? `${how} ${found.length} possible match${found.length === 1 ? '' : 'es'}${found.length > SHOWN ? ` (best ${SHOWN} shown)` : ''}. Tap the right ones to tick them; ticked photos get the tag.${marked}`
     : `${how} No other photos look like a match.`;
   $('look-found').hidden = false;
   updateButtons();
@@ -148,7 +149,7 @@ async function save() {
       status.textContent = 'Saving…';
       await post(`/api/admin/look-for/${item.id}/apply`, { matches: matches.slice(i, i + CHUNK), rejects: rejects.slice(i, i + CHUNK) });
     }
-    status.textContent = `Saved “${item.label}”${matches.length ? ` and added it to ${matches.length} photo${matches.length === 1 ? '' : 's'}` : ''}. New photos are checked for it as they come in${ex ? ', by how much they look like the example photos' : ''}.`;
+    status.textContent = `Saved “${item.label}”${matches.length ? ` and tagged ${matches.length} photo${matches.length === 1 ? '' : 's'} #${item.label}` : ''}. New photos are checked for it as they come in, and every photo tagged #${item.label} from now on helps it learn.`;
     preview = null;
     $('look-found').hidden = true;
     $('look-add').reset();

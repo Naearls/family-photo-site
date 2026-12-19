@@ -55,10 +55,25 @@ migrations/0046_look_for.sql
 migrations/0047_label_claims.sql
 migrations/0048_look_for_examples.sql
 migrations/0049_growing_up_people.sql
+migrations/0050_tiles.sql
+migrations/0051_link_pause.sql
+migrations/0052_batch_pending.sql
+migrations/0053_look_for_examples_count.sql
 package-lock.json
 package.json
 public/_headers
+public/admin-backup.html
+public/admin-common.js
+public/admin-dropbox-links.html
 public/admin-look-for.js
+public/admin-passwords.html
+public/admin-passwords.js
+public/admin-photo-scan.js
+public/admin-photo-search.html
+public/admin-senders.html
+public/admin-senders.js
+public/admin-updates.html
+public/admin-updates.js
 public/admin.html
 public/admin.js
 public/album-picker.js
@@ -76,6 +91,7 @@ public/book.js
 public/box-draw.js
 public/calendar.html
 public/calendar.js
+public/calm.js
 public/comments.html
 public/comments.js
 public/common.js
@@ -83,6 +99,7 @@ public/date-input.js
 public/demo-banner.js
 public/describe-search.js
 public/dialog-close.js
+public/dropbox-links-admin.js
 public/face-pick.js
 public/face-reguess.js
 public/face-years.js
@@ -116,6 +133,7 @@ public/phone.js
 public/photo-check.js
 public/photo-helper.js
 public/photo-zoom.js
+public/pick-photos.js
 public/pins.js
 public/recap.js
 public/recaps.html
@@ -133,6 +151,7 @@ public/shared.html
 public/shared.js
 public/slideshow.html
 public/slideshow.js
+public/small-preview.js
 public/speed.html
 public/speed.js
 public/stories.js
@@ -143,6 +162,7 @@ public/tag-complete.js
 public/tag-looks.js
 public/tags.html
 public/tags.js
+public/tiles.js
 public/trash.html
 public/trash.js
 public/upload-engine.js
@@ -159,6 +179,7 @@ public/weekly.js
 public/who-picker.js
 public/word-pieces.js
 release.json
+scripts/code-files.mjs
 scripts/demo-schema.mjs
 scripts/deploy.mjs
 scripts/get-updates.mjs
@@ -172,7 +193,10 @@ src/backup.js
 src/birthday-tags.js
 src/book.js
 src/bulk.js
+src/code-files-serve.js
+src/code-files.js
 src/dates.js
+src/db-timing.js
 src/demo-schema.js
 src/demo-seed.js
 src/demo.js
@@ -187,6 +211,14 @@ src/ingest.js
 src/labels.js
 src/link-import.js
 src/link-queue.js
+src/link-services/common.js
+src/link-services/dropbox-admin.js
+src/link-services/dropbox.js
+src/link-services/google-drive.js
+src/link-services/google-photos.js
+src/link-services/index.js
+src/link-services/onedrive.js
+src/link-services/wetransfer.js
 src/links.js
 src/look-for.js
 src/media-kind.js
@@ -216,6 +248,7 @@ src/speedtest.js
 src/stories.js
 src/tag-admin.js
 src/tag-looks.js
+src/tiles.js
 src/trash.js
 src/updates.js
 src/vectors.js
@@ -229,8 +262,10 @@ test/birthday-tags.test.js
 test/book.test.js
 test/box-draw.test.js
 test/bulk.test.js
+test/code-files.test.js
 test/d1.js
 test/dates.test.js
+test/db-timing.test.js
 test/demo.test.js
 test/describe-search.test.js
 test/dialog-close.test.js
@@ -248,7 +283,10 @@ test/heic-date.test.js
 test/heic.test.js
 test/ingest.test.js
 test/labels.test.js
+test/link-dropbox.test.js
 test/link-import.test.js
+test/link-services.test.js
+test/logins.test.js
 test/look-for.test.js
 test/map-pins.test.js
 test/media-kind.test.js
@@ -285,6 +323,7 @@ test/stubs/cloudflare-email.js
 test/tag-admin.test.js
 test/tag-chips.test.js
 test/tag-list.test.js
+test/tiles.test.js
 test/trash.test.js
 test/upload-queue.test.js
 test/video-faces.test.js

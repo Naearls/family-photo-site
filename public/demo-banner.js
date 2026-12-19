@@ -11,6 +11,12 @@ const css = `
 .demo-setup div { background: #fff; color: #222; border-radius: 14px; padding: 24px 28px; max-width: 360px; text-align: center;
   font: 16px/1.4 system-ui, sans-serif; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
 .demo-setup progress { width: 100%; height: 12px; margin-top: 12px; }
+.demo-tips { background: #f5f0ff; color: #222; border-bottom: 2px solid #7c3aed;
+  padding: 12px 16px 14px; font: 15px/1.45 system-ui, sans-serif; max-height: 70vh; overflow: auto; }
+.demo-tips h2 { font-size: 16px; margin: 0 0 6px; }
+.demo-tips ul { margin: 0; padding-left: 20px; columns: 2 340px; column-gap: 28px; }
+.demo-tips li { margin: 0 0 6px; break-inside: avoid; }
+.demo-tips a { color: #5b21b6; }
 `;
 
 const post = (path) => fetch(path, { method: 'POST', credentials: 'same-origin' }).then(async (r) => {
@@ -53,6 +59,45 @@ async function fill(status) {
   }
 }
 
+// "What to try": a short tour of what the site can do, with links into the demo.
+const TIPS = [
+  ['Timeline', '/', 'scroll the Harpers’ photos, tap one to open it, then ⛶ Full screen (pinch or double-tap to zoom). Use Show for only photos, videos or PDFs.'],
+  ['Search', '/', 'one box for everything: “Lily beach”, “Owen age 3”, “June to August”, a place like “Outer Banks” or “Colorado”, or what’s in the picture. Similar words count unless you tick Exact match only.'],
+  ['On this day and Growing up', '/', 'the buttons next to search. Growing up shows a photo of each child near every birthday.'],
+  ['Favorites and albums', '/albums', 'tap ☆ Favorite on any photo for the family’s Favorites album, or Add to album to make your own. Trips, holidays and birthdays get albums by themselves.'],
+  ['Map and Calendar', '/map', 'every photo where it was taken, and a month at a time. On a photo, See more photos from this location finds others taken nearby.'],
+  ['Upload', '/upload', 'add your own photos or videos, or paste an iCloud Shared Album link and the site brings them all in by itself. The date and place come from each photo.'],
+  ['Review', '/review', 'where new photos are checked: who’s in them (the site suggests faces, pets and people in videos), tags (your last few are one tap away), dates and approve. Sort by taken or uploaded, group by upload or place, and pick several at once.'],
+  ['Hearts, comments and stories', '/comments', 'tap ♥ or Comment on a photo, or Record a story to keep someone telling it in their own voice.'],
+  ['Slideshow and photo book', '/slideshow', 'for a TV or spare tablet, and a book you can print.'],
+  ['Phone app', '/phone', 'put the site on a phone’s home screen with its own icon; on Android it shows up in the Share menu. No app store.'],
+  ['Admin', '/admin', 'teach faces and pets (draw a box around one the site missed), rename or merge tags and names everywhere, set your family’s priorities for search to look for (the lake house, a red tractor), Trash, and who can email photos in.'],
+];
+
+function tips(bar) {
+  const panel = document.createElement('div');
+  panel.className = 'demo-tips';
+  panel.hidden = true;
+  panel.id = 'demo-tips';
+  const h = Object.assign(document.createElement('h2'), { textContent: 'Things to try' });
+  const ul = document.createElement('ul');
+  for (const [name, href, text] of TIPS) {
+    const li = document.createElement('li');
+    li.append(Object.assign(document.createElement('a'), { href, textContent: name }), `: ${text}`);
+    ul.append(li);
+  }
+  panel.append(h, ul);
+  bar.after(panel);
+  const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'What to try' });
+  button.setAttribute('aria-expanded', 'false');
+  button.setAttribute('aria-controls', 'demo-tips');
+  button.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    button.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  return button;
+}
+
 async function start() {
   const style = document.createElement('style');
   style.textContent = css;
@@ -70,8 +115,8 @@ async function start() {
     try { await fill(await post('/api/demo/reset')); } catch (err) { again.textContent = err.message; }
   });
   const leave = Object.assign(document.createElement('a'), { href: '/logout', textContent: 'Leave the demo' });
-  bar.append(again, leave);
   document.body.prepend(bar);
+  bar.append(tips(bar), again, leave);
 
   const status = await fetch('/api/demo/status', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null);
   // Where to set up a site like this for your own family (the public copy's setup guide).
