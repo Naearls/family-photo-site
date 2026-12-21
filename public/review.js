@@ -21,6 +21,7 @@ import { rememberTags, recentNotIn } from './recent-tags.js';
 import { isPdf } from './pdf.js';
 import { addToList, openList } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
+import { openQuotePicker } from './quote-picker.js';
 import { setFavorite, paintFavorite } from './favorite.js';
 import { showHeicFallback } from './heic.js';
 import { formatDuration, rememberLength, showLengthWhenVisible } from './video-length.js';
@@ -1566,6 +1567,8 @@ function init() {
     const picked = items.filter((it) => selected.has(it.p.id));
     openAlbumPicker(picked.map((it) => it.p), { onChange: () => picked.forEach(updateTile) });
   });
+  $('bulk-quote').addEventListener('click', () => openQuotePicker(items.filter((it) => selected.has(it.p.id)).map((it) => it.p)));
+  $('d-quote').addEventListener('click', () => { if (items[cur]) openQuotePicker([items[cur].p]); });
   $('bulk-fav').addEventListener('click', bulkFavorite);
   $('d-fav').addEventListener('click', detailFavorite);
   $('d-album').addEventListener('click', () => {

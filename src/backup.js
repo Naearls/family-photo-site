@@ -167,7 +167,19 @@ async function waitingPhotos(env) {
 async function waitingStories(env) {
   try {
     return (await env.DB.prepare(`SELECT s.id, s.photo_id, s.name, s.r2_key, COALESCE(p.taken_at, s.created_at) AS taken_at
-      FROM photo_stories s LEFT JOIN photos p ON p.id = s.photo_id WHERE s.backed_up_at IS NULL ORDER BY s.created_at, s.id LIMIT 100`).all()).results;
+      FROM photo_stories s LEFT JOIN photos p ON p.id = s.photo_id WHERE s.backed_up_at IS NULL ORDER BY s.created_at, s.id LIMIT 100`).all()).results
+      .concat(await waitingQuoteRecordings(env));
+  } catch (err) {
+    if (/no such table/i.test(String(err.message || err))) return [];
+    throw err;
+  }
+}
+
+/** Voice recordings on quotes and stories (src/quotes.js), dated by when it was said. */
+async function waitingQuoteRecordings(env) {
+  try {
+    return (await env.DB.prepare(`SELECT r.id, r.quote_id, r.name, r.r2_key, q.said_on AS taken_at, 'quote_recordings' AS tbl
+      FROM quote_recordings r JOIN quotes q ON q.id = r.quote_id WHERE r.backed_up_at IS NULL ORDER BY r.created_at, r.id LIMIT 100`).all()).results;
   } catch (err) {
     if (/no such table/i.test(String(err.message || err))) return [];
     throw err;
@@ -178,6 +190,7 @@ async function waitingStories(env) {
 export function storyPath(st) {
   const ext = st.r2_key.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() || 'bin';
   const who = String(st.name || '').replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 40) || 'story';
+  if (st.quote_id) return `/Stories/${st.taken_at.slice(0, 4)}/${st.taken_at.slice(0, 10)} quote ${st.quote_id} ${who} ${st.id}.${ext}`;
   return `/Stories/${st.taken_at.slice(0, 4)}/${st.taken_at.slice(0, 10)} ${st.photo_id} ${who} ${st.id}.${ext}`;
 }
 
@@ -224,12 +237,12 @@ export async function runBackup(env, { fetchFn = fetch, now = new Date(), budget
       if (result.copied + result.missing === pending.length) { // photos first
         for (const st of await waitingStories(env)) {
           const head = await env.PHOTOS.head(st.r2_key);
-          if (!head) { await env.DB.prepare("UPDATE photo_stories SET backed_up_at = 'missing' WHERE id = ?").bind(st.id).run(); continue; }
+          if (!head) { await env.DB.prepare(`UPDATE ${st.tbl || 'photo_stories'} SET backed_up_at = 'missing' WHERE id = ?`).bind(st.id).run(); continue; }
           const cost = requestsFor(head.size);
           if (cost > left - 2) break;
           await uploadObject(env, fetchFn, token, st.r2_key, head.size, storyPath(st));
           left -= cost;
-          await env.DB.prepare('UPDATE photo_stories SET backed_up_at = ? WHERE id = ?').bind(iso, st.id).run();
+          await env.DB.prepare(`UPDATE ${st.tbl || 'photo_stories'} SET backed_up_at = ? WHERE id = ?`).bind(iso, st.id).run();
           result.stories = (result.stories || 0) + 1;
         }
       }

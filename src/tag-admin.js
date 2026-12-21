@@ -106,6 +106,7 @@ export async function mergePeople(db, fromId, intoId) {
       ...forgetPersonFacesStatements(db, fromId),
     ]),
     ...move('growing_picks', 'period, photo_id'),
+    ...move('quote_people', 'quote_id'), // Quotes & stories (src/quotes.js)
     // People found in videos waiting for Review (JSON lists of ids).
     db.prepare(`UPDATE photo_checks SET people = (SELECT json_group_array(DISTINCT CASE WHEN value = ?1 THEN ?2 ELSE value END) FROM json_each(photo_checks.people))
       WHERE people IS NOT NULL AND json_valid(people) AND EXISTS (SELECT 1 FROM json_each(photo_checks.people) WHERE value = ?1)`).bind(fromId, intoId),

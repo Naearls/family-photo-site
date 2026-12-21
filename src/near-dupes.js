@@ -145,7 +145,7 @@ export function mergeIntoStatements(db, keep, drop, { dropTags, dropPeople, keep
       .bind(date.taken_at, date.taken_at_source, date.date_precision, keep.id)] : []),
     ...(hasPlace(drop) && !hasPlace(keep) ? [db.prepare('UPDATE photos SET lat = ?, lon = ? WHERE id = ?').bind(drop.lat, drop.lon, keep.id)] : []),
     ...move('hearts', true), ...move('comments'), ...move('suggestions'), ...move('growing_picks'), ...move('face_sample_photos', true),
-    ...move('photo_hashes'), ...move('album_photos', true),
+    ...move('photo_hashes'), ...move('album_photos', true), ...move('quote_items', true),
     ...(drop.hash ? [db.prepare('INSERT OR REPLACE INTO photo_hashes (hash, photo_id) VALUES (?, ?)').bind(drop.hash, keep.id)] : []),
     db.prepare('UPDATE photo_merges SET kept_id = ? WHERE kept_id = ? AND split_at IS NULL').bind(keep.id, drop.id),
     ...deletePhotoFacesStatements(db, drop.id),

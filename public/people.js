@@ -45,7 +45,7 @@ const post = (path, body, method = 'POST') => api(path, { method, body: JSON.str
 
 
 // How each person is recognized: by face, not at all (tagged by hand only), or as a pet.
-const MODES = [['face', 'Face recognition'], ['none', 'No face recognition'], ['pet', 'Pet']];
+const MODES = [['face', 'Family (face recognition)'], ['none', 'Tagged by hand'], ['pet', 'Pet']];
 const modeOf = (p) => (p.pet ? 'pet' : p.no_faces ? 'none' : 'face');
 const BODY = { face: { pet: false, noFaces: false }, none: { pet: false, noFaces: true }, pet: { pet: true } };
 
@@ -57,17 +57,87 @@ function switchMessage(p, to) {
   return `Turn on face recognition for ${n}?${p.pet ? ` Their ${samples} will be cleared.` : ''} Then pick 3–5 photos of ${n}’s face, and the site will start suggesting ${n} on new photos. ${kept}`;
 }
 
+// Enough samples for the site to start recognizing someone.
+const ENOUGH = { face: 3, pet: 5 };
+const needsSamples = (p) => modeOf(p) !== 'none' && p.descriptors.length < ENOUGH[modeOf(p)];
+const KIND_LABEL = { face: 'Family', none: 'Tagged by hand', pet: 'Pet' };
+
+/** "Mar 4, 2019 (age 7)", or with the age they'd have been for someone who has passed away. */
+function birthdayText(p) {
+  const d = new Date(`${p.birthday}T00:00:00Z`);
+  if (Number.isNaN(+d)) return p.birthday;
+  const when = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  if (p.deceased) return when;
+  const now = new Date();
+  let age = now.getUTCFullYear() - d.getUTCFullYear();
+  if (now.getUTCMonth() < d.getUTCMonth() || (now.getUTCMonth() === d.getUTCMonth() && now.getUTCDate() < d.getUTCDate())) age--;
+  return age >= 0 ? `${when} (age ${age})` : when;
+}
+
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const openEdits = new Set(); // people whose Edit panel is open, kept open when the list redraws
+
 function personRow(p) {
-  const li = document.createElement('li');
-  li.className = 'person';
   const K = kindOf(p);
   const mode = modeOf(p);
-  const name = Object.assign(document.createElement('strong'), { textContent: p.name });
-  const photos = Object.assign(document.createElement('a'), { className: 'muted small-text', href: `/?q=${encodeURIComponent(p.name)}`,
-    textContent: plural(p.photo_count || 0, 'photo') });
+  const li = el('li', { className: `pcard kind-${mode}` });
+  li.dataset.id = p.id;
+
+  // Top: picture-less avatar, name, photo count, kind.
+  const avatar = el('span', { className: 'pc-avatar', textContent: p.pet ? '🐾' : (p.name.trim()[0] || '?').toUpperCase() });
+  avatar.setAttribute('aria-hidden', 'true');
+  const photos = el('a', { className: 'pc-photos', href: `/?q=${encodeURIComponent(p.name)}`, textContent: plural(p.photo_count || 0, 'photo') });
+  const who = el('div', { className: 'pc-who' }, el('strong', { className: 'pc-name', textContent: p.name }), photos);
+  const badge = el('span', { className: 'pc-kind', textContent: KIND_LABEL[mode] });
+  const top = el('div', { className: 'pc-top' }, avatar, who, badge);
+
+  // Facts worth seeing at a glance.
+  const facts = el('div', { className: 'pc-facts' });
+  if (p.birthday) facts.append(el('span', { textContent: `🎂 ${birthdayText(p)}` }));
+  if (p.growing_up) facts.append(el('span', { textContent: '🌱 In Growing up' }));
+  if (p.deceased) facts.append(el('span', { textContent: `🕊 In loving memory${p.passed_on ? ` · ${p.passed_on.slice(0, 4)}` : ''}` }));
+
+  // Recognition: how many samples, and how to add more.
+  const status = el('div', { className: 'pc-status' });
+  if (mode === 'none') {
+    status.append(el('span', { className: 'muted', textContent: 'Tagged by hand only. No face data kept.' }));
+  } else {
+    const n = p.descriptors.length;
+    const count = el('button', { type: 'button', className: 'link pc-count', textContent: n ? `${plural(n, p.pet ? 'saved sample' : 'saved face')} ›` : (p.pet ? 'No samples yet' : 'No saved faces yet') });
+    count.disabled = !n;
+    count.addEventListener('click', () => openSaved(p));
+    if (needsSamples(p)) status.classList.add('needs');
+    const need = needsSamples(p) ? el('span', { className: 'pc-need', textContent: `Needs ${ENOUGH[mode] - n} more to be recognized` }) : '';
+    const pick = el('button', { type: 'button', className: 'small', textContent: p.pet ? 'Add photos' : 'Add faces' });
+    pick.title = `Pick ${p.name} in photos already on the site`;
+    pick.addEventListener('click', () => openPicker(p));
+    const file = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+    const upload = el('label', { className: 'pc-upload', textContent: 'or upload files' }, file);
+    const progress = el('span', { className: 'muted small-text' });
+    file.addEventListener('change', () => addSamples(p, file.files, progress));
+    status.append(el('div', { className: 'pc-count-row' }, count, need), el('div', { className: 'pc-actions' }, pick, upload, progress));
+  }
+
+  // Edit: everything that's set once and rarely changed.
+  const edit = el('button', { type: 'button', className: 'small secondary pc-edit-btn', textContent: 'Edit' });
+  edit.setAttribute('aria-expanded', 'false');
+  const panel = el('div', { className: 'pc-edit', hidden: true });
+  const setOpen = (open) => {
+    panel.hidden = !open;
+    edit.setAttribute('aria-expanded', String(open));
+    edit.textContent = open ? 'Done' : 'Edit';
+    li.classList.toggle('editing', open);
+    if (open) openEdits.add(p.id); else openEdits.delete(p.id);
+  };
+  edit.addEventListener('click', () => {
+    const closing = !panel.hidden;
+    setOpen(panel.hidden);
+    if (closing && li.dataset.changed) drawPeople(); // show new facts (birthday, Growing up…) on the card
+  });
+  top.append(edit);
+  const changed = () => { li.dataset.changed = '1'; };
 
   const how = document.createElement('select');
-  how.setAttribute('aria-label', `How ${p.name} is recognized`);
   for (const [v, label] of MODES) how.append(new Option(label, v, false, v === mode));
   how.addEventListener('change', async () => {
     const to = how.value;
@@ -77,76 +147,94 @@ function personRow(p) {
     refresh();
   });
 
-  const bd = Object.assign(document.createElement('input'), { type: 'date', value: p.birthday || '', title: 'Birthday (for ages)' });
-  bd.className = 'birthday';
-  bd.addEventListener('change', () => post(`/api/admin/people/${p.id}`, { birthday: bd.value }, 'PATCH'));
-  const bdLabel = Object.assign(document.createElement('label'), { className: 'muted small-label', textContent: 'Birthday ' });
-  bdLabel.append(bd);
-
-  // Passed away: their photos make up the "In loving memory" albums. The date is optional.
-  const goneLabel = Object.assign(document.createElement('label'), { className: 'muted small-label check' });
-  const gone = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!p.deceased });
-  const goneOn = Object.assign(document.createElement('input'), { type: 'date', value: p.passed_on || '', title: 'Date they passed away (optional)', hidden: !p.deceased });
-  goneLabel.append(gone, ' Passed away ', goneOn);
-  gone.addEventListener('change', async () => {
-    goneOn.hidden = !gone.checked;
-    try { await post(`/api/admin/people/${p.id}`, { deceased: gone.checked, passedOn: goneOn.value }, 'PATCH'); p.deceased = gone.checked; } catch (err) { alert(err.message); gone.checked = !gone.checked; }
+  const bd = el('input', { type: 'date', value: p.birthday || '', className: 'birthday' });
+  bd.addEventListener('change', async () => {
+    try { await post(`/api/admin/people/${p.id}`, { birthday: bd.value }, 'PATCH'); p.birthday = bd.value || null; changed(); } catch (err) { alert(err.message); }
   });
-  goneOn.addEventListener('change', () => post(`/api/admin/people/${p.id}`, { passedOn: goneOn.value }, 'PATCH'));
 
   // Growing up on the timeline shows only the people ticked here (everyone with photos while nobody is).
-  const growLabel = Object.assign(document.createElement('label'), { className: 'muted small-label check', title: 'Show in Growing up on the timeline' });
-  const grow = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!p.growing_up });
-  growLabel.append(grow, ' In Growing up');
+  const grow = el('input', { type: 'checkbox', checked: !!p.growing_up });
   grow.addEventListener('change', async () => {
-    try { await post(`/api/admin/people/${p.id}`, { growingUp: grow.checked }, 'PATCH'); p.growing_up = grow.checked; } catch (err) { alert(err.message); grow.checked = !grow.checked; }
+    try { await post(`/api/admin/people/${p.id}`, { growingUp: grow.checked }, 'PATCH'); p.growing_up = grow.checked; changed(); } catch (err) { alert(err.message); grow.checked = !grow.checked; }
     drawGrowSummary();
   });
 
+  // Passed away: their photos make up the "In loving memory" albums. The date is optional.
+  const gone = el('input', { type: 'checkbox', checked: !!p.deceased });
+  const goneOn = el('input', { type: 'date', value: p.passed_on || '', title: 'Date they passed away (optional)', hidden: !p.deceased });
+  gone.addEventListener('change', async () => {
+    goneOn.hidden = !gone.checked;
+    try { await post(`/api/admin/people/${p.id}`, { deceased: gone.checked, passedOn: goneOn.value }, 'PATCH'); p.deceased = gone.checked; changed(); } catch (err) { alert(err.message); gone.checked = !gone.checked; }
+  });
+  goneOn.addEventListener('change', async () => {
+    try { await post(`/api/admin/people/${p.id}`, { passedOn: goneOn.value }, 'PATCH'); p.passed_on = goneOn.value || null; changed(); } catch (err) { alert(err.message); }
+  });
+
   // Renaming (and putting two people together) is on Admin > Tags & names, with every tag.
-  const rename = Object.assign(document.createElement('a'), { className: 'small-text', textContent: 'Rename',
-    href: `/admin/tags?show=people&q=${encodeURIComponent(p.name)}` });
-  const del = Object.assign(document.createElement('button'), { type: 'button', className: 'link danger', textContent: 'Remove' });
+  const rename = el('a', { className: 'button small secondary', textContent: 'Rename or merge', href: `/admin/tags?show=people&q=${encodeURIComponent(p.name)}` });
+  const del = el('button', { type: 'button', className: 'link danger', textContent: `Remove ${p.name}` });
   del.addEventListener('click', async () => {
     if (!confirm(`Remove ${p.name}? Their name will be taken off all photos.`)) return;
     await api(`/api/admin/people/${p.id}`, { method: 'DELETE' });
+    openEdits.delete(p.id);
     refresh();
   });
 
-  const top = Object.assign(document.createElement('div'), { className: 'person-top' });
-  top.append(name, photos, how);
-  const bottom = Object.assign(document.createElement('div'), { className: 'person-bottom' });
-  if (mode === 'none') {
-    bottom.append(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Tagged by hand only. No face data kept.' }));
-  } else {
-    const count = Object.assign(document.createElement('span'), { className: 'muted', textContent: plural(p.descriptors.length, K.sample) });
-    const pick = Object.assign(document.createElement('button'), { type: 'button', className: 'small', textContent: 'Pick from site photos' });
-    pick.addEventListener('click', () => openPicker(p));
-    const upload = document.createElement('label');
-    upload.className = 'button small secondary';
-    upload.textContent = 'Add photo files';
-    const file = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
-    upload.append(file);
-    file.addEventListener('change', () => addSamples(p, file.files, count));
-    const saved = Object.assign(document.createElement('button'), { type: 'button', className: 'small secondary', textContent: p.pet ? 'See marked' : 'See saved faces' });
-    saved.addEventListener('click', () => openSaved(p));
-    bottom.append(count, pick, upload, saved);
-  }
-  bottom.append(bdLabel, growLabel, goneLabel, rename, del);
-  li.append(top, bottom);
+  const field = (label, ...control) => el('label', { className: 'pc-field' }, el('span', { textContent: label }), ...control);
+  const check = (box, label, ...more) => el('label', { className: 'pc-check' }, box, ` ${label}`, ...more);
+  panel.append(
+    field('Recognized as', how),
+    field('Birthday', bd),
+    check(grow, 'Show in Growing up'),
+    check(gone, 'Passed away', goneOn),
+    el('div', { className: 'pc-edit-actions' }, rename, del),
+  );
+
+  li.append(top, facts, status, panel);
+  if (!facts.childElementCount) facts.remove();
+  if (openEdits.has(p.id)) setOpen(true);
   return li;
 }
 
+let show = 'all';
+const FILTERS = [
+  ['all', 'Everyone', () => true],
+  ['face', 'Family', (p) => modeOf(p) === 'face'],
+  ['none', 'Tagged by hand', (p) => modeOf(p) === 'none'],
+  ['pet', 'Pets', (p) => modeOf(p) === 'pet'],
+  ['needs', 'Need faces', needsSamples],
+];
+
+function drawChips() {
+  $('people-show').replaceChildren(...FILTERS.map(([v, label, test]) => {
+    const n = people.filter(test).length;
+    const b = el('button', { type: 'button', className: 'chip-toggle', textContent: `${label} ${n}` });
+    b.setAttribute('aria-pressed', String(v === show));
+    b.hidden = v === 'needs' && !n && show !== 'needs';
+    b.addEventListener('click', () => { show = v; drawPeople(); });
+    return b;
+  }));
+}
+
 function drawPeople() {
-  const show = $('people-show').value;
   const find = $('people-find').value.trim().toLowerCase();
-  const list = people.filter((p) => (show === 'all' || modeOf(p) === show) && (!find || p.name.toLowerCase().includes(find)));
+  const test = FILTERS.find(([v]) => v === show)[2];
+  const list = people.filter((p) => test(p) && (!find || p.name.toLowerCase().includes(find)));
   $('people').replaceChildren(...list.map(personRow));
-  const counts = Object.fromEntries(MODES.map(([v]) => [v, people.filter((p) => modeOf(p) === v).length]));
-  $('people-summary').textContent = `${people.length === 1 ? '1 person' : `${people.length} people`}: ${counts.face} with face recognition, ${counts.none} without, ${plural(counts.pet, 'pet')}.`;
+  drawChips();
   $('people-none').hidden = list.length > 0;
+  drawAddOffer();
   drawGrowSummary();
   showFaceCheck();
+}
+
+/** One box finds and adds: a typed name nobody has yet can be added right under it. */
+function drawAddOffer() {
+  const name = $('people-find').value.trim().replace(/\s+/g, ' ');
+  const taken = people.some((p) => p.name.toLowerCase() === name.toLowerCase());
+  $('add-name').textContent = `“${name}”`;
+  $('add-person').hidden = !name || taken;
+  $('people-none').textContent = name && !taken ? `Nobody called “${name}” yet.` : 'Nobody here yet.';
 }
 
 /** Who Growing up shows, under the people summary. */
@@ -176,8 +264,11 @@ async function loadPeople() {
   ({ people } = await api('/api/admin/people'));
   drawPeople();
 }
-$('people-show').addEventListener('change', drawPeople);
 $('people-find').addEventListener('input', drawPeople);
+// Enter in the box adds the typed name when nobody has it yet.
+$('people-find').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !$('add-person').hidden) { e.preventDefault(); $('add-person').requestSubmit(); }
+});
 
 async function addSamples(person, files, countEl) {
   const K = kindOf(person);
@@ -549,7 +640,7 @@ async function openSaved(person) {
   try { ({ faces } = await api(`/api/admin/people/${person.id}/${K.api}`)); } catch (err) { $('sv-note').textContent = err.message; return; }
   if (g !== saved.gen) return;
   const used = faces.filter((f) => f.used).length;
-  $('sv-note').textContent = !faces.length ? `Nothing marked as ${n} yet. Use “Pick from site photos”.`
+  $('sv-note').textContent = !faces.length ? `Nothing marked as ${n} yet. Use “Add faces”.`
     : `${plural(faces.length, K.thing === 'face' ? 'face' : 'one')} marked, ${used} used for recognizing ${n}.`;
   $('sv-grid').replaceChildren(...faces.map((f) => savedTile(f, person, K, g)));
 }
@@ -612,11 +703,15 @@ $('saved').addEventListener('close', () => { saved.gen++; if (saved.changed) ref
 
 $('add-person').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const f = e.target.elements;
-  const how = f.namedItem('how').value;
-  try { await post('/api/admin/people', { name: f.namedItem('name').value, pet: how === 'pet', noFaces: how === 'none' }); } catch (err) { alert(err.message); return; }
+  const name = $('people-find').value.trim().replace(/\s+/g, ' ');
+  if (!name) return;
+  const how = e.target.elements.namedItem('how').value;
+  try { await post('/api/admin/people', { name, pet: how === 'pet', noFaces: how === 'none' }); } catch (err) { alert(err.message); return; }
   e.target.reset();
-  refresh();
+  // Show the new person on their own, ready for face photos.
+  show = 'all';
+  await refresh();
+  $('people-find').select();
 });
 
 async function refresh() {

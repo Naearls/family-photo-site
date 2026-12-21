@@ -24,6 +24,20 @@ export const PEOPLE = [
   { key: 'B', name: 'Biscuit', birthday: '2021-02-01', pet: true },
 ];
 
+// Quotes & stories (src/quotes.js): [kind, names, said_on, precision, body, note, added_by, attached Pexels ids?].
+export const QUOTES = [
+  ['quote', ['Lily'], '2019-08-03', 'month', 'Can I have more pasghetti?', 'Her word for spaghetti', 'Megan'],
+  ['quote', ['Lily'], '2020-12-24', 'day', 'Santa can’t come down our chimney, we have a gas fireplace. He’ll have to use the doorbell.', 'Christmas Eve, very worried', 'Dan', ['6209510', '6209511']],
+  ['quote', ['Lily'], '2022-04-17', 'day', 'When I grow up I want to be a veterinarian and a mermaid. Part time.', 'Easter brunch', 'Grandma June'],
+  ['quote', ['Owen'], '2022-06-10', 'month', 'Grandpa is at the hostipal getting fixed.', 'His word for hospital', 'Megan'],
+  ['quote', ['Owen'], '2023-03-02', 'day', 'My tummy is making thunder.', 'Right before dinner', 'Megan'],
+  ['quote', ['Owen'], '2023-09-01', 'year', 'Lellow is my favorite color.', 'Yellow, of course', 'Dan'],
+  ['story', ['Owen', 'Biscuit'], '2024-07-04', 'day', 'Owen decided Biscuit needed a bath, so he put him in the kiddie pool with a whole bottle of bubble bath. By the time we found them the bubbles were taller than Owen. Biscuit loved it. Owen told us, very seriously, that Biscuit asked for it.', 'The great bubble bath', 'Megan'],
+  ['quote', ['Lily', 'Owen'], '2025-01-12', 'day', 'Lily: Owen, you can’t be the boss of me.\nOwen: I can be the boss of me though.', 'Arguing in the back seat', 'Dan'],
+  ['story', ['Lily'], '2025-10-31', 'day', 'Lily handed out candy for the first time this year. She gave every kid a full-size bar and told them, "One each, because I’m generous." We ran out in twenty minutes.', 'Lily’s Halloween', 'Grandpa Ray'],
+  ['quote', ['Owen'], '2026-05-20', 'day', 'Is it called a birthday because you were born in the day?', 'At Lily’s birthday party', 'Grandma June'],
+];
+
 // Addresses on example.com, a domain kept for examples, so nothing can ever be sent to them.
 export const SENDERS = [
   { email: 'megan@example.com', name: 'Megan' },

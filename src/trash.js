@@ -150,7 +150,12 @@ async function purgeRows(db, bucket, rows) {
   if (!rows.length) return 0;
   const files = rows.flatMap((r) => filesOf(r.snapshot));
   for (let i = 0; i < files.length; i += 1000) await bucket.delete(files.slice(i, i + 1000));
-  await db.prepare(`DELETE FROM trash WHERE photo_id IN (${marks(rows.length)})`).bind(...rows.map((r) => r.photo_id)).run();
+  const ids = rows.map((r) => r.photo_id);
+  await db.batch([
+    // Quotes & stories keep what's attached while it's in the Trash (src/quotes.js); gone for good, it's taken off.
+    db.prepare(`DELETE FROM quote_items WHERE photo_id IN (${marks(ids.length)})`).bind(...ids),
+    db.prepare(`DELETE FROM trash WHERE photo_id IN (${marks(ids.length)})`).bind(...ids),
+  ]);
   return rows.length;
 }
 

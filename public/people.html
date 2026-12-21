@@ -21,41 +21,38 @@
     <nav><a href="/admin">Admin</a> <a href="/admin/review">Review photos</a> <a href="/">Back to photos</a></nav>
   </header>
 
-  <section class="panel">
-    <p class="muted">Everyone who can be tagged on photos. Choose how each person is recognized:</p>
-    <ul class="muted small-text">
-      <li><strong>Face recognition</strong>: family. Give them 3–5 clear photos of their face, ideally from different ages for the kids, and add new ones every so often as they grow. The site then suggests them on new photos.</li>
-      <li><strong>No face recognition</strong>: friends’ kids and anyone else you’d rather the site not learn the face of. Tag them by hand, with @names in emails, and find them in search like anyone else; the site keeps no face data on them and never suggests them from a face. People added while tagging a photo start this way.</li>
-      <li><strong>Pet</strong>: dogs and cats, recognized by how they look. Give them 5 or more photos from different angles. Pets that look alike (two black labs, say) will often be mixed up.</li>
-    </ul>
-    <p class="muted small-text">Add birthdays to show ages on photos and to search things like “Emma age 2”. Tick “Passed away” for someone (or a pet) who has died: their photos then make up an “In loving memory” album on the Albums page.</p>
-    <form id="add-person" class="row">
-      <input name="name" placeholder="Name, e.g. Emma" required>
+  <main class="people-page">
+    <p class="people-lead">Everyone who can be tagged on photos. Type a name to find someone, or to add someone new.</p>
+    <div class="people-find">
+      <input id="people-find" type="search" placeholder="Find or add someone" aria-label="Find or add someone" autocomplete="off">
+    </div>
+    <form id="add-person" class="people-add" hidden>
+      <span>Add <strong id="add-name"></strong> as</span>
       <select name="how" aria-label="How they’re recognized">
-        <option value="face">Face recognition</option>
-        <option value="none">No face recognition</option>
+        <option value="face">Family (face recognition)</option>
+        <option value="none">Tagged by hand</option>
         <option value="pet">Pet</option>
       </select>
       <button type="submit">Add</button>
     </form>
-  </section>
+    <div id="people-show" class="chips-row people-chips" role="group" aria-label="Show"></div>
 
-  <section class="panel">
-    <div class="row">
-      <input id="people-find" type="search" placeholder="Find a name">
-      <select id="people-show" aria-label="Show">
-        <option value="all">Everyone</option>
-        <option value="face">Face recognition</option>
-        <option value="none">No face recognition</option>
-        <option value="pet">Pets</option>
-      </select>
-    </div>
-    <p id="people-summary" class="muted small-text"></p>
-    <p id="grow-summary" class="muted small-text"></p>
-    <p id="face-check" class="muted small-text" hidden></p>
-    <ul id="people" class="list"></ul>
+    <ul id="people" class="people-grid"></ul>
     <p id="people-none" class="muted" hidden>Nobody here yet.</p>
-  </section>
+
+    <details class="people-help">
+      <summary>How recognizing people works</summary>
+      <ul>
+        <li><strong>Family (face recognition)</strong>: give them 3–5 clear photos of their face with “Add faces”, ideally from different ages for the kids, and add new ones every so often as they grow. The site then suggests them on new photos.</li>
+        <li><strong>Tagged by hand</strong>: friends’ kids and anyone else you’d rather the site not learn the face of. Tag them by hand or with @names in emails, and find them in search like anyone else. The site keeps no face data on them. People added while tagging a photo start this way.</li>
+        <li><strong>Pet</strong>: dogs and cats, recognized by how they look. Give them 5 or more photos from different angles. Pets that look alike (two black labs, say) will often be mixed up.</li>
+        <li><strong>Saved faces</strong>: the faces the site learns from. If one is the wrong person, or blurry or turned away, take it off there so it doesn’t cause wrong guesses.</li>
+        <li><strong>Edit</strong> on a person: their birthday (shows ages on photos and lets you search “Emma age 2”), whether they’re in Growing up, Passed away (their photos make up an “In loving memory” album), renaming and removing.</li>
+      </ul>
+      <p id="grow-summary" class="muted small-text"></p>
+      <p id="face-check" class="muted small-text" hidden></p>
+    </details>
+  </main>
 
   <dialog id="picker" class="picker">
     <button type="button" class="close" id="pk-close" aria-label="Close">×</button>

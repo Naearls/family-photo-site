@@ -59,6 +59,7 @@ migrations/0050_tiles.sql
 migrations/0051_link_pause.sql
 migrations/0052_batch_pending.sql
 migrations/0053_look_for_examples_count.sql
+migrations/0054_quotes.sql
 package-lock.json
 package.json
 public/_headers
@@ -135,6 +136,10 @@ public/photo-helper.js
 public/photo-zoom.js
 public/pick-photos.js
 public/pins.js
+public/quote-form.js
+public/quote-picker.js
+public/quotes.html
+public/quotes.js
 public/recap.js
 public/recaps.html
 public/recent-tags.js
@@ -230,6 +235,7 @@ src/photo-checks.js
 src/photo-edit.js
 src/photo-faces.js
 src/places.js
+src/quotes.js
 src/read-cache.js
 src/recap.js
 src/recent-people.js
@@ -303,6 +309,7 @@ test/photo-zoom.test.js
 test/picked-dates.test.js
 test/pins.test.js
 test/places.test.js
+test/quotes.test.js
 test/recap.test.js
 test/recent-people.test.js
 test/recent-tags.test.js

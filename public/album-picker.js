@@ -160,11 +160,14 @@ function photoSheet() {
   return d;
 }
 
-/** Opens "Add photos" for album { id, title }. `have` are ids already in it (shown ticked, can't be picked). */
-export function openPhotoPicker(album, { have = [], onAdded = null } = {}) {
-  pp = { album, onAdded, chosen: new Set(), offset: 0, q: '', have: new Set(have) };
+/**
+ * Opens "Add photos" for album { id, title }. `have` are ids already in it (shown ticked, can't be picked).
+ * With `pick` (Quotes & stories), nothing is saved here: pick(photos) gets the ones chosen, and `title` heads the sheet.
+ */
+export function openPhotoPicker(album, { have = [], onAdded = null, pick = null, title = '' } = {}) {
+  pp = { album, onAdded, pick, chosen: new Set(), seen: new Map(), offset: 0, q: '', have: new Set(have) };
   const d = photoSheet();
-  $('pp-title').textContent = `Add photos to “${album.title}”`;
+  $('pp-title').textContent = title || `Add photos to “${album.title}”`;
   $('pp-q').value = '';
   $('pp-status').textContent = '';
   $('pp-grid').replaceChildren();
@@ -189,6 +192,7 @@ async function loadPhotos() {
 }
 
 function cell(p) {
+  pp.seen.set(p.id, p);
   const b = Object.assign(document.createElement('button'), { type: 'button', className: 'pl-cell pp-cell' });
   if (p.thumb_key || p.content_type.startsWith('image/')) {
     const img = Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: p.caption || '' });
@@ -200,7 +204,7 @@ function cell(p) {
   b.append(mark);
   if (pp.have.has(p.id)) {
     b.disabled = true; b.classList.add('in-album'); mark.textContent = '✓';
-    b.title = 'Already in this album';
+    b.title = pp.pick ? 'Already attached' : 'Already in this album';
     return b;
   }
   b.setAttribute('aria-pressed', 'false');
@@ -224,6 +228,11 @@ function drawAddButton() {
 async function addChosen() {
   const ids = [...pp.chosen];
   if (!ids.length) return;
+  if (pp.pick) {
+    $('photo-picker').close();
+    pp.pick(ids.map((id) => pp.seen.get(id)).filter(Boolean));
+    return;
+  }
   $('pp-add').disabled = true;
   $('pp-status').textContent = 'Adding…';
   try {

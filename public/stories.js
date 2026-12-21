@@ -15,7 +15,7 @@ export const clock = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(sec
 
 const HTML = `
   <form method="dialog" class="sheet-form story-form">
-    <div class="sheet-head"><strong>Tell the story of this photo</strong><button type="button" class="link" id="st-cancel">Cancel</button></div>
+    <div class="sheet-head"><strong id="st-title">Tell the story of this photo</strong><button type="button" class="link" id="st-cancel">Cancel</button></div>
     <p class="muted small-text" id="st-help">Who is in it, where it was, what was going on, what happened next. Everyone can listen to it later, and it is kept with the photo.</p>
     <p class="st-clock" id="st-clock" hidden>0:00</p>
     <audio id="st-preview" controls hidden></audio>
@@ -29,14 +29,14 @@ const HTML = `
   </form>`;
 
 let rec = null; // { recorder, stream, chunks, started, timer, blob, mime, secs }
-let target = null; // { photo, name, onSaved }
+let target = null; // { photo, name, onSaved, onRecorded }
 
 function ensureSheet() {
   let d = $('story-sheet');
   if (d) return d;
   d = Object.assign(document.createElement('dialog'), { id: 'story-sheet', className: 'sheet' });
   d.innerHTML = HTML;
-  ($('viewer') || document.body).append(d);
+  document.body.append(d);
   $('st-cancel').addEventListener('click', () => d.close());
   d.addEventListener('close', () => stopStream());
   $('st-record').addEventListener('click', startRecording);
@@ -61,10 +61,22 @@ function stopStream() {
   clearInterval(rec?.timer);
 }
 
-/** Opens the recorder for `photo`. `name` is who is telling it; `onSaved(stories)` gets the new list. */
-export function openRecorder(photo, name, onSaved) {
-  target = { photo, name, onSaved };
+const PHOTO_HELP = 'Who is in it, where it was, what was going on, what happened next. Everyone can listen to it later, and it is kept with the photo.';
+
+/**
+ * Opens the recorder for `photo`. `name` is who is telling it; `onSaved(stories)` gets the new list.
+ * With `onRecorded` (Quotes & stories, public/quote-form.js) nothing is sent: it gets { blob, mime, secs } to keep
+ * until the quote is saved, and `title` and `help` say what the recording is for.
+ */
+export function openRecorder(photo, name, onSaved, { onRecorded = null, title = '', help = '' } = {}) {
+  target = { photo, name, onSaved, onRecorded };
   const d = ensureSheet();
+  // Inside the photo screen when it's open (a dialog can't show inside a closed one), otherwise on the page.
+  const host = $('viewer')?.open ? $('viewer') : document.body;
+  if (d.parentElement !== host) host.append(d);
+  $('st-title').textContent = title || 'Tell the story of this photo';
+  $('st-help').textContent = help || PHOTO_HELP;
+  $('st-save').textContent = onRecorded ? 'Keep this recording' : 'Save the story';
   reset();
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
     $('st-record').hidden = true;
@@ -115,6 +127,11 @@ function stopRecording() {
 
 async function save() {
   if (!rec?.blob) return;
+  if (target.onRecorded) {
+    target.onRecorded({ blob: rec.blob, mime: rec.mime, secs: Math.round(rec.secs || 0) });
+    $('story-sheet').close();
+    return;
+  }
   const btn = $('st-save');
   btn.disabled = true;
   $('st-status').textContent = 'Saving…';

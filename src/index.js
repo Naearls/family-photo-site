@@ -24,6 +24,7 @@ import { weeklyRoutes, unsubscribe, sendWeekly } from './weekly.js';
 import { bookRoutes } from './book.js';
 import { recapRoutes } from './recap.js';
 import { storyRoutes } from './stories.js';
+import { quoteRoutes } from './quotes.js';
 import { slideshowPhotos } from './slideshow.js';
 import { listAlbums, addAlbumFilter } from './albums.js';
 import { familyAlbumRoutes, favoriteColumn } from './family-albums.js';
@@ -401,6 +402,12 @@ async function handle(request, env, ctx = null) {
     const res = await familyAlbumRoutes(request, url, env);
     if (res) return res;
   }
+  // Quotes & stories: funny things the kids said, at what age (src/quotes.js). Anyone signed in.
+  if (path === '/api/quotes' || path.startsWith('/api/quotes/')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = await quoteRoutes(request, url, env);
+    if (res) return res;
+  }
   if (path === '/api/calendar' && request.method === 'GET') return calendar(url, env);
   if (path === '/api/growing' && request.method === 'GET') return growing(url, env);
   if (path === '/api/growing/pick' && request.method === 'PUT') {
@@ -672,7 +679,8 @@ async function listPhotos(url, env) {
       (SELECT json_group_array(name) FROM hearts WHERE photo_id = p.id) AS hearts,
       ${favoriteColumn('p.id')},
       (SELECT COUNT(*) FROM comments WHERE photo_id = p.id) AS comment_count,
-      (SELECT COUNT(*) FROM photo_stories WHERE photo_id = p.id) AS story_count
+      (SELECT COUNT(*) FROM photo_stories WHERE photo_id = p.id) AS story_count,
+      (SELECT COUNT(*) FROM quote_items qi JOIN quotes q ON q.id = qi.quote_id WHERE qi.photo_id = p.id AND q.deleted_at IS NULL) AS quote_count
     FROM photos p LEFT JOIN senders s ON s.email = p.sender
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY ${random ? 'random()' : 'p.taken_at DESC, p.id'} LIMIT ? OFFSET ?`;
@@ -1094,6 +1102,7 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
       env.DB.prepare('DELETE FROM face_sample_photos WHERE person_id = ?').bind(Number(m[1])),
       ...forgetPersonFacesStatements(env.DB, Number(m[1])),
       env.DB.prepare('DELETE FROM growing_picks WHERE person_id = ?').bind(Number(m[1])),
+      env.DB.prepare('DELETE FROM quote_people WHERE person_id = ?').bind(Number(m[1])),
       env.DB.prepare('DELETE FROM people WHERE id = ?').bind(Number(m[1])),
     ]);
     return json({ ok: true });

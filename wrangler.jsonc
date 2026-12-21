@@ -22,7 +22,7 @@
       "!/backup-admin.js", "!/dropbox-links-admin.js", "!/book.js", "!/calendar.js", "!/calm.js", "!/small-preview.js", "!/comments.js", "!/common.js", "!/date-input.js", "!/describe-search.js", "!/look-for.js", "!/tag-looks.js",
       "!/demo-banner.js", "!/dialog-close.js", "!/face-pick.js", "!/face-reguess.js", "!/face-years.js", "!/faces.js",
       "!/fingerprint.js", "!/favorite.js", "!/fixes.js", "!/growing-up.js", "!/heic.js", "!/label-names.js",
-      "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/link-queue.js", "!/looks-like.js", "!/map.js", "!/pdf.js", "!/people.js",
+      "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/link-queue.js", "!/looks-like.js", "!/map.js", "!/pdf.js", "!/quotes.js", "!/quote-form.js", "!/quote-picker.js", "!/people.js",
       "!/pets.js", "!/phone-app.js", "!/phone-inbox.js", "!/phone.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recent-tags.js", "!/recap.js", "!/review.js", "!/scene-words.js", "!/scenes.js",
       "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js", "!/speed.js",
       "!/stories.js", "!/style.css", "!/sw.js", "!/tag-chips.js", "!/tag-complete.js", "!/tags.js", "!/tiles.js", "!/trash.js",

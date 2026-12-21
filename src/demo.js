@@ -14,7 +14,7 @@
 // kept after that.
 import { hasPassword } from './passwords.js';
 import { SCHEMA_SQL } from './demo-schema.js';
-import { PEOPLE, SENDERS, SOCIAL, DEMO_SITE_NAME, demoPhotos, pexelsUrls } from './demo-seed.js';
+import { PEOPLE, SENDERS, SOCIAL, QUOTES, DEMO_SITE_NAME, demoPhotos, pexelsUrls } from './demo-seed.js';
 import { tileKey } from './tiles.js';
 
 // Hourly cron (src/backup.js HOURLY_CRON) at this UTC hour starts the demo over: 3 AM Eastern in winter.
@@ -93,6 +93,7 @@ export async function resetDemo(db, bucket, now = Date.now()) {
     `INSERT INTO demo_meta (k, v) VALUES ('reset_at', ${q(new Date(now).toISOString())}), ('schema', ${q(SCHEMA_STAMP)});`,
     `INSERT INTO people (name, birthday, pet) VALUES ${PEOPLE.map((p) => `(${q(p.name)}, ${q(p.birthday)}, ${p.pet ? 1 : 0})`).join(', ')};`,
     `INSERT INTO senders (email, name) VALUES ${SENDERS.map((s) => `(${q(s.email)}, ${q(s.name)})`).join(', ')};`,
+    ...quotesSql(),
   ].join('\n'));
 
   // Anything uploaded during the demo goes; the stock photos stay so they needn't be downloaded again.
@@ -105,6 +106,18 @@ export async function resetDemo(db, bucket, now = Date.now()) {
     cursor = page.truncated ? page.cursor : null;
   } while (cursor);
   return { ok: true };
+}
+
+/** The made-up family's quotes and stories (src/quotes.js), numbered in order so their people can follow. */
+// D1's exec() runs one statement per line, so a line break in the words is written as char(10).
+function quotesSql() {
+  const text = (v) => q(v).replace(/\n/g, "' || char(10) || '");
+  // Attached photos show once the stock photos are in (the list only shows what's on the site).
+  return QUOTES.flatMap(([kind, names, saidOn, precision, body, note, by, items = []], i) => [
+    `INSERT INTO quotes (id, kind, body, note, said_on, precision, added_by) VALUES (${i + 1}, ${[kind, body, note, saidOn, precision, by].map(text).join(', ')});`,
+    `INSERT INTO quote_people (quote_id, person_id) SELECT ${i + 1}, id FROM people WHERE name IN (${names.map(q).join(', ')});`,
+    ...items.map((pid, n) => `INSERT INTO quote_items (quote_id, photo_id, position) VALUES (${i + 1}, ${q(`demo-${pid}`)}, ${n});`),
+  ]);
 }
 
 /** The SQL that adds one stock photo, its tags and who is in it. */

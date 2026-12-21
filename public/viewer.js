@@ -5,6 +5,8 @@ import { closeOnBackdrop } from './dialog-close.js';
 import { $, DAY, TIME, ago, api, asDate, full, isPdf, isVideo, myName, setMyName, thumb, whoAmI, withAge } from './common.js';
 import { ensurePdfThumb } from './pdf.js';
 import { openRecorder, renderStories } from './stories.js';
+import { openQuotePicker } from './quote-picker.js';
+import { whoText, whenText } from './quote-form.js';
 import { dateBoxValue, parseDateInput, roughDateLabel } from './date-input.js';
 import { convertPhoto, isHeic } from './heic.js';
 import { openShare } from './share.js';
@@ -48,6 +50,7 @@ const HTML = `
       <button type="button" id="v-fav" class="fav" aria-pressed="false">☆ Favorite</button>
       <button type="button" id="v-show-comments" class="soft">Comments</button>
       <button type="button" id="v-story" class="soft" title="Record the story behind this photo">🎙 Tell its story</button>
+      <button type="button" id="v-quote" class="soft" title="Write down something funny the kids said or a story with this photo, or attach it to one already written">❝ Quotes &amp; stories</button>
       <button type="button" id="v-fix" class="soft">Tag people &amp; edit</button>
       <button type="button" id="v-share" class="soft" title="A link anyone can open without the password">🔗 Share link</button>
       <button type="button" id="v-album" class="soft" title="Put this photo in one of the family's albums, or take it out of one">＋/− Album</button>
@@ -58,6 +61,7 @@ const HTML = `
     <p id="v-toast" class="v-toast small-text" role="status" hidden><span id="v-toast-text"></span> <button type="button" class="link" id="v-undo">Undo</button></p>
     <p id="v-hearts" class="muted small-text"></p>
     <section id="v-stories" class="v-stories" hidden><ul id="v-story-list"></ul></section>
+    <section id="v-quotes" class="v-quotes" hidden><ul id="v-quote-list"></ul></section>
     <section id="v-comments" class="v-comments" hidden>
       <ul id="v-comment-list"></ul>
       <form id="v-comment-form" class="v-comment-form">
@@ -140,6 +144,7 @@ function ensureDialog() {
   $('v-comment-form').addEventListener('submit', postComment);
   $('v-story').addEventListener('click', recordStory);
   $('v-fix').addEventListener('click', openFixer);
+  $('v-quote').addEventListener('click', () => { const p = current(); $('v-video').pause(); openQuotePicker([p], { onChange: () => loadQuotes(p) }); });
   $('v-list').addEventListener('click', () => { toggleInList(current()); drawListButton(); });
   $('v-fav').addEventListener('click', toggleFavorite);
   // Favorites is one of the albums too, so ticking it there redraws the star.
@@ -305,6 +310,8 @@ async function go(i) {
   if (p.comment_count) openComments();
   $('v-stories').hidden = true;
   if (p.story_count) loadStories(p);
+  $('v-quotes').hidden = true;
+  if (p.quote_count) loadQuotes(p);
   $('v-prev').disabled = i === 0;
   $('v-next').disabled = i === s.list.length - 1 && !s.hasMore;
   drawListButton();
@@ -368,6 +375,25 @@ function showStories(p, stories) {
 async function loadStories(p) {
   const { stories } = await api(`/api/photos/${encodeURIComponent(p.id)}/stories`).catch(() => ({ stories: [] }));
   showStories(p, stories);
+}
+
+// ---- Quotes & stories this photo is attached to (public/quote-picker.js, src/quotes.js) ----
+async function loadQuotes(p) {
+  const { quotes } = await api(`/api/quotes?photo=${encodeURIComponent(p.id)}`).catch(() => ({ quotes: [] }));
+  p.quote_count = quotes.length;
+  if (current() !== p) return;
+  $('v-quotes').hidden = !quotes.length;
+  $('v-quote-list').replaceChildren(...quotes.map((q) => {
+    const li = document.createElement('li');
+    const said = q.kind === 'story'
+      ? Object.assign(document.createElement('p'), { className: 'v-quote-story', textContent: `📖 ${q.note ? `${q.note}: ` : ''}${q.body}` })
+      : Object.assign(document.createElement('p'), { className: 'v-quote-said', textContent: `“${q.body}”${q.note ? ` (${q.note})` : ''}` });
+    const who = Object.assign(document.createElement('p'), { className: 'muted small-text', textContent: `${whoText(q)} · ${whenText(q)}` });
+    li.append(said, who);
+    for (const r of q.recordings || []) li.append(Object.assign(document.createElement('audio'), { controls: true, preload: 'none', src: `/media/${encodeURI(r.r2_key)}` }));
+    return li;
+  }), Object.assign(document.createElement('li'), { className: 'v-quote-all' }));
+  $('v-quote-list').lastChild.append(Object.assign(document.createElement('a'), { href: '/quotes', textContent: 'All quotes & stories ›' }));
 }
 
 async function recordStory() {
