@@ -84,6 +84,16 @@
         <button type="button" class="chip-toggle" data-step="age">Each year of age</button>
         <button type="button" class="chip-toggle" data-step="year">Each year</button>
         <button type="button" class="chip-toggle" data-step="month">Each month</button>
+        <button type="button" class="chip-toggle" data-step="side" title="Everyone side by side at the same age">Side by side</button>
+      </div>
+      <div class="chips-row side-bar" id="side-bar" role="group" aria-label="Side by side" hidden>
+        <button type="button" class="chip-toggle" data-unit="month">By month of age</button>
+        <button type="button" class="chip-toggle" data-unit="year">By year of age</button>
+        <label class="side-age">At <select id="side-age"><option value="">every age</option></select></label>
+        <span class="chips-row" role="group" aria-label="Look">
+          <button type="button" class="chip-toggle" data-look="collage">Collage</button>
+          <button type="button" class="chip-toggle" data-look="grid">Grid</button>
+        </span>
       </div>
     </div>
     <p class="muted small-text" id="grow-note"></p>

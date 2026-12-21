@@ -443,6 +443,88 @@ dialog.sheet::backdrop { background: rgba(0,0,0,0.5); }
 .grow-card { align-content: start; }
 .grow.by-month { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
 @media (max-width: 480px) { .grow.by-month { grid-template-columns: repeat(3, 1fr); } }
+/* Growing up > Side by side: a row per age, one column per child */
+.side-bar { align-items: center; row-gap: 8px; }
+.side-bar[hidden] { display: none; }
+.side-age { font-size: 0.9em; display: inline-flex; gap: 6px; align-items: center; }
+.grow.side { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.side-row { display: grid; gap: 6px; }
+.side-head { margin: 0; font-size: 1em; }
+.side-head .link { font: inherit; font-weight: 700; padding: 0; }
+/* Kids as a loose collage of prints: tilted, a little staggered and overlapping, grouped rather than in a line
+   (2 side by side, 3 a triangle, 4 a square, 5 as 3 over 2...). Tap or hover one to straighten it. */
+.side-cells {
+  --cols-here: var(--cols, 2); --per: 250px;
+  /* how wide one print's picture may be: the row's width shared out, less the white border */
+  --slot: calc(min(100vw - 40px, var(--cols-here) * var(--per)) * 0.94 / var(--cols-here) - 16px);
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; row-gap: 10px;
+  max-width: calc(var(--cols-here) * 250px); padding: 14px 3% 22px; margin: 0 auto; width: 100%; box-sizing: border-box;
+}
+/* Each print is as wide as its picture (all pictures the same height), overlapping its neighbours a little. */
+.side-cells > .print { flex: 0 0 auto; max-width: calc(100% / var(--cols-here) + 1%); margin: 0 -0.6%; min-width: 0; box-sizing: border-box; }
+.print {
+  position: relative; background: #fff; color: #2a2522; padding: 7px 7px 4px; border-radius: 3px;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.22), 0 1px 3px rgba(0,0,0,0.18);
+  transform: translateY(var(--lift, 0)) rotate(var(--tilt, 0deg)); transition: transform 0.15s ease;
+}
+.print:hover { z-index: 2; transform: translateY(var(--lift, 0)) rotate(var(--tilt, 0deg)) scale(1.03); }
+.grow-card.print .tile { width: auto; aspect-ratio: auto; background: none; border-radius: 1px; display: block; }
+.print .tile img { --h: 190px; width: auto; height: auto; max-height: var(--h); max-width: var(--slot); border-radius: 1px; }
+.print .tile.none { width: 150px; height: 190px; aspect-ratio: auto; border: 1px dashed #c9bfb6; color: #8a7f76; }
+.print figcaption { text-align: center; color: #2a2522; padding-top: 3px; }
+.print figcaption .muted { color: #8a7f76; }
+.side-one .side-cells { --per: 430px; max-width: calc(var(--cols-here) * 430px); }
+.side-one .print .tile img { --h: min(400px, calc(58vh / var(--rows, 1))); --h: min(400px, calc(58dvh / var(--rows, 1))); }
+.side-one .print .tile.none { height: min(400px, calc(58vh / var(--rows, 1))); }
+@media (max-width: 600px) {
+  /* Phones: never more than 3 across */
+  .side-cells { --cols-here: min(var(--cols, 2), 3); padding: 10px 2% 18px; }
+  .print .tile img { --h: 120px; }
+  .print .tile.none { width: 96px; height: 120px; }
+  .side-one .print .tile img { --h: calc(46dvh / var(--rows, 1)); }
+  .print figcaption { font-size: 0.78em; }
+}
+.side-save { margin-left: auto; }
+/* Grid look: straight rows and columns, every picture the same shape */
+.side-grid .side-cells {
+  display: grid; grid-template-columns: repeat(var(--cols-here), minmax(0, 1fr)); gap: 12px; align-items: start;
+  max-width: calc(var(--cols-here) * 230px); padding: 6px 0 14px;
+}
+.side-grid.side-one .side-cells { max-width: calc(var(--cols-here) * min(380px, 60vh / var(--rows, 1) * 0.8)); }
+.side-grid .side-cells > .print { max-width: none; margin: 0; transform: none; }
+.side-grid .print:hover, .side-grid .print:focus-within { transform: none; }
+.side-grid .print .tile img { width: 100%; height: auto; max-height: none; max-width: none; aspect-ratio: 4 / 5; object-fit: cover; }
+.side-grid .print .tile.none { width: 100%; height: auto; aspect-ratio: 4 / 5; }
+/* Dragging a print to swap places */
+.print-grip {
+  position: absolute; top: 4px; left: 4px; z-index: 3; width: 30px; height: 30px; padding: 0; border-radius: 999px;
+  background: rgba(255,255,255,0.88); color: #2a2522; font-size: 16px; line-height: 30px; box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+  touch-action: none; cursor: grab; opacity: 0; transition: opacity 0.15s;
+}
+.print:hover .print-grip, .print:focus-within .print-grip, .print.dragging .print-grip { opacity: 1; }
+@media (pointer: coarse) { .print-grip { opacity: 0.9; } }
+@media (pointer: fine) { .side-cells .print { cursor: grab; } }
+.print.dragging { z-index: 5; cursor: grabbing; box-shadow: 0 12px 30px rgba(0,0,0,0.35); transition: none; }
+.print.drop-here { outline: 3px dashed var(--accent); outline-offset: 3px; }
+/* Press and hold / right-click a collage print: tilt it */
+.tilt-menu {
+  position: fixed; z-index: 50; width: 230px; display: grid; gap: 8px; padding: 12px; border-radius: 12px;
+  background: var(--card); color: var(--text); box-shadow: 0 8px 28px rgba(0,0,0,0.3);
+}
+.tilt-select { width: 100%; }
+.tilt-menu input[type="range"] { width: 100%; accent-color: var(--accent); }
+.tilt-buttons { display: flex; gap: 6px; justify-content: space-between; }
+.tilt-buttons button { flex: 1; padding: 0.4em 0.5em; }
+.print.tilting { z-index: 4; outline: 3px solid var(--accent); outline-offset: 3px; transition: none; }
+.print.tilting:hover { transform: translateY(var(--lift, 0)) rotate(var(--tilt, 0deg)); }
+.side-one .side-head { font-size: 1.3em; }
+.side-nav { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.side-nav .side-save { white-space: nowrap; }
+.save-ages { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px 12px; max-height: 40vh; overflow: auto; margin: 6px 0 10px; }
+.save-ages label, .save-how label { display: flex; gap: 6px; align-items: center; }
+.save-how { border: 0; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; }
+.save-how legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+.side-nav .link:disabled { opacity: 0.4; }
 
 /* Review page: dense grid of small tiles, pick many, act on them together */
 a.button { text-decoration: none; color: var(--accent-text); display: inline-block; }

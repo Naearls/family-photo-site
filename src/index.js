@@ -763,8 +763,9 @@ async function growing(url, env) {
 
 async function pickGrowing(request, env) {
   const { personId, period, photoId } = await request.json();
-  // Periods: "2024" (calendar year), "2024-06" (month) or "age-3" (from one birthday to the next).
-  if (!/^(\d{4}(-\d{2})?|age-\d{1,3})$/.test(period || '')) return json({ error: 'Bad period' }, 400);
+  // Periods: "2024" (calendar year), "2024-06" (month), "age-3" (from one birthday to the next) or
+  // "agem-4" (4 months old, from Side by side).
+  if (!/^(\d{4}(-\d{2})?|age-\d{1,3}|agem-\d{1,3})$/.test(period || '')) return json({ error: 'Bad period' }, 400);
   if (photoId == null) {
     await env.DB.prepare('DELETE FROM growing_picks WHERE person_id = ? AND period = ?').bind(Number(personId), period).run();
     return json({ ok: true });

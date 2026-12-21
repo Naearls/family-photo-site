@@ -31,7 +31,7 @@ export const isPicking = () => picking;
  * Makes a grid tile pickable. `p` is its photo; for a "sent together" card pass `group` (its photos) and
  * ticking the card picks them all. The tile's own tap (open the photo) still works when not picking.
  */
-export function pickable(btn, p, { group = null } = {}) {
+export function pickable(btn, p, { group = null, hold = true } = {}) {
   const photos = group || [p];
   btn.classList.add('pickable');
   const box = Object.assign(document.createElement('span'), { className: 'pick-box', ariaHidden: 'true' });
@@ -43,7 +43,7 @@ export function pickable(btn, p, { group = null } = {}) {
   let timer = null, start = null;
   const cancel = () => { clearTimeout(timer); timer = null; };
   btn.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || blocked()) return;
+    if (e.pointerType === 'mouse' || blocked() || !hold) return; // hold: false, the page uses press and hold itself
     start = { x: e.clientX, y: e.clientY };
     cancel();
     timer = setTimeout(() => {
@@ -61,6 +61,9 @@ export function pickable(btn, p, { group = null } = {}) {
   btn.addEventListener('contextmenu', (e) => { if (e.pointerType !== 'mouse' && (timer || Date.now() < skipClickUntil)) e.preventDefault(); });
   return btn;
 }
+
+/** Ticks photos (and turns picking on), for a page's own "Select" menu item. */
+export const pickPhotos = (photos) => toggle(photos, true);
 
 function toggle(photos, on = null) {
   const all = photos.every((x) => picked.has(x.id));

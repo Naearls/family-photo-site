@@ -313,6 +313,7 @@ test/search-index.test.js
 test/search.test.js
 test/settings.test.js
 test/share.test.js
+test/side-by-side.test.js
 test/similar.test.js
 test/slideshow.test.js
 test/social.test.js

@@ -2,8 +2,15 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.21",
+      "notes": [
+        "Growing up › Side by side: Save as a picture now saves the photos as they look on screen (it was saving a zoomed-in corner of each one). With every age showing, Save as pictures… lets you tick the ages you want and save them as one picture or a picture for each age."
+      ]
+    },
+    {
       "version": "2026.12.19",
       "notes": [
+        "Growing up has a new Side by side button: put any number of kids next to each other at the same age, as a loose collage of tilted prints, by month of age (up to age 4) or by year of age. Pick one age (say 4 months) under At to see it big, step to the next age with Younger and Older, and tap Save as a picture to keep or send the collage. Prefer straight rows? Tap Grid. Drag a photo (or its ✥ on a phone) onto another to change the order. In the collage, press and hold a photo (right-click on a computer) to tilt it your way. Tap a photo to choose a different one, the same as the rest of Growing up.",
         "Give people their own logins. On Admin › Passwords, under More logins, add a name, a password and whether it is a Family login (photos) or an Admin login (photos and the Admin pages). Use it to make someone else an admin, or to give different groups their own family password. Each login's password can be changed or the login removed without signing anyone else out.",
         "The main family and admin passwords can now only be changed in Cloudflare (Settings › Variables and Secrets), not on the site, so no admin login can lock anyone out. A main password changed on the site before keeps working until it is set again in Cloudflare."
       ]
