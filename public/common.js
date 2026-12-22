@@ -91,34 +91,15 @@ export async function setupPage() {
   if (nameEl) nameEl.textContent = me.siteName;
   if (!document.title.includes('·')) document.title = me.siteName;
   else document.title = document.title.replace(/·.*$/, `· ${me.siteName}`);
-  const adminLink = $('admin-link');
-  if (adminLink) adminLink.hidden = me.role !== 'admin';
-  for (const a of document.querySelectorAll('.views a')) {
-    if (a.getAttribute('href') === location.pathname) a.setAttribute('aria-current', 'page');
-  }
-  setUpMoreMenu();
-  showNewComments();
   return me;
 }
 
-// ---- "New comments" badge on the Comments tab ----
+// ---- Comments seen on this device (the header's "new comments" badge, public/site-nav.js) ----
 const SEEN_KEY = 'fp_comments_seen';
 const nowStamp = () => new Date().toISOString().slice(0, 19) + 'Z';
 export function markCommentsSeen() {
   try { localStorage.setItem(SEEN_KEY, nowStamp()); } catch { /* private mode */ }
 }
-async function showNewComments() {
-  const badge = document.getElementById('new-comments');
-  if (!badge || location.pathname === '/comments') return;
-  let seen = null;
-  try { seen = localStorage.getItem(SEEN_KEY); } catch { return; }
-  if (!seen) { markCommentsSeen(); return; } // first visit on this device: nothing is "new" yet
-  const { count } = await api(`/api/comments?since=${encodeURIComponent(seen)}&count=1`).catch(() => ({ count: 0 }));
-  badge.textContent = count > 99 ? '99+' : count;
-  badge.hidden = !count;
-  badge.setAttribute('aria-label', `${count} new`);
-}
-
 /** A square photo button like the ones on the timeline. */
 export function tile(p, { label, onClick } = {}) {
   const btn = document.createElement('button');
@@ -179,27 +160,3 @@ export function ago(iso) {
 }
 
 // ---- "More" tab: the less-used views in a small drop-down ----
-function setUpMoreMenu() {
-  const more = document.querySelector('.more-views');
-  if (!more || more.dataset.ready) return;
-  more.dataset.ready = '1';
-  const summary = more.querySelector('summary');
-  const menu = more.querySelector('.more-menu');
-  const current = menu.querySelector(`a[href="${location.pathname}"]`);
-  if (current) { more.classList.add('current'); summary.textContent = current.textContent; }
-  // The tab row scrolls sideways on phones, which would clip the menu, so it is placed on the page itself.
-  const place = () => {
-    const r = summary.getBoundingClientRect();
-    const w = Math.max(menu.offsetWidth, 180);
-    menu.style.top = `${r.bottom + 4}px`;
-    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
-  };
-  more.addEventListener('toggle', () => { if (more.open) place(); });
-  const close = () => { more.open = false; };
-  const follow = () => { if (more.open) place(); };
-  window.addEventListener('scroll', follow, { passive: true });
-  window.addEventListener('resize', follow);
-  more.closest('.views')?.addEventListener('scroll', follow, { passive: true });
-  document.addEventListener('click', (e) => { if (more.open && !more.contains(e.target)) close(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && more.open) { close(); summary.focus(); } });
-}

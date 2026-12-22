@@ -11,8 +11,9 @@
 // The site hands each photo to one browser at a time (src/photo-checks.js), so computers don't repeat each
 // other. In one browser the "photo-helper" lock keeps a single tab working (the Review page takes it too).
 // When nothing is left, iPhone photos that never got their JPEG copy are converted the same way. After that,
-// computers look at older photos not yet scanned for "what's in it" (search), one at a time, handed out by
-// the site like new photos (src/labels.js claimLabels). Phones leave that catch-up to computers.
+// computers redo old dog and cat data (pet-recrop.js) and look at older photos not yet scanned for "what's
+// in it" (search), one at a time, handed out by the site like new photos (src/labels.js claimLabels).
+// Phones leave that catch-up to computers.
 
 export const HELPER_LOCK = 'photo-helper';
 const FLAG = 'fp_photo_helper';
@@ -139,6 +140,13 @@ async function tileTurnOnce() {
   });
 }
 
+// Dog and cat data from before the tighter crop (pet-recrop.js, migration 0055), a few boxes per turn.
+let recrop = null, recropOff = false;
+async function recropTurnOnce() {
+  recrop ||= await import('./pet-recrop.js');
+  return recrop.recropTurn();
+}
+
 async function run(computer) {
   let tools = null, people = [], allTags = [], peopleAt = 0;
   const skipHeic = readHeicSkips(); // iPhone photos this browser couldn't convert
@@ -216,9 +224,15 @@ async function run(computer) {
       }
     }
     if (!left && !heicQueue.length) {
-      // Nothing new: computers make small grid copies of older photos (quick, so first), then look at older
+      // Nothing new: computers redo dog and cat data saved before the tighter crop (a few boxes; until then
+      // those pets aren't guessed well), make small grid copies of older photos (quick), then look at older
       // photos for search (one photo per turn, then new photos come first again).
-      catchingUp = computer && await tileTurnOnce();
+      catchingUp = computer && !recropOff && await recropTurnOnce().catch((err) => {
+        console.warn('Redoing pet data stopped', err);
+        recropOff = true;
+        return false;
+      });
+      if (!catchingUp) catchingUp = computer && await tileTurnOnce();
       if (!catchingUp) catchingUp = computer && !scanOff && await scanTurn();
       if (catchingUp) { await new Promise((r) => setTimeout(r, 50)); continue; }
       showBadge('');

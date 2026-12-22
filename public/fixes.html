@@ -15,11 +15,8 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="admin">
-  <header class="top">
-    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
-    <h1>Suggested fixes</h1>
-    <nav><a href="/admin">Admin</a> <a href="/trash">Trash</a> <a href="/">Back to photos</a></nav>
-  </header>
+  <header class="top" data-site-nav></header>
+  <div class="page-head"><h1>Suggested fixes</h1><nav><a href="/admin">‹ Admin</a> <a href="/trash">Trash</a></nav></div>
   <main class="fixes-main">
     <p class="muted">Family members suggested these changes. Approve applies the change for everyone; decline throws it away.</p>
     <p class="row"><button type="button" id="approve-all" hidden>Approve all</button><span id="fix-count" class="muted"></span></p>

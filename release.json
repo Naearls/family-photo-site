@@ -2,6 +2,12 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.22",
+      "notes": [
+        "The Albums page has a search box. Type a few words, like family photos, to see only the albums and tags with those words in their name."
+      ]
+    },
+    {
       "version": "2026.12.21.2",
       "notes": [
         "New Quotes & stories page (under More): write down the funny things the kids say (\"Can I have more pasghetti?\") and stories, with who said it and when. Each one shows how old they were, and picking one child groups them by age. Attach photos, videos or PDFs from the site or upload new ones, and record it out loud. The voice stories told on photos show there too.",

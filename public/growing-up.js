@@ -3,7 +3,10 @@
 // a different one. A month or year with no photos of its own borrows the closest photo from just before
 // or after it (up to CLOSE_BY_DAYS away). Each year of age shows the photo closest to that birthday,
 // within AGE_WINDOW_DAYS either side, so two ages never share a photo (or a day).
-// Only the people ticked "In Growing up" on Admin > People are offered (everyone, while nobody is).
+// Who is offered is chosen on the page itself: a search box adds anyone with photos, × takes them off.
+// Tapping names ticks them (`sel`): one ticked shows that person by age/year/month; two or more with birthdays
+// show side by side automatically.
+// The list is remembered on this device (GROW_KEY); until it's been changed, it's the people with a birthday.
 // "Side by side" puts two or more children next to each other at the same age: a row for each month of age
 // (up to SIDE_MAX_MONTHS) or each year of age, with "At <age>" to show just one age, big.
 import { $, MONTHS, SHORT_DAY, SHORT_MONTH, ageAt, api, asDate, noPicture, pad, tile } from './common.js';
@@ -11,11 +14,11 @@ import { showPhotos } from './viewer.js';
 import { pickable, pickPhotos } from './pick-photos.js';
 import { closeOnBackdrop } from './dialog-close.js';
 
-let people = [], person = null, photos = [], picks = {}, step = 'year', started = false;
+let everyone = [], people = [], sel = [], singleStep = 'age', person = null, photos = [], picks = {}, step = 'year', started = false;
 // Side by side: who is shown, by month or year of age, one age only ('' = every age), and each person's photos.
 const side = { ids: [], unit: 'month', at: '', look: 'collage' };
 // Remembered on this device: Collage or Grid, and the order the kids were dragged into.
-const LOOK_KEY = 'fp_side_look', ORDER_KEY = 'fp_side_order', TILT_KEY = 'fp_side_tilts';
+const GROW_KEY = 'fp_grow_people', LOOK_KEY = 'fp_side_look', ORDER_KEY = 'fp_side_order', TILT_KEY = 'fp_side_tilts';
 const remembered = (k, fallback) => { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } };
 const remember = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const loaded = new Map(); // person id -> { photos, picks }
@@ -236,52 +239,145 @@ export function sideRows(kids, unit) {
 export async function startGrowing() {
   if (started) { if (person) draw(); return; }
   started = true;
-  ({ people } = await api('/api/filters'));
-  const ticked = people.filter((p) => p.growing_up);
-  people = (ticked.length ? ticked : people).filter((p) => p.count > 0).sort((a, b) => (!!b.birthday - !!a.birthday) || a.name.localeCompare(b.name));
+  ({ people: everyone } = await api('/api/filters'));
+  everyone = everyone.filter((p) => p.count > 0);
   const params = new URLSearchParams(location.search);
-  if (!people.length) {
-    $('grow-note').textContent = 'Once photos have names on them (from the admin page or @names in emails), each person gets a growing-up view here.';
-    $('steps').hidden = true;
-    return;
-  }
-  for (const p of people) {
-    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle', textContent: p.name.split(' ')[0] });
-    b.title = p.name; b.dataset.id = p.id;
-    b.addEventListener('click', () => choosePerson(p.id));
-    $('kids').append(b);
-  }
-  for (const b of $('steps').querySelectorAll('button')) b.addEventListener('click', () => {
-    if (b.dataset.step === 'side' && step !== 'side') startSide();
-    if (b.dataset.step !== 'side' && step === 'side') person = people.find((p) => p.id === side.ids[0]) || person;
-    step = b.dataset.step; draw();
-  });
+  const saved = remembered(GROW_KEY, null);
+  const ids = saved == null ? everyone.filter((p) => p.birthday).map((p) => p.id) : saved.split(',').map(Number);
+  // Someone linked to (?person= or ?people=) is added for this visit.
+  for (const id of [params.get('person'), ...(params.get('people') || '').split(',')].map(Number)) if (id && !ids.includes(id)) ids.push(id);
+  people = ids.map((id) => everyone.find((p) => p.id === id)).filter(Boolean).sort(byKids);
+  setUpSearch();
+  drawChips();
+  for (const b of $('steps').querySelectorAll('button')) b.addEventListener('click', () => { step = singleStep = b.dataset.step; draw(); });
   for (const b of $('side-bar').querySelectorAll('[data-unit]')) b.addEventListener('click', () => { side.unit = b.dataset.unit; side.at = ''; draw(); });
   $('side-age').addEventListener('change', () => { side.at = $('side-age').value; draw(); });
   side.look = remembered(LOOK_KEY, 'collage') === 'grid' ? 'grid' : 'collage';
   for (const b of $('side-bar').querySelectorAll('[data-look]')) b.addEventListener('click', () => { side.look = b.dataset.look; remember(LOOK_KEY, side.look); draw(); });
   $('choose-close').addEventListener('click', () => $('choose').close());
   closeOnBackdrop($('choose'));
+  if (!people.length) return noOne();
   const wanted = people.find((p) => String(p.id) === params.get('person')) || people[0];
+  if (['age', 'year', 'month'].includes(params.get('by'))) singleStep = params.get('by');
+  if (params.get('ages') === 'year') side.unit = 'year';
+  side.at = /^agem?-\d{1,3}$/.test(params.get('at') || '') ? params.get('at') : '';
   if (params.get('by') === 'side') {
-    step = 'side';
-    side.ids = (params.get('people') || '').split(',').map(Number).filter((id) => people.some((p) => p.id === id && p.birthday));
-    if (params.get('ages') === 'year') side.unit = 'year';
-    side.at = /^agem?-\d{1,3}$/.test(params.get('at') || '') ? params.get('at') : '';
-    person = people.find((p) => p.id === side.ids[0]) || wanted;
-    if (!side.ids.length) startSide();
-    return draw();
+    sel = (params.get('people') || '').split(',').map(Number).filter((id) => people.some((p) => p.id === id));
+    if (!sel.length) sel = people.filter((p) => p.birthday).map((p) => p.id); // the old Side by side link: every kid
   }
-  if (['age', 'year', 'month'].includes(params.get('by'))) step = params.get('by');
-  else step = wanted.birthday ? 'age' : 'year';
-  choosePerson(wanted.id, true);
+  if (!sel.length) sel = [wanted.id];
+  person = wanted;
+  showSelection();
 }
 
-async function choosePerson(id, keepStep = false) {
-  if (step === 'side') return toggleSide(id);
+/**
+ * Shows whoever is ticked: two or more with a birthday side by side (in the order last dragged into), otherwise the
+ * one person (the last one ticked) by age, year or month.
+ */
+function showSelection() {
+  const born = sel.filter((id) => people.find((p) => p.id === id)?.birthday);
+  if (born.length >= 2) {
+    step = 'side';
+    side.ids = inSavedOrder(born);
+    person = people.find((p) => p.id === sel.at(-1)) || person;
+    return draw();
+  }
+  step = singleStep;
+  const id = sel.at(-1) ?? people[0].id;
+  sel = [id]; // one person shown, so only their name is ticked
   person = people.find((p) => p.id === id);
-  for (const b of $('kids').children) b.setAttribute('aria-pressed', b.dataset.id === String(id));
-  if (!keepStep && step === 'age' && !person.birthday) step = 'year';
+  if (step === 'age' && !person.birthday) step = 'year';
+  loadPerson(id).then(() => { if (step !== 'side' && person.id === id) draw(); });
+}
+
+/** A name was tapped: tick or untick it (one always stays ticked). */
+function tapPerson(id) {
+  if (sel.includes(id)) { if (sel.length > 1) sel = sel.filter((x) => x !== id); }
+  else sel = [...sel, id];
+  showSelection();
+}
+
+/** Kids first (people with a birthday), then by name. */
+const byKids = (a, b) => (!!b.birthday - !!a.birthday) || a.name.localeCompare(b.name);
+
+/** Nobody picked yet: just the search box and a hint. */
+function noOne() {
+  person = null;
+  $('steps').hidden = true; $('side-bar').hidden = true;
+  $('grow').replaceChildren();
+  $('grow').classList.remove('side', 'side-one');
+  $('grow-note').textContent = everyone.length
+    ? 'Search for someone above to see them growing up.'
+    : 'Once photos have names on them (from Review or @names in emails), each person gets a growing-up view here.';
+}
+
+/** The chosen people as chips (tap to show them, × to take them off), from `people`. */
+function drawChips() {
+  $('kids').replaceChildren(...people.map((p) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle', textContent: p.name.split(' ')[0] });
+    b.title = p.name; b.dataset.id = p.id; b.dataset.name = p.name;
+    b.addEventListener('click', () => tapPerson(p.id));
+    const x = Object.assign(document.createElement('button'), { type: 'button', className: 'grow-chip-x', textContent: '×' });
+    x.setAttribute('aria-label', `Take ${p.name} off Growing up`);
+    x.addEventListener('click', () => removePerson(p.id));
+    const wrap = Object.assign(document.createElement('span'), { className: 'grow-chip' });
+    wrap.append(b, x);
+    return wrap;
+  }));
+}
+
+const saveChosen = () => remember(GROW_KEY, people.map((p) => p.id).join(','));
+
+/** Adds someone from the search box and shows them (or adds them to side by side). */
+function addPerson(id) {
+  const p = everyone.find((x) => x.id === id);
+  if (!p) return;
+  if (!people.includes(p)) { people = [...people, p].sort(byKids); saveChosen(); drawChips(); }
+  $('grow-search').value = ''; drawSuggest();
+  if (!sel.includes(id)) sel = [...sel, id];
+  showSelection();
+}
+
+/** Takes someone off the list (on this device); shows the next person, or the hint when nobody's left. */
+function removePerson(id) {
+  people = people.filter((p) => p.id !== id);
+  sel = sel.filter((x) => x !== id);
+  saveChosen(); drawChips();
+  if (!people.length) return noOne();
+  if (!sel.length) sel = [people[0].id];
+  showSelection();
+}
+
+/** The "Add someone" box: matching names from everyone with photos who isn't listed yet. */
+function setUpSearch() {
+  const box = $('grow-search');
+  box.addEventListener('input', drawSuggest);
+  box.addEventListener('focus', drawSuggest);
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { box.value = ''; drawSuggest(); }
+    if (e.key === 'Enter') { e.preventDefault(); $('grow-suggest').querySelector('li')?.click(); }
+  });
+  box.addEventListener('blur', () => setTimeout(() => { $('grow-suggest').hidden = true; }, 200));
+}
+
+function drawSuggest() {
+  const q = $('grow-search').value.trim().toLowerCase();
+  const list = $('grow-suggest');
+  const matches = (name) => name.split(/\s+/).some((w) => w.startsWith(q)) || (q.length > 1 && name.includes(q));
+  const hits = q ? everyone.filter((p) => !people.includes(p) && matches(p.name.toLowerCase())) : [];
+  list.replaceChildren(...hits.slice(0, 8).map((p) => {
+    const li = document.createElement('li');
+    li.append(p.name, Object.assign(document.createElement('small'), { textContent: `${p.count} photo${p.count === 1 ? '' : 's'}` }));
+    li.addEventListener('mousedown', (e) => e.preventDefault()); // keep the box focused
+    li.addEventListener('click', () => addPerson(p.id));
+    return li;
+  }));
+  if (q && !hits.length) list.append(Object.assign(document.createElement('li'), { className: 'muted', textContent: `Nobody called “${$('grow-search').value.trim()}” with photos.` }));
+  list.hidden = !list.childElementCount;
+}
+
+async function choosePerson(id) {
+  person = people.find((p) => p.id === id);
   await loadPerson(id);
   draw();
 }
@@ -297,17 +393,16 @@ async function loadPerson(id) {
 
 function draw() {
   if (step === 'age' && !person.birthday) step = 'year';
-  const withBirthday = people.filter((p) => p.birthday).length;
   for (const b of $('steps').querySelectorAll('button')) {
     b.setAttribute('aria-pressed', b.dataset.step === step);
     if (b.dataset.step === 'age') b.hidden = !person.birthday;
-    if (b.dataset.step === 'side') b.hidden = withBirthday < 2;
   }
   $('side-bar').hidden = step !== 'side';
+  $('steps').hidden = step === 'side'; // side by side has its own bar (by month/year of age, Collage/Grid)
   $('grow').classList.remove('side', 'side-one');
   if (step === 'side') return drawSide();
-  for (const b of $('kids').children) { b.disabled = false; b.setAttribute('aria-pressed', b.dataset.id === String(person.id)); }
-  if (!loaded.has(person.id)) return choosePerson(person.id, true);
+  for (const b of $('kids').querySelectorAll('[data-id]')) { b.disabled = false; b.title = b.dataset.name; b.setAttribute('aria-pressed', b.dataset.id === String(person.id)); }
+  if (!loaded.has(person.id)) return choosePerson(person.id);
   ({ photos, picks } = loaded.get(person.id));
   history.replaceState(null, '', `?grow=1&person=${person.id}&by=${step}`);
   if (step === 'age') return drawAges();
@@ -449,13 +544,6 @@ function chooser({ who, period, list, title, viewRange }) {
 
 // ---- Side by side ----
 
-/** Entering side by side: everyone offered who has a birthday, as many as there are. */
-function startSide() {
-  const born = people.filter((p) => p.birthday);
-  if (side.ids.length || !born.length) return;
-  side.ids = inSavedOrder(born.map((p) => p.id)); // everyone with a birthday; tap a name to leave them out
-}
-
 /** Kids in the order last dragged into on this device (oldest first for anyone not placed yet). */
 function inSavedOrder(ids) {
   const saved = String(remembered(ORDER_KEY, '')).split(',').map(Number);
@@ -470,27 +558,16 @@ function moveKid(id, onto) {
   const at = ids.indexOf(onto), from = side.ids.indexOf(id), to = side.ids.indexOf(onto);
   ids.splice(from < to ? at + 1 : at, 0, id);
   side.ids = ids;
+  sel = [...ids, ...sel.filter((x) => !ids.includes(x))];
   const all = inSavedOrder(people.filter((p) => p.birthday).map((p) => p.id)).filter((x) => !ids.includes(x));
   remember(ORDER_KEY, [...ids, ...all].join(','));
   draw();
 }
 
-/** Kid chips work as on/off in side by side; at least one stays on. */
-function toggleSide(id) {
-  if (side.ids.includes(id)) { if (side.ids.length > 1) side.ids = side.ids.filter((x) => x !== id); }
-  else side.ids = inSavedOrder([...side.ids, id]);
-  draw();
-}
-
 async function drawSide() {
-  const born = people.filter((p) => p.birthday);
-  if (!born.length) { step = 'year'; return draw(); }
-  side.ids = side.ids.filter((id) => born.some((p) => p.id === id));
-  if (!side.ids.length) side.ids = born.map((p) => p.id);
-  for (const b of $('kids').children) {
+  for (const b of $('kids').querySelectorAll('[data-id]')) {
     const p = people.find((x) => String(x.id) === b.dataset.id);
-    b.disabled = !p.birthday;
-    b.title = p.birthday ? p.name : `${p.name}: add a birthday on Admin > People to compare ages`;
+    b.title = p.birthday ? p.name : `${p.name}: add a birthday on Admin > People to see them side by side`;
     b.setAttribute('aria-pressed', side.ids.includes(p.id));
   }
   for (const b of $('side-bar').querySelectorAll('[data-unit]')) b.setAttribute('aria-pressed', b.dataset.unit === side.unit);
@@ -505,10 +582,10 @@ async function drawSide() {
   const kids = want.map((id, i) => ({ ...people.find((p) => p.id === id), photos: data[i].photos, picks: data[i].picks }));
   const rows = sideRows(kids, side.unit);
   // "At" list: every age with a photo of anyone shown.
-  const sel = $('side-age');
-  sel.replaceChildren(new Option('every age', ''), ...rows.map((r) => new Option(sideAtName(r.period), r.period)));
+  const atBox = $('side-age');
+  atBox.replaceChildren(new Option('every age', ''), ...rows.map((r) => new Option(sideAtName(r.period), r.period)));
   if (side.at && !rows.some((r) => r.period === side.at)) side.at = '';
-  sel.value = side.at;
+  atBox.value = side.at;
   const grow = $('grow');
   grow.replaceChildren();
   grow.classList.remove('by-month');
@@ -519,11 +596,10 @@ async function drawSide() {
   grow.style.setProperty('--cols', cols);
   grow.style.setProperty('--rows', Math.ceil(kids.length / (matchMedia('(max-width: 600px)').matches ? phoneCols : cols)));
   const names = kids.map((k) => k.name.split(' ')[0]);
-  $('grow-note').textContent = kids.length < 2
-    ? 'Tap another name above to put them side by side.'
-    : !rows.length
+  const left = sel.filter((id) => !side.ids.includes(id)).map((id) => people.find((p) => p.id === id)?.name.split(' ')[0]).filter(Boolean);
+  $('grow-note').textContent = (left.length ? `${left.join(' and ')} ${left.length > 1 ? 'have' : 'has'} no birthday saved, so ${left.length > 1 ? 'aren’t' : 'isn’t'} shown. ` : '') + (!rows.length
       ? `No photos of ${names.join(' or ')} from near the same ${side.unit} of age yet.`
-      : `${names.join(', ').replace(/, ([^,]*)$/, ' and $1')} at the same age. Tap a photo to choose a different one; drag ✥ to move someone${side.look === 'collage' ? '; press and hold (or right-click) a photo to select or tilt it' : ''}.`;
+      : `${names.join(', ').replace(/, ([^,]*)$/, ' and $1')} at the same age. Tap a name to take them out. Tap a photo to choose a different one; drag ✥ to move someone${side.look === 'collage' ? '; press and hold (or right-click) a photo to select or tilt it' : ''}.`);
   const shown = side.at ? rows.filter((r) => r.period === side.at) : rows;
   grow.classList.toggle('side-one', !!side.at);
   if (side.at) grow.append(sideNav(rows));
@@ -553,6 +629,7 @@ const LIFTS = [0, 8, -4, 6, -8, 3, 7, -5, 4, -3];
 
 function sideRow(row, kids) {
   const sec = Object.assign(document.createElement('section'), { className: 'side-row' });
+  sec.dataset.period = row.period;
   const head = Object.assign(document.createElement('h3'), { className: 'side-head' });
   const name = sideAgeName(row.period);
   if (side.at) head.textContent = name;
@@ -595,12 +672,19 @@ function sideCell(row, k) {
       const img = t.querySelector('img');
       if (img) img.loading = 'eager';
       if (img && chosen.thumb_key) { img.removeAttribute('srcset'); img.removeAttribute('sizes'); img.src = `/media/${encodeURI(chosen.thumb_key)}`; }
+      if (img) evenSize(img);
     }
     // In the collage, press and hold (or right-click) opens the print's menu (Select this photo + tilt), so the
     // tile's own press-and-hold picking is off; ☐ Select and then tapping still ticks it.
     fig.append(pickable(t, chosen, { hold: side.look === 'grid' }));
     fig._photo = chosen;
-  } else fig.append(Object.assign(document.createElement('div'), { className: 'tile none', textContent: 'No photo' }));
+  } else {
+    // Not that age yet (their birthday for it is still to come): say so rather than "No photo".
+    const due = row.period.startsWith('agem-') ? addMonths(k.birthday, row.n) : addMonths(k.birthday, 12 * row.n);
+    const notYet = due > new Date().toISOString().slice(0, 10);
+    if (notYet) fig.dataset.notYet = '1';
+    fig.append(Object.assign(document.createElement('div'), { className: 'tile none', textContent: notYet ? 'Not yet' : 'No photo' }));
+  }
   const cap = document.createElement('figcaption');
   cap.append(Object.assign(document.createElement('strong'), { textContent: k.name.split(' ')[0] }));
   if (chosen) cap.append(Object.assign(document.createElement('span'), { textContent: `${(ageAt(k.birthday, chosen.taken_at) || '').replace(/^0 days$/, 'Birth day') || 'Newborn'} · ${SHORT_DAY.format(asDate(chosen.taken_at.slice(0, 10)))}` }));
@@ -610,6 +694,19 @@ function sideCell(row, k) {
   if (row.kids.length > 1) draggable(fig, k.id);
   if (side.look === 'collage') tiltable(fig, row.period, k);
   return fig;
+}
+
+/**
+ * Collage prints all look the same size whatever their shape: each picture gets about the same area, so a wide
+ * photo is shorter (not smaller) than a tall one next to it. Sets --k, which scales the print's height limit.
+ */
+function evenSize(img) {
+  const fit = () => {
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    const shape = img.naturalWidth / img.naturalHeight;
+    img.style.setProperty('--k', Math.min(1.1, Math.max(0.5, Math.sqrt(0.75 / shape))).toFixed(3));
+  };
+  if (img.complete) fit(); else img.addEventListener('load', fit, { once: true });
 }
 
 /**
@@ -646,6 +743,10 @@ function openSaveAges() {
         <label><input type="radio" name="save-how" value="one" checked> One picture with all of them</label>
         <label><input type="radio" name="save-how" value="each"> A separate picture for each age</label>
       </fieldset>
+      <fieldset class="save-look"><legend>Look (one picture with all of them)</legend>
+        <label><input type="radio" name="save-look" value="collage"> Collage: tilted prints, a bit informal</label>
+        <label><input type="radio" name="save-look" value="grid"> Neat rows: straight prints, all the same shape</label>
+      </fieldset>
       <p class="row"><button type="button" data-save>Save</button></p>`;
     document.body.append(dlg);
     closeOnBackdrop(dlg);
@@ -661,12 +762,18 @@ function openSaveAges() {
     label.append(box, ` ${row.querySelector('.side-head').textContent}`);
     return label;
   }));
+  // The sheet's look starts as the page's Collage/Grid choice; it's only for "one picture with all of them".
+  dlg.querySelector(`input[name="save-look"][value="${side.look === 'grid' ? 'grid' : 'collage'}"]`).checked = true;
+  const lookBox = dlg.querySelector('.save-look');
+  const showLook = () => { lookBox.hidden = dlg.querySelector('input[name="save-how"]:checked').value === 'each'; };
+  for (const r of dlg.querySelectorAll('input[name="save-how"]')) r.onchange = showLook;
+  showLook();
   const save = dlg.querySelector('[data-save]');
   save.onclick = () => busy(save, async () => {
     const chosen = [...list.querySelectorAll('input:checked')].map((c) => rows[+c.dataset.i]);
     if (!chosen.length) return;
     const each = dlg.querySelector('input[name="save-how"]:checked').value === 'each';
-    await savePictures(chosen, !each);
+    await savePictures(chosen, !each, dlg.querySelector('input[name="save-look"]:checked').value);
     dlg.close();
   });
   dlg.showModal();
@@ -693,10 +800,11 @@ function freshImage(fig) {
  * tilt, with names and ages, and the age as a title. together: one picture, ages one under another; otherwise one
  * picture per age. Phones get the share sheet; computers download them.
  */
-async function savePictures(rowEls, together) {
+async function savePictures(rowEls, together, look = side.look) {
   rowEls = rowEls.filter((r) => r?.querySelector('.side-cells'));
   if (!rowEls.length) return;
-  const canvases = together ? [await drawRows(rowEls)] : await Promise.all(rowEls.map((r) => drawRows([r])));
+  // Several ages in one picture: a compact printable sheet. One age: the collage as it looks on screen.
+  const canvases = together ? [rowEls.length > 1 ? await drawSheet(rowEls, look) : await drawRows(rowEls)] : await Promise.all(rowEls.map((r) => drawRows([r])));
   const titles = together
     ? [rowEls.length === 1 ? rowEls[0].querySelector('.side-head').textContent : 'Side by side']
     : rowEls.map((r) => r.querySelector('.side-head').textContent);
@@ -711,6 +819,116 @@ async function savePictures(rowEls, together) {
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000);
     if (files.length > 1) await new Promise((r) => setTimeout(r, 300)); // browsers drop downloads started all at once
   }
+}
+
+/**
+ * How to lay out a printable sheet of `ages` ages for `kids` children: each age is a block (its title over the kids'
+ * photos side by side), blocks flow left to right in `cols` columns. Picks the number of columns whose sheet is
+ * closest to a printed page (letter, either way up). Sizes are in photo widths.
+ */
+export function sheetLayout(ages, kids, look = 'grid') {
+  const PHOTO_H = 1.25, CAP = 0.36, BORDER = 0.05, GAP = look === 'collage' ? 0.02 : 0.1, TITLE = 0.42, BLOCK_GAP = 0.32, MARGIN = 0.45, HEAD = 0.75;
+  const cellW = 1 + 2 * BORDER, cellH = PHOTO_H + 2 * BORDER + CAP;
+  const blockW = kids * cellW + (kids - 1) * GAP, blockH = TITLE + cellH;
+  let best = null;
+  for (let cols = 1; cols <= ages; cols++) {
+    const rows = Math.ceil(ages / cols);
+    if (cols > 1 && Math.ceil(ages / (cols - 1)) === rows) continue; // same rows with fewer columns: no gain
+    const width = 2 * MARGIN + cols * blockW + (cols - 1) * BLOCK_GAP;
+    const height = 2 * MARGIN + HEAD + rows * blockH + (rows - 1) * BLOCK_GAP;
+    const r = width / height, off = Math.min(Math.abs(Math.log(r / (11 / 8.5))), Math.abs(Math.log(r / (8.5 / 11))));
+    if (!best || off < best.off - 1e-9) best = { cols, rows, width, height, off };
+  }
+  return { ...best, PHOTO_H, CAP, BORDER, GAP, TITLE, BLOCK_GAP, MARGIN, HEAD, cellW, cellH, blockW, blockH };
+}
+
+/**
+ * One informal print on the sheet, inside its cell (x, y; L.cellW by L.cellH): the whole picture (not cropped), sized
+ * so tall and wide photos cover about the same area, in a white border with its caption, tilted and nudged a little.
+ */
+function collagePrint(g, text, L, fig, pic, x, y, j, tilt) {
+  const shape = pic?.naturalWidth ? pic.naturalWidth / pic.naturalHeight : 0.8;
+  const area = 0.9;
+  let w = Math.sqrt(area * shape), h = Math.sqrt(area / shape);
+  const fit = Math.min(1, 1.12 / w, 1.2 / h); w *= fit; h *= fit;
+  const B = 0.045, CAP = 0.27, pw = w + 2 * B, ph = h + B + CAP;
+  const cx = x + L.cellW / 2, cy = y + L.cellH / 2 + LIFTS[j % LIFTS.length] * 0.004;
+  g.save();
+  g.translate(cx, cy); g.rotate((tilt * Math.PI) / 180); g.translate(-pw / 2, -ph / 2);
+  const scale = Math.hypot(g.getTransform().a, g.getTransform().b); // pixels per unit (shadows are in pixels)
+  g.shadowColor = 'rgba(0,0,0,0.25)'; g.shadowBlur = 0.06 * scale; g.shadowOffsetY = 0.02 * scale;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, pw, ph);
+  g.shadowColor = 'transparent';
+  if (pic?.naturalWidth) g.drawImage(pic, B, B, w, h);
+  else {
+    g.fillStyle = '#f1ece6'; g.fillRect(B, B, w, h);
+  }
+  // Text is drawn in real pixels by text(), which resets the transform, so work out where the tilted points land.
+  const at = (px, py) => { const p = new DOMPoint(px, py).matrixTransform(g.getTransform()); return [p.x, p.y]; };
+  const cap = fig.querySelector('figcaption');
+  const name = cap?.querySelector('strong')?.textContent || '';
+  const line = [...(cap?.children || [])].find((c) => c.tagName === 'SPAN' && !c.classList.contains('muted'))?.textContent || '';
+  const lines = [];
+  if (!pic?.naturalWidth) lines.push([fig.dataset.notYet ? 'Not yet' : 'No photo', pw / 2, B + h / 2, { size: 0.09, color: '#9a8f86' }]);
+  lines.push([name, pw / 2, B + h + CAP * 0.36, { size: 0.095, weight: 700, max: pw - 0.06 }]);
+  if (line) lines.push([line, pw / 2, B + h + CAP * 0.72, { size: 0.07, color: '#6f655d', max: pw - 0.04 }]);
+  for (const [t, px, py, o] of lines) { const [X, Y] = at(px, py); text(t, X / scale, Y / scale, { ...o, rotate: tilt }); }
+  g.restore();
+}
+
+/**
+ * Several ages as one printable sheet: straight, even prints (photos cropped to the same 4:5 shape), each age a small
+ * block with its title, blocks packed into columns so the sheet is close to a letter page. About 300 dpi at letter size.
+ */
+async function drawSheet(rowEls, look = 'grid') {
+  const ages = rowEls.map((row) => ({ title: row.querySelector('.side-head').textContent, period: row.dataset.period, figs: [...row.querySelectorAll('.side-cells .print')] }));
+  const kids = Math.max(...ages.map((a) => a.figs.length));
+  const collage = look === 'collage';
+  const L = sheetLayout(ages.length, kids, look);
+  const u = 3300 / Math.max(L.width, L.height); // pixels per photo width: the long side is 11 inches at 300 dpi
+  const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(L.width * u), height: Math.round(L.height * u) });
+  const g = canvas.getContext('2d');
+  g.scale(u, u);
+  g.fillStyle = collage ? '#faf6f1' : '#ffffff'; g.fillRect(0, 0, L.width, L.height);
+  // Text is drawn in real pixels (tiny font sizes in scaled units can be rounded off), centred on (x, y), cut to fit `max`.
+  const text = (t, x, y, { size, weight = 400, color = '#2a2522', max = Infinity, rotate = 0 }) => {
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+    if (rotate) { g.translate(x * u, y * u); g.rotate((rotate * Math.PI) / 180); g.translate(-x * u, -y * u); }
+    g.font = `${weight} ${Math.round(size * u)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
+    while (t.length > 1 && g.measureText(t).width > max * u) t = `${t.slice(0, -2)}…`;
+    g.fillText(t, x * u, y * u);
+    g.restore();
+  };
+  const names = ages[0].figs.map((f) => f.querySelector('figcaption strong')?.textContent || '').filter(Boolean);
+  text(`${names.join(' & ')} growing up`, L.width / 2, L.MARGIN + L.HEAD * 0.4, { size: 0.3, weight: 700, max: L.width - 2 * L.MARGIN });
+  const pics = await Promise.all(ages.flatMap((a) => a.figs.map((f) => (f.querySelector('img') ? freshImage(f) : null))));
+  let n = 0;
+  for (const [i, age] of ages.entries()) {
+    const col = i % L.cols, row = Math.floor(i / L.cols);
+    const bx = L.MARGIN + col * (L.blockW + L.BLOCK_GAP), by = L.MARGIN + L.HEAD + row * (L.blockH + L.BLOCK_GAP);
+    text(age.title, bx + L.blockW / 2, by + L.TITLE * 0.45, { size: 0.2, weight: 700, max: L.blockW });
+    for (const [j, fig] of age.figs.entries()) {
+      const pic = pics[n++];
+      const x = bx + j * (L.cellW + L.GAP), y = by + L.TITLE;
+      if (collage) { collagePrint(g, text, L, fig, pic, x, y, j, tiltOf(age.period, Number(fig.dataset.kid)) ?? TILTS[j % TILTS.length]); continue; }
+      g.strokeStyle = '#e3dcd4'; g.lineWidth = 0.012; g.strokeRect(x, y, L.cellW, L.cellH);
+      const px = x + L.BORDER, py = y + L.BORDER;
+      if (pic?.naturalWidth) {
+        const k = Math.max(1 / pic.naturalWidth, L.PHOTO_H / pic.naturalHeight), sw = 1 / k, sh = L.PHOTO_H / k;
+        g.drawImage(pic, (pic.naturalWidth - sw) / 2, (pic.naturalHeight - sh) / 2, sw, sh, px, py, 1, L.PHOTO_H);
+      } else {
+        g.fillStyle = '#f4f0eb'; g.fillRect(px, py, 1, L.PHOTO_H);
+        text(fig.dataset.notYet ? 'Not yet' : 'No photo', px + 0.5, py + L.PHOTO_H / 2, { size: 0.1, color: '#9a8f86' });
+      }
+      const cap = fig.querySelector('figcaption');
+      const name = cap?.querySelector('strong')?.textContent || '';
+      const line = [...(cap?.children || [])].find((c) => c.tagName === 'SPAN' && !c.classList.contains('muted'))?.textContent || '';
+      text(name, x + L.cellW / 2, py + L.PHOTO_H + L.CAP * 0.34, { size: 0.1, weight: 700, max: 0.96 });
+      if (line) text(line, x + L.cellW / 2, py + L.PHOTO_H + L.CAP * 0.7, { size: 0.075, color: '#6f655d', max: 0.98 });
+    }
+  }
+  return canvas;
 }
 
 /** Draws rows (ages) of prints one under another on one canvas, each with its age as a title. */
@@ -751,6 +969,13 @@ async function drawRows(rowEls) {
         g.drawImage(pic, (pic.naturalWidth - sw) / 2, (pic.naturalHeight - sh) / 2, sw, sh, x, y, w2, h2);
       } else if (img) {
         g.fillStyle = '#e8e1da'; g.fillRect(img.offsetLeft, img.offsetTop, img.offsetWidth, img.offsetHeight);
+      } else {
+        const none = fig.querySelector('.tile.none');
+        if (none) {
+          g.fillStyle = '#f1ece6'; g.fillRect(none.offsetLeft, none.offsetTop, none.offsetWidth, none.offsetHeight);
+          g.fillStyle = '#8a7f76'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '400 14px system-ui, sans-serif';
+          g.fillText(none.textContent, none.offsetLeft + none.offsetWidth / 2, none.offsetTop + none.offsetHeight / 2);
+        }
       }
       const cap = fig.querySelector('figcaption');
       if (cap) {

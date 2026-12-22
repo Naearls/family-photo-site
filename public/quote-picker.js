@@ -1,4 +1,4 @@
-// "❝ Quotes & stories" on the photo screen and in Review: attach these photos to a quote or story the family
+// "“” Quotes & stories" on the photo screen and in Review: attach these photos to a quote or story the family
 // already wrote down, take them off one, or write a new one with them (public/quote-form.js), like "＋/− Album".
 import { $, api } from './common.js';
 import { closeOnBackdrop } from './dialog-close.js';

@@ -18,16 +18,16 @@
     // (the test says which); until it is, it simply goes through the Worker. At most 100 entries.
     // public/_headers keeps them out of search engines.
     "run_worker_first": [
-      "/*", "!/admin.js", "!/admin-common.js", "!/admin-look-for.js", "!/admin-passwords.js", "!/admin-photo-scan.js", "!/admin-senders.js", "!/admin-updates.js", "!/album-picker.js", "!/pick-photos.js", "!/albums.js", "!/app.js", "!/autotag.js", "!/box-draw.js",
+      "/*", "!/admin.js", "!/admin-common.js", "!/admin-look-for.js", "!/admin-passwords.js", "!/admin-photo-scan.js", "!/admin-senders.js", "!/admin-updates.js", "!/album-picker.js", "!/album-search.js", "!/name-place.js", "!/pick-photos.js", "!/albums.js", "!/app.js", "!/autotag.js", "!/box-draw.js",
       "!/backup-admin.js", "!/dropbox-links-admin.js", "!/book.js", "!/calendar.js", "!/calm.js", "!/small-preview.js", "!/comments.js", "!/common.js", "!/date-input.js", "!/describe-search.js", "!/look-for.js", "!/tag-looks.js",
       "!/demo-banner.js", "!/dialog-close.js", "!/face-pick.js", "!/face-reguess.js", "!/face-years.js", "!/faces.js",
       "!/fingerprint.js", "!/favorite.js", "!/fixes.js", "!/growing-up.js", "!/heic.js", "!/label-names.js",
-      "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/link-queue.js", "!/looks-like.js", "!/map.js", "!/pdf.js", "!/quotes.js", "!/quote-form.js", "!/quote-picker.js", "!/people.js",
-      "!/pets.js", "!/phone-app.js", "!/phone-inbox.js", "!/phone.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recent-tags.js", "!/recap.js", "!/review.js", "!/scene-words.js", "!/scenes.js",
+      "!/label-scan.js", "!/labels.js", "!/link-import.js", "!/link-queue.js", "!/looks-like.js", "!/map.js", "!/map-places.js", "!/pdf.js", "!/quotes.js", "!/quote-form.js", "!/quote-picker.js", "!/people.js",
+      "!/pets.js", "!/pet-recrop.js", "!/phone-app.js", "!/phone-inbox.js", "!/phone.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recent-tags.js", "!/recap.js", "!/review.js", "!/scene-words.js", "!/scenes.js",
       "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js", "!/speed.js",
       "!/stories.js", "!/style.css", "!/sw.js", "!/tag-chips.js", "!/tag-complete.js", "!/tags.js", "!/tiles.js", "!/trash.js",
       "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js", "!/video-seek.js", "!/photo-zoom.js",
-      "!/viewer.js", "!/who-picker.js", "!/word-pieces.js", "!/weekly.js", "!/favicon.svg", "!/vendor/*"
+      "!/viewer.js", "!/nav.js", "!/site-nav.js", "!/who-picker.js", "!/word-pieces.js", "!/weekly.js", "!/favicon.svg", "!/vendor/*"
     ]
   },
   "r2_buckets": [

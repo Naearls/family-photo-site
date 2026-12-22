@@ -45,7 +45,7 @@ function drawButton() {
   const n = read().length;
   if (!b) {
     if (!n) return;
-    const nav = document.querySelector('header.top nav');
+    const nav = document.querySelector('header.top .top-actions');
     b = Object.assign(document.createElement('button'), { type: 'button', id: 'list-pill', className: nav ? 'list-pill-top small' : 'list-pill' });
     b.title = 'Photos you collected on this device to share together';
     b.addEventListener('click', openList);

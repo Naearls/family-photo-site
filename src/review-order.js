@@ -131,11 +131,16 @@ export function placeGroups(rows, { dir = 'ASC', radius = PLACE_METERS } = {}) {
   const list = [...groups.values()].map((members) => {
     members.sort(byDate);
     const names = new Map();
-    for (const m of members) if (m.place_label) names.set(m.place_label, (names.get(m.place_label) || 0) + 1);
+    const family = new Set(); // names the family gave ("Mamaw's house", src/named-places.js) come first
+    for (const m of members) {
+      if (!m.place_label) continue;
+      names.set(m.place_label, (names.get(m.place_label) || 0) + 1);
+      if (m.place_named_id) family.add(m.place_label);
+    }
     // A name that starts with a park, zoo or attraction ("Indianapolis Zoo, Indianapolis, Indiana") beats a bare
     // town ("Indianapolis, Indiana") even if only some photos at the edge of the spot were looked up as it.
     const parts = (n) => n.split(',').length;
-    const place = [...names].sort((a, b) => parts(b[0]) - parts(a[0]) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] || null;
+    const place = [...names].sort((a, b) => family.has(b[0]) - family.has(a[0]) || parts(b[0]) - parts(a[0]) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] || null;
     return { members, id: `g:${members[0].id}`, place };
   });
   list.sort((a, b) => byDate(a.members[0], b.members[0]));
@@ -151,7 +156,7 @@ export function placeGroups(rows, { dir = 'ASC', radius = PLACE_METERS } = {}) {
  */
 export async function placeGroupedList(db, columns, where, args, { sort = 'added', limit }) {
   const [col, dir] = REVIEW_SORTS[sort] || REVIEW_SORTS.added;
-  const { results: all } = await db.prepare(`SELECT id, ${col} AS at, lat, lon, place_label FROM photos WHERE ${where}`).bind(...args).all();
+  const { results: all } = await db.prepare(`SELECT id, ${col} AS at, lat, lon, place_label, place_named_id FROM photos WHERE ${where}`).bind(...args).all();
   const order = placeGroups(all, { dir }).slice(0, limit);
   if (!order.length) return [];
   const { results } = await db.prepare(`SELECT ${columns}, (SELECT name FROM senders WHERE email = photos.sender) AS sender_name

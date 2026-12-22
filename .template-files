@@ -60,6 +60,12 @@ migrations/0051_link_pause.sql
 migrations/0052_batch_pending.sql
 migrations/0053_look_for_examples_count.sql
 migrations/0054_quotes.sql
+migrations/0055_pet_crop.sql
+migrations/0056_named_places.sql
+migrations/0057_pet_recheck.sql
+migrations/0058_pet_recheck_review.sql
+migrations/0059_pet_recheck_review_only.sql
+migrations/0060_reguess_rule_out.sql
 package-lock.json
 package.json
 public/_headers
@@ -78,6 +84,7 @@ public/admin-updates.js
 public/admin.html
 public/admin.js
 public/album-picker.js
+public/album-search.js
 public/albums.html
 public/albums.js
 public/app-icon-192.png
@@ -121,11 +128,15 @@ public/link-queue.js
 public/login.html
 public/look-for.js
 public/looks-like.js
+public/map-places.js
 public/map.html
 public/map.js
+public/name-place.js
+public/nav.js
 public/pdf.js
 public/people.html
 public/people.js
+public/pet-recrop.js
 public/pets.js
 public/phone-app.js
 public/phone-inbox.js
@@ -154,6 +165,7 @@ public/share-upload.js
 public/share.js
 public/shared.html
 public/shared.js
+public/site-nav.js
 public/slideshow.html
 public/slideshow.js
 public/small-preview.js
@@ -227,6 +239,7 @@ src/link-services/wetransfer.js
 src/links.js
 src/look-for.js
 src/media-kind.js
+src/named-places.js
 src/near-dupes.js
 src/nearby.js
 src/passwords.js
@@ -248,6 +261,7 @@ src/settings.js
 src/setup.js
 src/share.js
 src/similar.js
+src/site-nav.js
 src/slideshow.js
 src/social.js
 src/speedtest.js
@@ -260,6 +274,7 @@ src/updates.js
 src/vectors.js
 src/weekly.js
 test/admin-pins.test.js
+test/album-search.test.js
 test/albums.test.js
 test/auth.test.js
 test/autotag.test.js
@@ -297,10 +312,12 @@ test/look-for.test.js
 test/map-pins.test.js
 test/media-kind.test.js
 test/media-range.test.js
+test/named-places.test.js
 test/near-dupes.test.js
 test/nearby.test.js
 test/one-face-each.test.js
 test/passwords.test.js
+test/pet-recrop.test.js
 test/phone-app.test.js
 test/photo-checks.test.js
 test/photo-edit.test.js
@@ -321,7 +338,9 @@ test/search.test.js
 test/settings.test.js
 test/share.test.js
 test/side-by-side.test.js
+test/side-sheet.test.js
 test/similar.test.js
+test/site-nav.test.js
 test/slideshow.test.js
 test/social.test.js
 test/speedtest.test.js

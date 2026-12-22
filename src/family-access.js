@@ -10,6 +10,8 @@ export const FAMILY_ADMIN_ROUTES = [
   ['GET', /^\/heic$/], ['GET', /^\/people$/],
   // Background checks of new photos (src/photo-checks.js): any signed-in browser can help.
   ['GET', /^\/checks$/], ['POST', /^\/checks\/(claim|release)$/], ['GET', /^\/checks\/reguess$/], ['POST', /^\/checks\/reguess$/], ['GET', /^\/photos\/[\w-]+\/check$/], ['PUT', /^\/photos\/[\w-]+\/check$/],
+  ['GET', /^\/pets\/recrop$/], ['POST', /^\/pets\/recrop$/], // redoing dog and cat data (migration 0055)
+  ['GET', /^\/pets\/recheck$/], ['POST', /^\/pets\/recheck\/[\w-]+$/], // second look for dogs and cats (migration 0057)
   ['POST', /^\/people$/],          // new people only, without face recognition (see admin())
   ['POST', /^\/trash\/restore$/],  // "Undo" right after deleting (see admin())
 ];

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { memoryD1 } from './d1.js';
-import { pickForBook, bookRoutes } from '../src/book.js';
-import { paginate, coverPhotos, captionFor } from '../public/book.js';
+import { pickForBook, bookRoutes, firstPlaceWord } from '../src/book.js';
+import { paginate, coverPhotos, captionFor, monthHeading, yearsLabel, whoSummary } from '../public/book.js';
 
 const photo = (id, taken_at, extra = {}) => ({ id, taken_at, hearts: 0, comments: 0, people: 0, caption: null, ...extra });
 
@@ -27,7 +27,70 @@ describe('picking photos for the book', () => {
   });
 });
 
+describe('books of a place, tag or album', () => {
+  const setUp = () => {
+    const db = memoryD1();
+    const add = (id, t, places = null) => db.raw.prepare("INSERT INTO photos (id, r2_key, content_type, taken_at, taken_at_source, sender, place_names) VALUES (?, ?, 'image/jpeg', ?, 'exif', 'g@x', ?)")
+      .run(id, `o/${id}`, t, places && JSON.stringify(places));
+    add('hw1', '2023-07-01T10:00:00', ['Holiday World & Splashin’ Safari', 'Santa Claus', 'Indiana', 'United States']);
+    add('hw2', '2024-07-02T10:00:00', ['Holiday World & Splashin’ Safari', 'Santa Claus', 'Indiana', 'United States']);
+    add('mi', '2024-08-01T10:00:00', ['Traverse City', 'Michigan', 'United States']);
+    add('home', '2024-09-01T10:00:00');
+    for (const [id, tag] of [['hw1', 'beach'], ['mi', 'beach'], ['home', 'birthday']]) db.raw.prepare('INSERT INTO tags (photo_id, tag) VALUES (?, ?)').run(id, tag);
+    db.raw.prepare("INSERT INTO albums (id, title) VALUES (7, 'Summer fun')").run();
+    for (const id of ['hw2', 'home']) db.raw.prepare('INSERT INTO album_photos (album_id, photo_id) VALUES (7, ?)').run(id);
+    return db;
+  };
+  const book = async (db, q) => (await bookRoutes(new URL(`https://x/api/book?${q}`), { DB: db })).json();
+
+  it('finds a place name’s first search word the way the index does', () => {
+    expect(firstPlaceWord('Holiday World & Splashin’ Safari')).toBe('holiday');
+    expect(firstPlaceWord('St. Louis')).toBe('st');
+  });
+
+  it('lists places with their photo counts', async () => {
+    const r = await book(setUp(), 'lists=1');
+    expect(r.places).toContainEqual({ name: 'United States', count: 3 });
+    expect(r.places).toContainEqual({ name: 'Holiday World & Splashin’ Safari', count: 2 });
+    expect(r.places.some((p) => p.name === 'Michigan')).toBe(false); // one photo isn't a book
+  });
+
+  it('makes a book of a place, over every year or one', async () => {
+    const db = setUp();
+    let r = await book(db, `place=${encodeURIComponent('Holiday World & Splashin’ Safari')}`);
+    expect(r.photos.map((p) => p.id)).toEqual(['hw1', 'hw2']);
+    expect(r).toMatchObject({ title: 'Holiday World & Splashin’ Safari', span: ['2023', '2024'] });
+    r = await book(db, `place=${encodeURIComponent('Holiday World & Splashin’ Safari')}&year=2024`);
+    expect(r.photos.map((p) => p.id)).toEqual(['hw2']);
+  });
+
+  it('makes a book of a tag or an album', async () => {
+    const db = setUp();
+    expect((await book(db, 'tag=Beach')).photos.map((p) => p.id)).toEqual(['hw1', 'mi']);
+    expect((await book(db, 'album=family:7')).photos.map((p) => p.id)).toEqual(['hw2', 'home']);
+    expect((await book(db, 'album=nope:1')).photos).toBeUndefined();
+  });
+
+  it('keeps only photos with any of the picked people', async () => {
+    const db = setUp();
+    db.raw.prepare("INSERT INTO people (id, name) VALUES (1, 'Ian'), (2, 'Zoey'), (3, 'Cousin Sam')").run();
+    for (const [ph, pe] of [['hw1', 1], ['hw2', 3], ['mi', 2], ['mi', 3]]) db.raw.prepare('INSERT INTO photo_people (photo_id, person_id) VALUES (?, ?)').run(ph, pe);
+    expect((await book(db, 'year=2024&people=1,2')).photos.map((p) => p.id)).toEqual(['mi']);
+    expect((await book(db, 'tag=beach&people=1')).photos.map((p) => p.id)).toEqual(['hw1']);
+    expect((await book(db, 'year=2024&people=x')).photos.map((p) => p.id)).toEqual(['hw2', 'mi', 'home']);
+    expect(whoSummary([])).toBe('Everyone');
+    expect(whoSummary(['Ian', 'Zoey', 'Sam', 'Lena'])).toBe('Ian, Zoey and 2 more');
+  });
+});
+
 describe('book pages', () => {
+  it('names months with their year when the book spans years', () => {
+    expect(monthHeading('2024-06', false)).toBe('June');
+    expect(monthHeading('2024-06', true)).toBe('June 2024');
+    expect(yearsLabel([photo('a', '2019-01-01T00:00:00'), photo('b', '2024-01-01T00:00:00')])).toBe('2019 – 2024');
+    expect(yearsLabel([photo('a', '2024-01-01T00:00:00')])).toBe('2024');
+  });
+
   it('starts each month on a new page with its name and keeps photos in order', () => {
     const list = [
       ...['01', '02', '03', '04', '05', '06', '07'].map((d) => photo(`j${d}`, `2024-06-${d}T10:00:00`)),

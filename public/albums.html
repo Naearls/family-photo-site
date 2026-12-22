@@ -15,25 +15,13 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="top">
-    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
-    <h1 id="site-name">Family Photos</h1>
-    <nav>
-      <a href="/upload" class="button small">Upload</a>
-      <a href="/review">Review photos</a>
-      <a href="/admin" id="admin-link" hidden>Admin</a>
-      <a href="/logout">Log out</a>
-    </nav>
-  </header>
-  <nav class="views" aria-label="Ways to look at photos">
-    <a href="/">Timeline</a><a href="/albums">Albums</a><a href="/slideshow">Slideshow</a><a href="/calendar">Calendar</a><a href="/map">Map</a><a href="/comments">Comments<span id="new-comments" class="badge" hidden></span></a>
-    <details class="more-views">
-      <summary>More</summary>
-      <div class="more-menu"><a href="/quotes">Quotes &amp; stories</a><a href="/recaps">Recaps</a><a href="/book">Photo book</a><a href="/weekly">Sunday email</a><a href="/shared">Shared links</a></div>
-    </details>
-  </nav>
+  <header class="top" data-site-nav></header>
 
   <main class="cal-main" id="list-view">
+    <div class="search-box album-search">
+      <input id="album-q" type="search" placeholder="Search albums and tags" autocomplete="off" enterkeyhint="search" aria-label="Search albums and tags">
+    </div>
+    <p class="muted small-text" id="album-q-msg" role="status"></p>
     <section class="album-section" id="family-section">
       <div class="album-section-head">
         <h2>Family albums</h2>
@@ -48,8 +36,12 @@
       <p class="muted small-text" id="new-album-msg" role="status"></p>
       <div class="album-grid" id="family-grid"></div>
     </section>
-    <p class="muted small-text auto-intro">Below are albums the site puts together by itself: trips away from home, birthdays, holidays and popular tags. Tap one to see it or play it as a slideshow.</p>
+    <p class="muted small-text auto-intro" id="auto-intro">Below are albums the site puts together by itself: trips away from home, birthdays, holidays and popular tags. Tap one to see it or play it as a slideshow.</p>
     <div id="sections"></div>
+    <section class="album-section" id="more-tags" hidden>
+      <h2 id="more-tags-title">More tags</h2>
+      <div class="chips-row" id="more-tags-list"></div>
+    </section>
     <p class="empty" id="none" hidden>No automatic albums yet. They appear as photos with dates, places and tags come in.</p>
   </main>
   <main class="cal-main" id="album-view" hidden>

@@ -12,13 +12,16 @@ export { photoYear } from './face-years.js';
 // - That average must be under MATCH_THRESHOLD (lower = stricter).
 // - The next most likely person must be at least TIE_MARGIN further away, whether or not they'd pass the
 //   threshold themselves: children's faces (cousins, siblings) are often within a few hundredths of each other.
+// - Nobody is in a photo twice. Once some faces have names, the faces still blank are looked at again without
+//   those people (ruleOut): a face about as close to two brothers is the second one when the first is already
+//   named on another face. Tested on 1,555 confirmed faces: 31 more named rightly, none wrongly.
 // The People page shows how these rules do on the family's own saved faces (faceRuleCheck).
 export const MATCH_THRESHOLD = 0.45;
 export const TIE_MARGIN = 0.06;
 export const AGREE = 2;
 // Until 2026-12-14 the rule was: the single closest sample under 0.5, and a 0.03 margin over anyone else under 0.5.
 export const OLD_RULE = { threshold: 0.5, margin: 0.03, agree: 1, marginAll: false };
-export const RULE = { threshold: MATCH_THRESHOLD, margin: TIE_MARGIN, agree: AGREE, marginAll: true };
+export const RULE = { threshold: MATCH_THRESHOLD, margin: TIE_MARGIN, agree: AGREE, marginAll: true, ruleOut: true };
 export const THUMB_MAX = 800;
 
 export let faceapi = null;
@@ -144,12 +147,14 @@ function euclid(a, b) {
  * `taken` lists people already marked on a face of this photo, and `skip[i]` is true for faces already
  * marked (both are left as they are). The closest face-and-person pair wins first, so when two faces both
  * look most like the same person, the closer one gets them and the other is left blank.
- * A face nearly as close to two people (TIE_MARGIN) gets nobody. Returns one { person, dist } or null per face.
+ * A face nearly as close to two people (TIE_MARGIN) gets nobody, unless one of them is already on another
+ * face here (rule.ruleOut). Returns one { person, dist } or null per face.
  * `rule` is for comparing rules (faceRuleCheck); pages use the default.
  */
 export function matchFaces(people, descriptors, year = null, { taken = [], skip = [], rule = RULE } = {}) {
   const out = descriptors.map(() => null);
   const pairs = [];
+  const compared = []; // per face: everyone, closest first
   descriptors.forEach((descriptor, i) => {
     if (skip[i] || !descriptor?.length) return;
     const all = [];
@@ -158,15 +163,28 @@ export function matchFaces(people, descriptors, year = null, { taken = [], skip 
       all.push({ i, person: p, dist: distanceTo(p, descriptor, year, rule.agree), taken: taken.includes(p.id) });
     }
     all.sort((a, b) => a.dist - b.dist);
+    compared[i] = all;
     const near = all.filter((m) => !m.taken && m.dist < rule.threshold);
     // Too close to call: the runner-up is anyone else (new rule), or only someone also under the threshold (old).
     const rivals = rule.marginAll ? all.filter((m) => m.person !== near[0]?.person) : near.slice(1);
     if (near.length && rivals.length && rivals[0].dist - near[0].dist < rule.margin) return;
-    // New rule: only the face's own best guess. If a closer face in the photo gets that person, this face is
-    // left blank rather than handed its second choice.
+    // New rule: only the face's own best guess. If a closer face in the photo gets that person, this face only
+    // gets someone else by passing the same test again without them (below).
     pairs.push(...(rule.marginAll ? near.slice(0, 1) : near).map(({ taken: _, ...m }) => m));
   });
-  return assignPairs(pairs, out, (a, b) => a.dist - b.dist);
+  assignPairs(pairs, out, (a, b) => a.dist - b.dist);
+  if (!rule.ruleOut) return out;
+  // Second look at the blank faces, leaving out everyone already on another face: same threshold, same lead.
+  const named = new Set([...taken, ...out.filter(Boolean).map((m) => m.person.id)]);
+  if (!named.size) return out;
+  const second = [];
+  compared.forEach((all, i) => {
+    if (out[i]) return;
+    const [best, next] = all.filter((m) => !named.has(m.person.id));
+    if (!best || best.dist >= rule.threshold || (next && next.dist - best.dist < rule.margin)) return;
+    second.push({ i, person: best.person, dist: best.dist });
+  });
+  return assignPairs(second, out, (a, b) => a.dist - b.dist);
 }
 
 /**
@@ -236,6 +254,9 @@ const VIDEO_FACE_MAX = 1280;    // frames are looked at no bigger than this (lon
 const VIDEO_FACE_MIN = 48;      // faces smaller than this (in pixels) are too blurry to guess from
 const VIDEO_SURE = 0.38;        // a face this close to someone counts even if they're in only one frame
 
+// Frames are blurrier than photos and ruling people out was only tested on photos, so videos don't use it.
+const VIDEO_RULE = { ...RULE, ruleOut: false };
+
 /** When to look at a video `duration` seconds long: `n` evenly spaced times (fewer for very short clips). */
 export function videoFaceTimes(duration, n = VIDEO_FACE_FRAMES) {
   if (!(duration > 0) || !Number.isFinite(duration)) return [0];
@@ -253,7 +274,7 @@ export function peopleInFrames(people, frames, year = null) {
   const seen = new Map();
   for (const faces of frames) {
     const usable = faces.filter((f) => f.box.width >= VIDEO_FACE_MIN && f.box.height >= VIDEO_FACE_MIN);
-    for (const m of matchFaces(people, usable.map((f) => f.descriptor), year)) {
+    for (const m of matchFaces(people, usable.map((f) => f.descriptor), year, { rule: VIDEO_RULE })) {
       if (!m) continue;
       const s = seen.get(m.person.id) || { person: m.person, frames: 0, dist: Infinity };
       s.frames++;

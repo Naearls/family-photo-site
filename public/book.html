@@ -15,29 +15,22 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="top no-print">
-    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
-    <h1 id="site-name">Family Photos</h1>
-    <nav>
-      <a href="/upload" class="button small">Upload</a>
-      <a href="/review">Review photos</a>
-      <a href="/admin" id="admin-link" hidden>Admin</a>
-      <a href="/logout">Log out</a>
-    </nav>
-  </header>
-  <nav class="views no-print" aria-label="Ways to look at photos">
-    <a href="/">Timeline</a><a href="/albums">Albums</a><a href="/slideshow">Slideshow</a><a href="/calendar">Calendar</a><a href="/map">Map</a><a href="/comments">Comments<span id="new-comments" class="badge" hidden></span></a>
-    <details class="more-views">
-      <summary>More</summary>
-      <div class="more-menu"><a href="/quotes">Quotes &amp; stories</a><a href="/recaps">Recaps</a><a href="/book">Photo book</a><a href="/weekly">Sunday email</a><a href="/shared">Shared links</a></div>
-    </details>
-  </nav>
+  <header class="top no-print" data-site-nav></header>
 
   <main class="book-main">
     <section class="book-setup no-print">
       <h2>Photo book</h2>
-      <p class="muted small-text">The site picks the year’s best photos (spread over the whole year, favoring ones with hearts, comments, people and captions) and lays them out as pages. Take out any you don’t want with ×, then save it as a PDF to print at home or order from a photo-book shop.</p>
+      <p class="muted small-text">Make a book of a year, a place, a tag or an album. The site picks the best photos (spread over the whole time, favoring ones with hearts, comments, people and captions) and lays them out as pages. Take out any you don’t want with ×, then save it as a PDF to print at home or order from a photo-book shop.</p>
       <div class="book-options">
+        <label class="field">Make a book of
+          <select id="kind">
+            <option value="year">A year</option>
+            <option value="place">A place</option>
+            <option value="tag">A tag</option>
+            <option value="album">An album</option>
+          </select>
+        </label>
+        <label class="field" id="pick-field" hidden><span id="pick-label">Place</span> <select id="pick"></select></label>
         <label class="field">Year <select id="year"></select></label>
         <label class="field">Page size
           <select id="size">
@@ -53,6 +46,12 @@
         </label>
         <label class="field book-title-field">Title on the cover <input id="title" maxlength="80"></label>
       </div>
+      <details class="book-who" id="who-box">
+        <summary>Who’s in it: <strong id="who-summary">Everyone</strong></summary>
+        <p class="small-text muted">Pick people to keep only the photos with at least one of them in it. Pick no one for everyone.</p>
+        <div id="who" class="chips-row book-who-chips" role="group" aria-label="Who’s in it"></div>
+        <p class="small-text"><button type="button" class="link" id="who-clear">Back to everyone</button></p>
+      </details>
       <p class="row"><button type="button" id="print">Print or save as PDF</button> <span id="book-status" class="small-text muted" role="status"></span></p>
       <details class="small-text">
         <summary>How to make the PDF</summary>

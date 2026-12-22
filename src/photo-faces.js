@@ -1,7 +1,7 @@
 // Faces found in each photo and who they've been marked as. Face detection runs in the admin's
 // browser; this stores the results so the face picker can show only photos with faces left to mark.
 
-import { staleStatement, stalePhotoStatement, learnOnApproveStatements, usableSample, SAMPLE_LIMITS } from './face-samples.js';
+import { staleStatement, stalePhotoStatement, learnOnApproveStatements, usableSample, SAMPLE_LIMITS, PET_CROP } from './face-samples.js';
 
 const PAGE = 60;
 const round = (n) => Math.round(n * 1e5) / 1e5;
@@ -68,7 +68,8 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
   const faces = (Array.isArray(body.faces) ? body.faces : []).slice(0, 60).map((f) => cleanFace(f, K.dims));
   if (faces.some((f) => !f)) return { error: 'Bad face data' };
   const sx = scan.width / width, sy = scan.height / height;
-  const { results } = await db.prepare(`SELECT idx, box, person_id, suggested_id, descriptor = '[]' AS blank FROM ${K.items} WHERE photo_id = ?`).bind(photoId).all();
+  const { results } = await db.prepare(`SELECT idx, box, person_id, suggested_id,
+    descriptor = '[]' AND COALESCE((SELECT no_faces FROM people WHERE id = person_id), 0) = 0 AS blank FROM ${K.items} WHERE photo_id = ?`).bind(photoId).all();
   const boxes = results.map((r) => JSON.parse(r.box));
   // Someone already on a face here isn't guessed for a newly found one too.
   const onPhoto = new Set(results.flatMap((r) => [r.person_id, r.suggested_id]).filter((x) => x != null));
@@ -86,7 +87,7 @@ export async function addFaces(db, photoId, body = {}, kind = 'face') {
       continue;
     }
     // A stored face with no face data (its data was wiped when face recognition was off for the person
-    // marked on it) gets this face's data back, so it can be used again.
+    // marked on it) gets this face's data back, so it can be used again. Not while it's off for them.
     const blank = results.findIndex((r, i) => r.blank && !r.filled && overlap(boxes[i], box) > 0.3);
     if (blank >= 0) {
       results[blank].filled = true;
@@ -460,6 +461,32 @@ export async function markedFaces(db, personId, kind = 'face') {
   return { faces: results.map((r) => ({ ...r, box: JSON.parse(r.box), used: !!r.used, no_sample: !!r.no_sample })) };
 }
 
+// Faces marked as someone with face recognition on but stored without face data: the data was wiped when it was
+// off for the person marked then, so marking the face again taught the site nothing.
+const BLANK_MARKED = `f.descriptor = '[]' AND f.person_id IN (SELECT id FROM people WHERE no_faces = 0 AND pet = 0)`;
+
+/** Those faces, for the People page to look at again, up to 50. */
+export async function blankMarkedFaces(db) {
+  const { results } = await db.prepare(`SELECT f.photo_id AS id, f.idx, f.box, s.width, s.height, p.r2_key, p.thumb_key, p.content_type
+    FROM photo_faces f JOIN face_scans s ON s.photo_id = f.photo_id JOIN photos p ON p.id = f.photo_id
+    WHERE ${BLANK_MARKED} AND p.content_type LIKE 'image/%' ORDER BY p.taken_at DESC LIMIT 50`).all();
+  return { faces: results.map((r) => ({ ...r, box: JSON.parse(r.box) })) };
+}
+
+/** Stores the face data of one such face. Changes nothing for any other face. */
+export async function fillMarkedFace(db, photoId, idx, descriptor) {
+  const d = Array.isArray(descriptor) && descriptor.length === KINDS.face.dims && descriptor.every(Number.isFinite) ? descriptor.map(round) : null;
+  if (!d) return { error: 'Bad face data' };
+  const face = await db.prepare(`SELECT f.person_id FROM photo_faces f WHERE f.photo_id = ? AND f.idx = ? AND ${BLANK_MARKED}`).bind(photoId, idx).first();
+  if (!face) return { ok: true, filled: false };
+  await db.batch([
+    db.prepare(`UPDATE photo_faces AS f SET descriptor = ? WHERE photo_id = ? AND idx = ? AND ${BLANK_MARKED}`).bind(JSON.stringify(d), photoId, idx),
+    db.prepare('INSERT OR IGNORE INTO face_sample_photos (person_id, photo_id) VALUES (?, ?)').bind(face.person_id, photoId),
+    staleStatement(db, face.person_id),
+  ]);
+  return { ok: true, filled: true };
+}
+
 /**
  * Sets a marked face aside (or back): it stays marked as its person, so it isn't offered again, but it doesn't
  * teach the site their face. For blurry faces, the back of a head and the like.
@@ -473,4 +500,74 @@ export async function setFaceAside(db, photoId, idx, aside, kind = 'face') {
     ...(face.person_id ? [staleStatement(db, face.person_id)] : []),
   ]);
   return { ok: true };
+}
+
+/**
+ * Dog and cat boxes whose data is from before animals were cropped to their own box (migration 0055), for
+ * the background helper to redo (public/pet-recrop.js), with how many are left (up to 1000).
+ */
+export async function petsToRecrop(db, limit = 5) {
+  const [{ results }, left] = await Promise.all([
+    db.prepare(`SELECT f.photo_id, f.idx, f.box, s.width, s.height, p.r2_key, p.content_type
+      FROM photo_pets f INDEXED BY photo_pets_recrop JOIN pet_scans s ON s.photo_id = f.photo_id JOIN photos p ON p.id = f.photo_id
+      WHERE f.crop = 1 AND f.descriptor <> '[]' ORDER BY f.photo_id, f.idx LIMIT ?`).bind(limit).all(),
+    db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM photo_pets INDEXED BY photo_pets_recrop
+      WHERE crop = 1 AND descriptor <> '[]' LIMIT 1000)`).first(),
+  ]);
+  return { pets: results.map((r) => ({ ...r, box: JSON.parse(r.box) })), left: left?.n || 0 };
+}
+
+/**
+ * Saves redone pet data. Each item is { photoId, idx, descriptor } (1280 numbers), or descriptor null when the
+ * photo couldn't be read (crop 0: kept as it was, but no longer used to match). Everyone marked on those photos
+ * gets their sample list rebuilt.
+ */
+export async function saveRecropped(db, items = []) {
+  const stmts = [], photos = new Set();
+  for (const it of (Array.isArray(items) ? items : []).slice(0, 20)) {
+    const idx = Number(it?.idx);
+    if (typeof it?.photoId !== 'string' || !Number.isInteger(idx)) continue;
+    const d = it.descriptor;
+    if (d === null) {
+      stmts.push(db.prepare('UPDATE photo_pets SET crop = 0 WHERE photo_id = ? AND idx = ? AND crop = 1').bind(it.photoId, idx));
+    } else if (Array.isArray(d) && d.length === KINDS.pet.dims && d.every(Number.isFinite)) {
+      stmts.push(db.prepare(`UPDATE photo_pets SET descriptor = ?, crop = ${PET_CROP} WHERE photo_id = ? AND idx = ? AND crop = 1`)
+        .bind(JSON.stringify(d.map(round)), it.photoId, idx));
+    } else continue;
+    photos.add(it.photoId);
+  }
+  if (!stmts.length) return { saved: 0 };
+  await db.batch([...stmts, ...[...photos].map((id) => stalePhotoStatement(db, id))]);
+  return { saved: stmts.length };
+}
+
+/**
+ * Photos still waiting in Review to look for dogs and cats in once more (migrations 0057-0059), with how many
+ * are left. A photo approved meanwhile is left out: a person already said who is in it. Comes with its 800px
+ * copy (thumb_key), which is plenty for the finder (it looks at 640px).
+ */
+export async function petsToRecheck(db, limit = 3) {
+  const [{ results }, left] = await Promise.all([
+    db.prepare(`SELECT s.photo_id AS id, s.width, s.height, p.r2_key, p.thumb_key, p.content_type
+      FROM pet_scans s INDEXED BY pet_scans_recheck JOIN photos p ON p.id = s.photo_id
+      WHERE s.recheck = 1 AND p.faces_processed = 0 ORDER BY s.photo_id LIMIT ?`).bind(limit).all(),
+    db.prepare(`SELECT COUNT(*) AS n FROM pet_scans s INDEXED BY pet_scans_recheck JOIN photos p ON p.id = s.photo_id
+      WHERE s.recheck = 1 AND p.faces_processed = 0`).first(),
+  ]);
+  return { photos: results, left: left?.n || 0 };
+}
+
+/**
+ * Saves a second look for dogs and cats: animals found ({ width, height, faces } as for addFaces) are added
+ * unless they overlap a box already there, and the photo isn't rechecked again. Without `faces` (the photo
+ * couldn't be read), it's just marked done.
+ */
+export async function saveRecheck(db, photoId, body = {}) {
+  let result = null;
+  if (Array.isArray(body.faces) && body.faces.length) {
+    result = await addFaces(db, photoId, { width: body.width, height: body.height, faces: body.faces }, 'pet');
+    if (result.error) return result;
+  }
+  await db.prepare('UPDATE pet_scans SET recheck = 0 WHERE photo_id = ?').bind(photoId).run();
+  return { ok: true, count: result ? result.faces.length : null };
 }

@@ -37,7 +37,6 @@ function card(s) {
 
 async function init() {
   await setupPage();
-  document.querySelector('.more-views a[href="/shared"]')?.setAttribute('aria-current', 'page');
   try {
     const { shares } = await api('/api/shares');
     $('list').replaceChildren(...shares.map(card));

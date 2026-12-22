@@ -12,12 +12,13 @@ Everything runs in your own Cloudflare account. For a family archive the cost is
 - **View:** open the site, enter the family password once (it is remembered for a year), and scroll. Photos from one email show as one card ("Grandma sent 8 photos: Beach day"); tap it to see them all.
 - **Search:** one box for names, tags, dates ("June to August", "Owen age 3"), places ("Michigan", from the photo's GPS) and what's in the picture ("playground", "dog"). Similar words count too unless **Exact match only** is ticked. The **Show** filter keeps to photos, videos or PDFs.
 - **Favorites and albums:** tap ☆ on any photo to add it to the family's Favorites album, or **Add to album** to put it in an album you make yourself, next to the ones made automatically for trips, holidays and birthdays.
-- **Hearts and comments:** open any photo and tap ♥ or Comment. The site asks for your name once per device. Nobody gets emailed about comments; the **Comments** tab shows the newest ones, with a badge counting what's new since you last looked.
+- **Hearts and comments:** open any photo and tap ♥ or Comment. The site asks for your name once per device. Nobody gets emailed about comments; the 💬 button at the top (in the ☰ menu on phones) shows the newest ones, with a badge counting what's new since you last looked.
 - **Suggest a fix:** in any photo, change the caption, date, tags or people. The admin approves or declines it with one tap on `/fixes` (linked from the admin page).
-- **Other views** (tabs under the header):
+- **Finding your way:** every page has the same header (`public/nav.js`, put in by `src/site-nav.js`). Five sections, each with its own small tabs: **Photos** (Timeline, Calendar, Map, On this day), **Albums** (All albums, Favorites), **Growing up** (By age, Side by side), **Quotes & stories**, and **Watch & make** (Slideshow, Recaps, Photo book). Upload, Review (with how many photos are waiting) and Comments are always at the top; Shared links, Sunday email, Phone app, Admin and Log out are in the ☰ menu. On phones the five sections are a bar along the bottom. On the timeline, **Filters** holds Show (photos, videos, PDFs), Exact match only and Manual tags only. On a photo, ♥, Favorite, Comment and Tell its story are always there; the rest is under **⋯ More**.
+- **Other views:**
   - **Calendar:** a month at a time; each day shows a photo and how many were taken. Tap a day to see them.
   - **Map:** every photo with a location, as photo pins that bunch together when zoomed out. Map pictures come from OpenStreetMap (no account or key). The search box filters the map too.
-  - **Growing up** (the button on the Timeline, next to On this day): one photo of a person for each year of age (needs their birthday on the admin page), each year, or each month. The site picks a photo where they're on their own; tap any spot to choose a different one.
+  - **Growing up** (its own section): one photo of a person for each year of age (needs their birthday on the admin page), each year, or each month. The site picks a photo where they're on their own; tap any spot to choose a different one.
 
 ## How it works
 
@@ -99,7 +100,7 @@ The email can go to any address only once the domain is set up for sending: in t
 
 ## Family albums
 
-Besides the albums the site makes by itself (trips, birthdays, holidays, popular tags), anyone signed in can make their own. On **Albums**, press **＋ New album**, give it a name, then tap the photos to put in it (there's a search box). You can also open any photo and press **＋ Album**, or pick photos on the Review page and press **＋ Add to album**. On an album's page, **＋ Add photos**, **Take photos out**, **Rename** and **Delete album** do what they say; deleting an album or taking a photo out never deletes the photo. Family albums play as a slideshow and get share links like any other album, and a share link keeps up as photos are added.
+Besides the albums the site makes by itself (trips, birthdays, holidays, popular tags), anyone signed in can make their own. On **Albums**, press **＋ New album**, give it a name, then tap the photos to put in it (there's a search box). You can also open any photo and press **＋ Album**, or pick photos on the Review page and press **＋ Add to album**. On an album's page, **＋ Add photos**, **Take photos out**, **Rename** and **Delete album** do what they say; deleting an album or taking a photo out never deletes the photo. Family albums play as a slideshow and get share links like any other album, and a share link keeps up as photos are added. The search box at the top of **Albums** narrows the page to the albums and tags with the typed words in their name (`public/album-search.js`), including tags on too few photos to have an album of their own.
 
 ## Share links
 

@@ -196,8 +196,14 @@ describe('telling close faces apart', () => {
     expect(matchFaces(people, [d(0.29)])[0]).toBeNull();
     // 0.1 from Emma, 0.5 from Jack: Emma.
     expect(matchFaces(people, [d(0.1)])[0].person.name).toBe('Emma');
-    // Someone already marked on another face of the photo still counts: this face looks as much like them.
-    expect(matchFaces(people, [d(0.29)], null, { taken: [2] })[0]).toBeNull();
+    // Jack is already marked on another face of the photo, so this one can't be him.
+    expect(matchFaces(people, [d(0.29)], null, { taken: [2] })[0].person.name).toBe('Emma');
+    // The same when the site named Jack itself on another face, whichever order the faces come in.
+    expect(matchFaces(people, [d(0.29), d(0.6)]).map((m) => m?.person.name)).toEqual(['Emma', 'Jack']);
+    // Still blank when a third person is as close.
+    expect(matchFaces([...people, kid(3, 'Rose', 0.6)], [d(0.29)], null, { taken: [2] })[0]).toBeNull();
+    // Still blank when the person left is too far away.
+    expect(matchFaces([kid(1, 'Emma', 0), kid(2, 'Jack', 0.94)], [d(0.47)], null, { taken: [2] })[0]).toBeNull();
   });
 
   it('needs a clear lead over the next person', async () => {

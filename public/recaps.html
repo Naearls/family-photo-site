@@ -15,23 +15,7 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="top">
-    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
-    <h1 id="site-name">Family Photos</h1>
-    <nav>
-      <a href="/upload" class="button small">Upload</a>
-      <a href="/review">Review photos</a>
-      <a href="/admin" id="admin-link" hidden>Admin</a>
-      <a href="/logout">Log out</a>
-    </nav>
-  </header>
-  <nav class="views" aria-label="Ways to look at photos">
-    <a href="/">Timeline</a><a href="/albums">Albums</a><a href="/slideshow">Slideshow</a><a href="/calendar">Calendar</a><a href="/map">Map</a><a href="/comments">Comments<span id="new-comments" class="badge" hidden></span></a>
-    <details class="more-views">
-      <summary>More</summary>
-      <div class="more-menu"><a href="/quotes">Quotes &amp; stories</a><a href="/recaps">Recaps</a><a href="/book">Photo book</a><a href="/weekly">Sunday email</a><a href="/shared">Shared links</a></div>
-    </details>
-  </nav>
+  <header class="top" data-site-nav></header>
 
   <main class="cal-main" id="list-view">
     <p class="muted small-text">Short movies of the best moments, made by the site every three months and every year from the photos and videos everyone sent. Tap one to watch it.</p>

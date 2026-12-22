@@ -12,6 +12,7 @@ import { convertPhoto, isHeic } from './heic.js';
 import { openShare } from './share.js';
 import { inList, toggleInList, listItems } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
+import { openNamePlace } from './name-place.js';
 import { setFavorite, paintFavorite } from './favorite.js';
 import { whoPicker, rememberAdded, rememberRecent } from './who-picker.js';
 import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
@@ -50,13 +51,16 @@ const HTML = `
       <button type="button" id="v-fav" class="fav" aria-pressed="false">☆ Favorite</button>
       <button type="button" id="v-show-comments" class="soft">Comments</button>
       <button type="button" id="v-story" class="soft" title="Record the story behind this photo">🎙 Tell its story</button>
-      <button type="button" id="v-quote" class="soft" title="Write down something funny the kids said or a story with this photo, or attach it to one already written">❝ Quotes &amp; stories</button>
-      <button type="button" id="v-fix" class="soft">Tag people &amp; edit</button>
-      <button type="button" id="v-share" class="soft" title="A link anyone can open without the password">🔗 Share link</button>
-      <button type="button" id="v-album" class="soft" title="Put this photo in one of the family's albums, or take it out of one">＋/− Album</button>
-      <button type="button" id="v-unalbum" class="soft danger" hidden>− Remove from album</button>
-      <button type="button" id="v-list" class="soft" title="Put this in this device's share list, to share several photos together with one link">＋ Share list</button>
-      <button type="button" id="v-delete" class="soft danger" hidden>Delete</button>
+      <button type="button" id="v-more" class="soft" aria-haspopup="true" aria-expanded="false" aria-controls="v-more-menu">⋯ More</button>
+      <div class="v-more-menu" id="v-more-menu" role="menu" hidden>
+        <button type="button" id="v-quote" class="soft" title="Write down something funny the kids said or a story with this photo, or attach it to one already written">“” Quotes &amp; stories</button>
+        <button type="button" id="v-fix" class="soft">Tag people &amp; edit</button>
+        <button type="button" id="v-share" class="soft" title="A link anyone can open without the password">🔗 Share link</button>
+        <button type="button" id="v-album" class="soft" title="Put this photo in one of the family's albums, or take it out of one">＋/− Album</button>
+        <button type="button" id="v-unalbum" class="soft danger" hidden>− Remove from album</button>
+        <button type="button" id="v-list" class="soft" title="Put this in this device's share list, to share several photos together with one link">＋ Share list</button>
+        <button type="button" id="v-delete" class="soft danger" hidden>Delete</button>
+      </div>
     </div>
     <p id="v-toast" class="v-toast small-text" role="status" hidden><span id="v-toast-text"></span> <button type="button" class="link" id="v-undo">Undo</button></p>
     <p id="v-hearts" class="muted small-text"></p>
@@ -156,6 +160,7 @@ function ensureDialog() {
   $('v-delete').addEventListener('click', deleteCurrent);
   $('v-undo').addEventListener('click', undoDelete);
   $('v-unalbum').addEventListener('click', removeFromAlbum);
+  setUpMoreMenu();
   $('f-remove').addEventListener('click', askToRemove);
   $('v-fix-cancel').addEventListener('click', () => $('v-fixer').close());
   $('v-fix-form').addEventListener('submit', sendFix);
@@ -338,8 +343,15 @@ function drawNearby(p) {
     name.textContent = `📍 ${p.place_label}`;
     place.append(name);
   }
+  // "Name this place": the family's own name for the spot ("Mamaw's house"; public/name-place.js).
+  if (p.lat != null && p.lon != null) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'link v-name-place', textContent: 'Name this place' });
+    b.title = 'Give this spot your own name, like Mamaw’s house. Every photo taken around here will show it.';
+    b.addEventListener('click', () => openNamePlace(p, { onSaved: () => { if (current() === p) drawNearby(p); } }));
+    place.append(' ', b);
+  }
   if (!p.nearby) return;
-  if (p.place_label) place.append(document.createElement('br'));
+  place.append(document.createElement('br'));
   const a = document.createElement('a');
   a.href = `/?near=${encodeURIComponent(p.id)}`;
   a.textContent = `See more photos from this location (${p.nearby})`;
@@ -561,6 +573,7 @@ function drawPeople() {
       on ? fixPeople.add(person.id) : fixPeople.delete(person.id);
     },
     onAdd: addNewPerson,
+    photo: current,
   });
   fixWho.render();
 }
@@ -831,4 +844,19 @@ async function changeLabel(p, l, keep) {
   } catch (err) {
     $('v-label-name').textContent = err.message;
   }
+}
+
+/** "⋯ More" on the photo screen: the less-used buttons (tag & edit, share, albums, delete) in a small menu. */
+function setUpMoreMenu() {
+  const btn = $('v-more');
+  const menu = $('v-more-menu');
+  const show = (open) => {
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+  };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); show(menu.hidden); });
+  // Any choice in it closes it (the choice opens its own sheet or shows a note).
+  menu.addEventListener('click', (e) => { if (e.target.closest('button')) show(false); });
+  document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== btn) show(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); e.stopPropagation(); show(false); btn.focus(); } }, true);
 }

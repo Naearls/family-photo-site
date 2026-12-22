@@ -63,7 +63,7 @@ async function fill(status) {
 const TIPS = [
   ['Timeline', '/', 'scroll the Harpers’ photos, tap one to open it, then ⛶ Full screen (pinch or double-tap to zoom). Use Show for only photos, videos or PDFs.'],
   ['Search', '/', 'one box for everything: “Lily beach”, “Owen age 3”, “June to August”, a place like “Outer Banks” or “Colorado”, or what’s in the picture. Similar words count unless you tick Exact match only.'],
-  ['On this day and Growing up', '/', 'the buttons next to search. Growing up shows a photo of each child near every birthday, and Side by side puts the kids together at the same age (say 4 months) as a collage you can save.'],
+  ['On this day and Growing up', '/', 'tabs under Photos and the Growing up section. Growing up shows a photo of each child near every birthday, and ticking two or more names puts the kids side by side at the same age (say 4 months) as a collage you can save.'],
   ['Favorites and albums', '/albums', 'tap ☆ Favorite on any photo for the family’s Favorites album, or Add to album to make your own. Trips, holidays and birthdays get albums by themselves.'],
   ['Map and Calendar', '/map', 'every photo where it was taken, and a month at a time. On a photo, See more photos from this location finds others taken nearby.'],
   ['Upload', '/upload', 'add your own photos or videos, or paste an iCloud Shared Album link and the site brings them all in by itself. The date and place come from each photo.'],

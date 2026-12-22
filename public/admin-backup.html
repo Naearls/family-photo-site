@@ -15,11 +15,8 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="admin">
-  <header class="top">
-    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
-    <h1>Dropbox backup</h1>
-    <nav><a href="/admin">‹ Admin</a> <a href="/">Back to photos</a></nav>
-  </header>
+  <header class="top" data-site-nav></header>
+  <div class="page-head"><h1>Dropbox backup</h1><nav><a href="/admin">‹ Admin</a></nav></div>
 
   <section class="panel" id="backup">
     <p>Keeps a second copy of every photo and video in your own Dropbox, so nothing is lost if something ever goes wrong with the site. New photos are copied every hour, and once a day a list of everyone’s names, tags and captions goes there too.</p>

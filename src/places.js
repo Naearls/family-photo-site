@@ -14,6 +14,8 @@
 // spot shares the answer, and the answer is kept (places table) for photos taken there later. Only the
 // position is sent, never the photo or anything else about it.
 
+import { loadNamedPlaces, namedPlaceAt, withNamed } from './named-places.js';
+
 const NOMINATIM = 'https://nominatim.openstreetmap.org/reverse';
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 const USER_AGENT = 'FamilyPhotosSite/1.0 (self-hosted family photo timeline)';
@@ -108,10 +110,12 @@ export async function nameWaitingPlaces(db, { budgetMs = 20000, fetchFn = fetch,
   const spots = new Map();
   for (const r of results) {
     const cell = cellOf(r.lat, r.lon);
-    if (!spots.has(cell)) spots.set(cell, { lat: r.lat, lon: r.lon, ids: [] });
+    if (!spots.has(cell)) spots.set(cell, { lat: r.lat, lon: r.lon, ids: [], rows: [] });
     spots.get(cell).ids.push(r.id);
+    spots.get(cell).rows.push(r);
   }
   let named = 0, looked = 0, error = null;
+  const family = spots.size ? await loadNamedPlaces(db) : []; // "Mamaw's house" (src/named-places.js)
   for (const [cell, spot] of spots) {
     if (now() - start > budgetMs) break;
     let place = await db.prepare('SELECT label, names FROM places WHERE cell = ?').bind(cell).first();
@@ -124,8 +128,19 @@ export async function nameWaitingPlaces(db, { budgetMs = 20000, fetchFn = fetch,
       await db.prepare('INSERT OR REPLACE INTO places (cell, label, names) VALUES (?, ?, ?)').bind(cell, place.label, JSON.stringify(place.names)).run();
     }
     const at = new Date(now()).toISOString().slice(0, 19) + 'Z';
-    await db.prepare(`UPDATE photos SET place_label = ?, place_names = ?, place_at = ? WHERE id IN (${spot.ids.map(() => '?').join(',')})`)
-      .bind(place.label, JSON.stringify(place.names), at, ...spot.ids).run();
+    // Photos in one spot can still fall in different family-named places (the house and the farm next door).
+    const byNamed = new Map();
+    for (const p of spot.rows) {
+      const n = namedPlaceAt(p.lat, p.lon, family);
+      const k = n ? n.id : 0;
+      if (!byNamed.has(k)) byNamed.set(k, { n, ids: [] });
+      byNamed.get(k).ids.push(p.id);
+    }
+    for (const { n, ids } of byNamed.values()) {
+      const final = withNamed(place, n);
+      await db.prepare(`UPDATE photos SET place_label = ?, place_names = ?, place_named_id = ?, place_at = ? WHERE id IN (${ids.map(() => '?').join(',')})`)
+        .bind(final.label, JSON.stringify(final.names), final.namedId, at, ...ids).run();
+    }
     named += spot.ids.length;
   }
   return { named, looked, error };

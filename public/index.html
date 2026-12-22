@@ -15,44 +15,27 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="top">
-    <a href="/" class="home-link" title="Home: all photos" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-6h4v6h4.5V9.5"/></svg></a>
-    <h1 id="site-name">Family Photos</h1>
-    <nav>
-      <a href="/upload" class="button small">Upload</a>
-      <a href="/review">Review photos</a>
-      <a href="/phone" class="phone-link">📱 Phone app</a>
-      <a href="/admin" id="admin-link" hidden>Admin</a>
-      <a href="/logout">Log out</a>
-    </nav>
-  </header>
-  <nav class="views" aria-label="Ways to look at photos">
-    <a href="/">Timeline</a><a href="/albums">Albums</a><a href="/slideshow">Slideshow</a><a href="/calendar">Calendar</a><a href="/map">Map</a><a href="/comments">Comments<span id="new-comments" class="badge" hidden></span></a>
-    <details class="more-views">
-      <summary>More</summary>
-      <div class="more-menu"><a href="/quotes">Quotes &amp; stories</a><a href="/recaps">Recaps</a><a href="/book">Photo book</a><a href="/weekly">Sunday email</a><a href="/shared">Shared links</a></div>
-    </details>
-  </nav>
+  <header class="top" data-site-nav></header>
 
   <div class="search-wrap">
-  <div class="type-filter" id="type-filter" role="group" aria-label="Show only" hidden>
-    <span class="type-label">Show</span>
-    <button type="button" class="chip-toggle" data-type="" aria-pressed="true">All</button>
-    <button type="button" class="chip-toggle" data-type="photo" aria-pressed="false">Photos</button>
-    <button type="button" class="chip-toggle" data-type="video" aria-pressed="false">Videos</button>
-    <button type="button" class="chip-toggle" data-type="pdf" aria-pressed="false">PDFs</button>
-  </div>
   <section class="search" aria-label="Search photos">
-    <div class="search-box">
-      <input id="q" type="search" placeholder="Search: Emma beach 2024, June to August, on this day…" autocomplete="off" enterkeyhint="search" aria-autocomplete="list" aria-controls="suggest">
-      <ul id="suggest" class="suggest" role="listbox" hidden></ul>
+    <div class="search-line">
+      <div class="search-box">
+        <input id="q" type="search" placeholder="Search: Emma beach 2024, June to August, Christmas…" autocomplete="off" enterkeyhint="search" aria-autocomplete="list" aria-controls="suggest" aria-label="Search photos">
+        <ul id="suggest" class="suggest" role="listbox" hidden></ul>
+      </div>
+      <button type="button" class="tool-button" id="filters-toggle" aria-expanded="false" aria-controls="filters" title="Search settings: show only photos, videos or PDFs, exact words, tags people added">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="label">Filters</span><span class="badge" id="filters-n" hidden></span>
+      </button>
     </div>
-    <div class="search-row">
-      <button type="button" class="chip-toggle" id="grow-toggle" aria-pressed="false" title="One photo of each person for every year or month, side by side">Growing up</button>
-      <button type="button" class="chip-toggle" id="otd">On this day</button>
-      <button type="button" class="chip-toggle" id="surprise" title="Show a photo picked at random">Surprise me</button>
-      <button type="button" class="chip-toggle" id="expand-all" aria-pressed="false" title="Open every group of photos sent together" hidden>Expand all</button>
-      <label id="mode-wrap" class="check" hidden><input type="checkbox" id="mode"> Any of these people</label>
+    <div class="filters-panel" id="filters" hidden>
+      <div class="type-filter" id="type-filter" role="group" aria-label="Show only" hidden>
+        <span class="type-label">Show</span>
+        <button type="button" class="chip-toggle" data-type="" aria-pressed="true">All</button>
+        <button type="button" class="chip-toggle" data-type="photo" aria-pressed="false">Photos</button>
+        <button type="button" class="chip-toggle" data-type="video" aria-pressed="false">Videos</button>
+        <button type="button" class="chip-toggle" data-type="pdf" aria-pressed="false">PDFs</button>
+      </div>
       <span class="check-info">
         <label class="check"><input type="checkbox" id="manual" aria-describedby="manual-tip"> Manual tags only</label>
         <button type="button" class="info" aria-label="What does Manual tags only do?">ⓘ</button>
@@ -63,6 +46,11 @@
         <button type="button" class="info" aria-label="What does Exact match only do?">ⓘ</button>
         <span class="tip" id="exact-tip" role="tooltip">Search finds similar words too: hug finds hugs and hugging, pool finds swimming, pets finds dogs and cats. Tick this to find only the exact words you typed.</span>
       </span>
+    </div>
+    <div class="search-row">
+      <button type="button" class="chip-toggle" id="surprise" title="Show a photo picked at random">Surprise me</button>
+      <button type="button" class="chip-toggle" id="expand-all" aria-pressed="false" title="Open every group of photos sent together" hidden>Expand all</button>
+      <label id="mode-wrap" class="check" hidden><input type="checkbox" id="mode"> Any of these people</label>
       <span id="understood" class="muted"></span>
       <button type="button" id="clear" class="link" hidden>Clear</button>
     </div>
@@ -78,13 +66,22 @@
   <main id="timeline" aria-live="polite"></main>
 
   <section class="grow-main" id="grow-view" aria-label="Growing up" hidden>
+    <div class="grow-intro">
+      <p><strong>Watch the kids grow up</strong>, one photo for each age, year or month.</p>
+      <p class="muted small-text">Tap a name to pick who to show. Pick <strong>one person</strong> to see them through the years, or <strong>two or more</strong> to put them side by side at the same age (needs a birthday on Admin &gt; People). Tap a photo to choose a different one. Use “+ Add someone” to add a name, and × to take one off this list.</p>
+    </div>
     <div class="grow-bar">
-      <div class="chips-row" id="kids" role="group" aria-label="Who"></div>
+      <div class="chips-row grow-who" role="group" aria-label="Who">
+        <span class="chips-row" id="kids"></span>
+        <div class="search-box grow-search">
+          <input type="search" id="grow-search" placeholder="+ Add someone…" autocomplete="off" aria-label="Add someone to Growing up">
+          <ul class="suggest" id="grow-suggest" hidden></ul>
+        </div>
+      </div>
       <div class="chips-row" id="steps" role="group" aria-label="One photo per">
         <button type="button" class="chip-toggle" data-step="age">Each year of age</button>
         <button type="button" class="chip-toggle" data-step="year">Each year</button>
         <button type="button" class="chip-toggle" data-step="month">Each month</button>
-        <button type="button" class="chip-toggle" data-step="side" title="Everyone side by side at the same age">Side by side</button>
       </div>
       <div class="chips-row side-bar" id="side-bar" role="group" aria-label="Side by side" hidden>
         <button type="button" class="chip-toggle" data-unit="month">By month of age</button>

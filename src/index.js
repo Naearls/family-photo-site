@@ -1,4 +1,5 @@
 import { mergeDuplicate } from './duplicates.js';
+import { withSiteNav } from './site-nav.js';
 import { saveFingerprint, listMerges, splitMerge } from './near-dupes.js';
 import { parseQuery, buildWhere, similarShown } from './search.js';
 import { ingestEmail, bareAddress, cleanTag, saveMedia, mediaType, originalKey, naive } from './ingest.js';
@@ -7,7 +8,7 @@ import { confirmationText, buildReplyMime } from './reply.js';
 import { bulkEdit, REVIEWED_NOW } from './bulk.js';
 import { moveToTrash, purgeTrash, trashRoutes, TRASH_DAYS } from './trash.js';
 import { refreshStaleSamples, staleStatement } from './face-samples.js';
-import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, unscanned, confirmSuggestedStatements, dropGuessesStatements, forgetPersonFacesStatements, setPetStatements, setNoFacesStatements, fixRepeatedFaces, markedFaces, setFaceAside, KINDS } from './photo-faces.js';
+import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, unscanned, confirmSuggestedStatements, dropGuessesStatements, forgetPersonFacesStatements, setPetStatements, setNoFacesStatements, fixRepeatedFaces, markedFaces, blankMarkedFaces, fillMarkedFace, setFaceAside, petsToRecrop, saveRecropped, petsToRecheck, saveRecheck, KINDS } from './photo-faces.js';
 import { editPhoto, viewerPhoto } from './photo-edit.js';
 import { datesAdminRoutes, uploadDates } from './dates.js';
 import { dateFromStored, redatePhotos } from './redate.js';
@@ -37,7 +38,7 @@ import { labelRoutes, LABELS_JSON, NEEDS_LABELS } from './labels.js';
 import { vectorRoutes } from './vectors.js';
 import { lookForRoutes, refreshExamples } from './look-for.js';
 import { tagLookRoutes } from './tag-looks.js';
-import { recentlyTagged } from './recent-people.js';
+import { recentlyTagged, peopleTogether, peopleNear } from './recent-people.js';
 import { checkRoutes, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 import { lookLink, fetchLinkItem } from './link-import.js';
@@ -45,6 +46,7 @@ import { dropboxLinksAdmin } from './link-services/dropbox-admin.js';
 import { queueLink, listJobs, stopJob, pauseJob, resumeJob, retryJob, cancelJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
 import { cachedRead, allTags, tagList, noteTags } from './read-cache.js';
 import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
+import { namedPlaceRoutes } from './named-places.js';
 import { mediaKindParam, mediaKindSql, mediaKindsPresent } from './media-kind.js';
 import { tileKey, thumbForTile } from './tiles.js';
 import { withDbTiming, timingHeader } from './db-timing.js';
@@ -117,6 +119,8 @@ export default {
     if (env.DEMO && (out.headers.get('Content-Type') || '').startsWith('text/html') && typeof HTMLRewriter !== 'undefined') {
       out = new HTMLRewriter().on('body', { element: (el) => el.append(DEMO_PAGE_SCRIPT, { html: true }) }).transform(out);
     }
+    // The same header, section tabs and ☰ menu on every page (src/site-nav.js, public/nav.js).
+    if (out.status === 200 && (out.headers.get('Content-Type') || '').startsWith('text/html')) out = withSiteNav(out, new URL(request.url));
     if (isApi && !out.headers.has('Server-Timing')) out.headers.set('Server-Timing', timingHeader(dbTime, Date.now() - arrivedAt.get(request)));
     // Scripts from /v/<version>/, kept by browsers for a year, and all loaded at once (src/code-files-serve.js).
     if (out.status === 200 && (out.headers.get('Content-Type') || '').startsWith('text/html')) out = withVersionedCode(out);
@@ -339,7 +343,12 @@ async function handle(request, env, ctx = null) {
     const r = await speedRoutes(request, path, env, Date.now() - (arrivedAt.get(request) ?? Date.now()));
     if (r) return r;
   }
+  // Who is often tagged together, for the order of names when tagging people (src/recent-people.js).
+  if (path === '/api/people-together' && request.method === 'GET') return json({ together: await peopleTogether(env) });
   if (path === '/api/tags' && request.method === 'GET') return json({ tags: await tagList(env) });
+  // Who is usually where this photo was taken, for the order of names when tagging it.
+  const mw = request.method === 'GET' && path.match(/^\/api\/photos\/([\w-]+)\/people-near$/);
+  if (mw) return json({ near: await peopleNear(env, mw[1]) });
   // How many other photos were taken near this one (for "See more photos from this location").
   const mn = request.method === 'GET' && path.match(/^\/api\/photos\/([\w-]+)\/nearby$/);
   if (mn) return json({ count: await nearbyCount(env.DB, mn[1]), meters: NEARBY_METERS });
@@ -400,6 +409,12 @@ async function handle(request, env, ctx = null) {
   if (path === '/api/family-albums' || path.startsWith('/api/family-albums/') || path === '/api/favorites') {
     if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
     const res = await familyAlbumRoutes(request, url, env);
+    if (res) return res;
+  }
+  // Places the family names ("Mamaw's house") around a photo's spot (src/named-places.js). Anyone signed in.
+  if (path === '/api/named-places' || path.startsWith('/api/named-places/')) {
+    if (request.method !== 'GET' && !sameOrigin(request, url)) return json({ error: 'Bad origin' }, 403);
+    const res = await namedPlaceRoutes(request, url, env, session?.login?.name || null);
     if (res) return res;
   }
   // Quotes & stories: funny things the kids said, at what age (src/quotes.js). Anyone signed in.
@@ -956,6 +971,13 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
     const result = await setFaceAside(env.DB, m[1], Number(m[3]), !!aside, what(m[2]));
     return json(result, result.error ? 404 : 200);
   }
+  // Marked faces stored without face data: the People page looks at them again so they count.
+  if (path === '/blank-faces' && method === 'GET') return json(await blankMarkedFaces(env.DB));
+  if ((m = path.match(/^\/photos\/([\w-]+)\/faces\/(\d+)\/data$/)) && method === 'PUT') {
+    const { descriptor } = await request.json();
+    const result = await fillMarkedFace(env.DB, m[1], Number(m[2]), descriptor);
+    return json(result, result.error ? 400 : 200);
+  }
   // Every face marked as a person, to check which ones teach the site their face (People page).
   if ((m = path.match(/^\/people\/(\d+)\/(faces|pets)$/)) && method === 'GET') return json(await markedFaces(env.DB, Number(m[1]), what(m[2])));
   if ((m = path.match(/^\/(face|pet)-candidates$/)) && method === 'GET') {
@@ -965,6 +987,24 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
   // iPhone (HEIC) photos that still need a JPEG copy; the review page makes them in the background.
   if (path === '/heic' && method === 'GET') {
     return json(await heicPending(env.DB, Math.min(200, Number(url.searchParams.get('limit')) || 50), (url.searchParams.get('skip') || '').split(',').filter(Boolean)));
+  }
+
+  // Dog and cat data to redo with the tighter crop (migration 0055); the background helper does it.
+  if (path === '/pets/recrop' && method === 'GET') {
+    return json(await petsToRecrop(env.DB, Math.min(20, Math.max(1, Number(url.searchParams.get('limit')) || 5))));
+  }
+  if (path === '/pets/recrop' && method === 'POST') {
+    const { items } = await request.json();
+    return json(await saveRecropped(env.DB, items));
+  }
+
+  // Photos to look for dogs and cats in once more with the newer finder (migration 0057).
+  if (path === '/pets/recheck' && method === 'GET') {
+    return json(await petsToRecheck(env.DB, Math.min(10, Math.max(1, Number(url.searchParams.get('limit')) || 3))));
+  }
+  if ((m = path.match(/^\/pets\/recheck\/([\w-]+)$/)) && method === 'POST') {
+    const r = await saveRecheck(env.DB, m[1], await request.json());
+    return json(r, r.error ? 400 : 200);
   }
 
   if (path === '/unscanned' && method === 'GET') {

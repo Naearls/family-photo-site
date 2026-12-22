@@ -236,7 +236,6 @@ async function showList() {
 async function showMovie(period) {
   $('list-view').hidden = true;
   $('movie-view').hidden = false;
-  document.querySelector('.views a[href="/recaps"]')?.setAttribute('aria-current', 'page');
   const data = await api(`/api/recap?period=${encodeURIComponent(period)}`);
   $('rc-title').textContent = data.title;
   $('rc-sub').textContent = `${data.clips.length} moments picked from ${data.total} photos and videos · about ${Math.round(buildTimeline(data.clips, '').total)} seconds`;

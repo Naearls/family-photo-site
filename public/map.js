@@ -3,6 +3,7 @@
 // Map pictures come from OpenStreetMap; no account or key is needed.
 import { $, api, noPicture, localToday, setupPage, tileSrc } from './common.js';
 import { showPhotos } from './viewer.js';
+import { setupMapPlaces } from './map-places.js';
 
 /* global L */
 let map, cluster, pins = [], token = 0, timer = null;
@@ -32,6 +33,7 @@ async function init() {
     },
   });
   map.addLayer(cluster);
+  setupMapPlaces(map, cluster, () => pins); // "📍 Name a place" (public/map-places.js)
 
   await setupPage();
   if (params.get('q')) $('q').value = params.get('q');
@@ -52,7 +54,7 @@ async function load({ focus = null } = {}) {
   cluster.clearLayers();
   const markers = pins.map((p) => {
     const m = L.marker([p.lat, p.lon], { icon: pin(p), photo: p });
-    m.on('click', () => openNear(p));
+    m.on('click', () => { if (!map.getContainer().classList.contains('mp-picking')) openNear(p); });
     return m;
   });
   cluster.addLayers(markers);

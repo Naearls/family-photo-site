@@ -4,7 +4,7 @@
 // the site (stored faces, and a finished "check" with the suggested tags), so the work is done once.
 import { faceapi, loadImage, detect, matchFaces, photoYear, makeThumb, videoThumb, videoFrameFaces, peopleInFrames } from './faces.js';
 import { convertPhoto, isHeic } from './heic.js';
-import { petModelsLoaded, detectPets, matchPets, findObjects, sceneChances } from './pets.js';
+import { petModelsLoaded, detectPets, matchPets, findObjects, sceneChances, PET_MAYBE } from './pets.js';
 import { suggestTags } from './autotag.js';
 import { scanPhoto } from './label-scan.js';
 import { loadSceneModel, lookAt } from './scenes.js';
@@ -95,10 +95,11 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
       let petGuesses = [];
       if (petModelsLoaded()) {
         await whenCalm();
-        const objects = await findObjects(img).catch((err) => { console.warn('Object detection failed', err); return []; });
+        // Low enough to include unsure animals for detectPets; tags and labels keep their own higher limits.
+        const objects = await findObjects(img, { minScore: PET_MAYBE }).catch((err) => { console.warn('Object detection failed', err); return []; });
         if (pets.length) {
           await whenCalm();
-          r.pets = await detectPets(img, { objects }).catch((err) => { console.warn('Pet detection failed', err); return []; });
+          r.pets = await detectPets(img, { objects, family: pets }).catch((err) => { console.warn('Pet detection failed', err); return []; });
           petGuesses = matchPets(pets, r.pets.map((f) => f.descriptor)).map((m) => m?.person.id ?? null);
         }
         await whenCalm();

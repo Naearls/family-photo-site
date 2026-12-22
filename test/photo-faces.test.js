@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { memoryD1 } from './d1.js';
-import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, unscanned, confirmSuggestedStatements, setPetStatements, setNoFacesStatements } from '../src/photo-faces.js';
+import { saveFaces, addFaces, getFaces, assignFace, unmarkFace, unmarkGoneStatements, faceCandidates, blankMarkedFaces, fillMarkedFace, unscanned, confirmSuggestedStatements, setPetStatements, setNoFacesStatements } from '../src/photo-faces.js';
+import { refreshSamples } from '../src/face-samples.js';
 import { bulkEdit } from '../src/bulk.js';
 
 let db;
@@ -324,5 +325,33 @@ describe('a person is on one face per photo', () => {
     // d: two guesses of Emma; the one nearer her sample keeps it.
     expect(rows("SELECT idx, suggested_id FROM photo_faces WHERE photo_id = 'd' ORDER BY idx")).toEqual([{ idx: 0, suggested_id: null }, { idx: 1, suggested_id: 1 }]);
     expect(await fixRepeatedFaces(db)).toBe(0);
+  });
+});
+
+describe('marked faces stored without face data', () => {
+  beforeEach(async () => {
+    await saveFaces(db, 'c', { width: 800, height: 600, faces: [{ ...face(0, 1), box: { x: 0, y: 10, width: 100, height: 100 } }] });
+    db.raw.exec('UPDATE people SET no_faces = 1 WHERE id = 2');
+    await assignFace(db, 'c', 0, 2);
+  });
+
+  it('count once they are read again after face recognition is turned on', async () => {
+    await db.batch(setNoFacesStatements(db, 2, false));
+    await assignFace(db, 'c', 0, 2);
+    expect(await refreshSamples(db, { id: 2, pet: 0, no_faces: 0 })).toBe(0);
+    expect((await blankMarkedFaces(db)).faces).toMatchObject([{ id: 'c', idx: 0, width: 800, box: { width: 100 } }]);
+    expect((await fillMarkedFace(db, 'c', 0, [1])).error).toBeTruthy();
+    expect(await fillMarkedFace(db, 'c', 0, d(5))).toEqual({ ok: true, filled: true });
+    expect(rows('SELECT samples_stale FROM people WHERE id = 2')).toEqual([{ samples_stale: 1 }]);
+    expect(await refreshSamples(db, { id: 2, pet: 0, no_faces: 0 })).toBe(1);
+    expect((await blankMarkedFaces(db)).faces).toEqual([]);
+    expect(await fillMarkedFace(db, 'c', 0, d(6))).toEqual({ ok: true, filled: false }); // already has its data
+  });
+
+  it('stay empty while the person has face recognition off', async () => {
+    expect((await blankMarkedFaces(db)).faces).toEqual([]);
+    expect(await fillMarkedFace(db, 'c', 0, d(5))).toEqual({ ok: true, filled: false });
+    await addFaces(db, 'c', { width: 800, height: 600, faces: [face(0, 5)] }); // the picker's closer look
+    expect(rows("SELECT descriptor FROM photo_faces WHERE photo_id = 'c'")).toEqual([{ descriptor: '[]' }]);
   });
 });

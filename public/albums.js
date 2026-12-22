@@ -1,6 +1,7 @@
 // Albums page: albums the family makes by hand (src/family-albums.js), themed albums the site makes
 // by itself (src/albums.js), and one album's photos.
 import { $, api, myName, setupPage, tile, thumb, useTile, withAge } from './common.js';
+import { searchAlbums } from './album-search.js';
 import { openPhotoPicker } from './album-picker.js';
 import { showPhotos } from './viewer.js';
 import { showHeicFallback } from './heic.js';
@@ -31,20 +32,80 @@ function card(a) {
 
 const send = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body) });
 
+const list = { albums: [], tags: null };
+
 async function showList() {
-  const { albums } = await api('/api/albums');
+  ({ albums: list.albums } = await api('/api/albums'));
+  setUpSearch();
+  drawList();
+}
+
+/** Every album, or the ones that match the search box. */
+function drawList() {
+  const typed = $('album-q').value.trim();
+  const { albums, tags } = searchAlbums(list.albums, list.tags || [], typed);
   const family = albums.filter((a) => a.kind === 'family');
   $('family-grid').replaceChildren(...family.map(card));
-  $('none').hidden = albums.some((a) => a.kind !== 'family');
   $('sections').replaceChildren(...SECTIONS.map((s) => {
-    const list = albums.filter((a) => a.kind === s.kind);
-    if (!list.length) return '';
+    const inSection = albums.filter((a) => a.kind === s.kind);
+    if (!inSection.length) return '';
     const sec = Object.assign(document.createElement('section'), { className: 'album-section' });
     const grid = Object.assign(document.createElement('div'), { className: 'album-grid' });
-    grid.append(...list.map(card));
+    grid.append(...inSection.map(card));
     sec.append(Object.assign(document.createElement('h2'), { textContent: s.title }), grid);
     return sec;
   }));
+  // Tags on only a few photos have no album card, so a search lists them as plain links.
+  $('more-tags').hidden = !tags.length;
+  $('more-tags-title').textContent = albums.some((a) => a.kind === 'tag') ? 'More tags' : 'Tags';
+  $('more-tags-list').replaceChildren(...tags.map((t) => Object.assign(document.createElement('a'), {
+    className: 'chip-toggle', href: `/albums?${new URLSearchParams({ album: `tag:${t.tag}` })}`, textContent: `#${t.tag} · ${plural(t.count)}`,
+  })));
+  // While searching, only what was found shows.
+  $('family-section').hidden = !!typed && !family.length;
+  $('family-intro').hidden = !!typed;
+  $('auto-intro').hidden = !!typed;
+  $('none').hidden = !!typed || albums.some((a) => a.kind !== 'family');
+  $('album-q-msg').textContent = typed && list.tags && !albums.length && !tags.length ? `No albums or tags called “${typed}”.` : '';
+}
+
+/** The search box. What's typed stays in the address, so coming back from an album keeps the search. */
+function setUpSearch() {
+  const box = $('album-q');
+  const loadTags = async () => {
+    if (list.tags) return;
+    try { ({ tags: list.tags } = await api('/api/tags')); } catch { list.tags = []; } // the albums can still be searched
+    drawList();
+  };
+  box.addEventListener('focus', loadTags, { once: true });
+  box.addEventListener('input', () => {
+    const q = box.value.trim();
+    history.replaceState(null, '', q ? `/albums?${new URLSearchParams({ q })}` : '/albums');
+    loadTags();
+    drawList();
+  });
+  $('list-view').addEventListener('click', rememberSearch);
+  box.value = new URLSearchParams(location.search).get('q') || '';
+  if (box.value) loadTags();
+}
+
+const FROM_SEARCH = 'album-from-search'; // this tab only: the album opened from a search, and what was typed
+
+/** Remembers the search when an album is opened from it, for its "‹ All albums" link. */
+function rememberSearch(e) {
+  const link = e.target.closest('a[href^="/albums?album="]');
+  if (!link) return;
+  const key = new URL(link.href).searchParams.get('album');
+  try { sessionStorage.setItem(FROM_SEARCH, JSON.stringify({ key, q: $('album-q').value.trim() })); } catch { /* storage off */ }
+}
+
+/** "‹ All albums" goes back to the search the album was opened from. */
+function keepSearchInBackLink(key) {
+  let from = null;
+  try { from = JSON.parse(sessionStorage.getItem(FROM_SEARCH)); } catch { /* storage off */ }
+  if (!from?.q || from.key !== key) return;
+  $('back').href = `/albums?${new URLSearchParams({ q: from.q })}`;
+  $('back').textContent = `‹ Albums matching “${from.q}”`;
 }
 
 function setUpNewAlbum() {
@@ -215,19 +276,30 @@ function setUpFamilyTools() {
   }
 }
 
+/** A tag on too few photos for an album card, found with the search box: it opens like any other album. */
+async function smallTag(key) {
+  if (!key.startsWith('tag:')) return null;
+  const { tags } = await api('/api/tags').catch(() => ({ tags: [] }));
+  const t = tags.find((x) => `tag:${x.tag}` === key);
+  return t ? { key, kind: 'tag', title: `#${t.tag}`, subtitle: plural(t.count), small: true } : null;
+}
+
 async function showAlbum(key) {
+  keepSearchInBackLink(key);
   $('list-view').hidden = true;
   $('album-view').hidden = false;
-  state.key = key;
   const { albums } = await api('/api/albums');
-  const a = albums.find((x) => x.key === key);
+  // ?album=favorites (the Favorites tab under Albums) is the family's built-in Favorites album, whatever its number.
+  const a = albums.find((x) => x.key === key || (key === 'favorites' && x.special === 'favorites')) || await smallTag(key);
+  if (a) key = a.key;
+  state.key = key;
   state.album = a || null;
   $('album-title').textContent = a ? a.title : 'Album';
   $('album-sub').textContent = a ? a.subtitle : '';
   document.title = `${a ? a.title : 'Album'} · ${document.title.split('·').pop().trim()}`;
   $('play').href = `/slideshow?${new URLSearchParams({ show: 'album', album: key, secs: '5', start: '1' })}`;
   $('more').addEventListener('click', loadMore);
-  $('share-album').hidden = !a;
+  $('share-album').hidden = !a || a.small; // share links are for albums on the Albums page
   $('share-album').addEventListener('click', () => openShare({ kind: 'album', target: key }));
   // "☐ Select": tick some of the album's photos to share or put in another album (pick-photos.js).
   blockPicking(() => state.takingOut);
@@ -240,8 +312,6 @@ async function init() {
   await setupPage();
   const key = new URLSearchParams(location.search).get('album');
   if (key) {
-    // The Albums tab stays marked as the current page.
-    document.querySelector('.views a[href="/albums"]')?.setAttribute('aria-current', 'page');
     await showAlbum(key);
   } else {
     setUpNewAlbum();

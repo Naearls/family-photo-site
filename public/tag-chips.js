@@ -1,5 +1,6 @@
-// Shows each tag in a tags box as a button with an ×, so anyone can take a tag off with one tap
-// instead of editing the comma-separated text. The text box stays the place to type new tags.
+// Shows each tag in a tags box as a chip with an × button, so anyone can take a tag off with one tap
+// instead of editing the comma-separated text. Only the × takes a tag off: tapping the tag's name does
+// nothing, so a stray tap can't lose a tag. The text box stays the place to type new tags.
 
 /** The tags in a box: "beach, Birthday #cake" → ["beach", "Birthday", "cake"]. */
 export function tagsIn(text) {
@@ -23,15 +24,16 @@ export function attachTagChips(input) {
   const draw = () => {
     const tags = [...new Map(tagsIn(input.value).map((t) => [t.toLowerCase(), t])).values()];
     row.replaceChildren(...tags.map((tag) => {
-      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle tag-chip', title: 'Take this tag off' });
-      b.append(`#${tag} `, Object.assign(document.createElement('span'), { className: 'x', textContent: '×' }));
-      b.setAttribute('aria-label', `Take off #${tag}`);
-      b.addEventListener('click', () => {
+      const chip = Object.assign(document.createElement('span'), { className: 'chip-toggle tag-chip', textContent: `#${tag}` });
+      const x = Object.assign(document.createElement('button'), { type: 'button', className: 'x', textContent: '×', title: 'Take this tag off' });
+      x.setAttribute('aria-label', `Take off #${tag}`);
+      x.addEventListener('click', () => {
         input.value = withoutTag(input.value, tag);
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));
       });
-      return b;
+      chip.append(x);
+      return chip;
     }));
     row.hidden = !tags.length;
   };

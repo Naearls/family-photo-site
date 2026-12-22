@@ -96,18 +96,56 @@ export async function findObjects(img, { minScore = 0.3, max = 20 } = {}) {
 }
 
 /**
- * Dogs and cats in an image as { box: {x, y, width, height}, descriptor: number[1280], animal, score },
- * with boxes in the image's natural pixel size. Pass `objects` from findObjects to skip looking again.
+ * What the detector sometimes calls a fluffy dog (a white doodle often comes out as a "teddy bear"), and how
+ * sure it has to be before such a find, or a dog or cat it is unsure about, is looked at. Those are only kept
+ * when they look like one of the family's pets, so real teddy bears don't get boxes.
  */
-export async function detectPets(img, { minScore = 0.4, objects = null } = {}) {
+const LOOKALIKES = { 87: 'teddy bear', 18: 'sheep', 21: 'bear' };
+export const PET_MAYBE = 0.15;
+
+/** How much of the smaller box lies inside the bigger one (0–1). */
+function overlap(a, b) {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  if (w <= 0 || h <= 0) return 0;
+  return (w * h) / Math.min(a.width * a.height, b.width * b.height);
+}
+
+/**
+ * Dogs and cats in an image as { box: {x, y, width, height}, descriptor: number[1280], animal, score },
+ * with boxes in the image's natural pixel size. Pass `objects` from findObjects to skip looking again
+ * (found with minScore PET_MAYBE or lower, so unsure finds are there). With `family` (the family's pets,
+ * each with descriptors), unsure finds that look like one of them are kept too: a second dog the detector
+ * thought was a teddy bear, or only half believed was a dog. A find mostly inside an animal already kept
+ * (often one box around two dogs sitting together) is left out.
+ */
+export async function detectPets(img, { minScore = 0.4, objects = null, family = [] } = {}) {
   if (!petModelsLoaded()) return [];
-  const all = objects || await findObjects(img, { minScore });
-  const found = [];
+  const maybeMin = Math.min(minScore, PET_MAYBE);
+  const all = objects || await findObjects(img, { minScore: family.length ? maybeMin : minScore });
+  const sure = [], unsure = [];
   for (const o of all) {
-    if (!ANIMALS[o.cls] || o.score < minScore || o.box.width < 8 || o.box.height < 8) continue;
+    if (o.box.width < 8 || o.box.height < 8) continue;
+    if (ANIMALS[o.cls] && o.score >= minScore) sure.push(o);
+    else if (family.length && (ANIMALS[o.cls] || LOOKALIKES[o.cls]) && o.score >= maybeMin) unsure.push(o);
+  }
+  const found = [];
+  for (const o of sure) {
     found.push({ box: o.box, descriptor: await describe(img, o.box), animal: ANIMALS[o.cls], score: o.score });
   }
+  for (const o of unsure.sort((a, b) => b.score - a.score)) {
+    if (found.some((f) => overlap(f.box, o.box) > 0.7)) continue;
+    const descriptor = await describe(img, o.box);
+    if (!looksLikeFamilyPet(family, descriptor)) continue;
+    found.push({ box: o.box, descriptor, animal: ANIMALS[o.cls] || 'dog', score: o.score });
+  }
   return found;
+}
+
+/** True when a descriptor is at least PET_MATCH alike to a sample of any family pet. */
+function looksLikeFamilyPet(family, descriptor) {
+  for (const p of family) for (const d of p.descriptors || []) if (d.length === descriptor.length && similarity(descriptor, d) >= PET_MATCH) return true;
+  return false;
 }
 
 /**
@@ -129,14 +167,24 @@ export async function sceneChances(img) {
   return out;
 }
 
-/** The descriptor for the animal inside `box`: a square crop around it, also flipped, averaged and scaled to length 1. */
+/** How animals are cropped for matching (src/face-samples.js PET_CROP). 2: just the animal's own box. */
+export const PET_CROP = 2;
+
+/**
+ * The descriptor for the animal inside `box`: just the box, shrunk to fit a grey square (so a dog sitting
+ * next to another isn't pictured with its neighbour), also flipped, averaged and scaled to length 1.
+ * (Before PET_CROP 2 it was a square around the box, which took in the dog beside it; see migration 0055.)
+ */
 export async function describe(img, box) {
   const { w, h } = sizeOf(img);
-  const side = Math.min(Math.max(box.width, box.height) * 1.1, w, h);
-  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-  const sx = Math.min(Math.max(0, cx - side / 2), w - side), sy = Math.min(Math.max(0, cy - side / 2), h - side);
+  const bx = Math.max(0, box.x), by = Math.max(0, box.y);
+  const bw = Math.max(1, Math.min(box.width, w - bx)), bh = Math.max(1, Math.min(box.height, h - by));
+  const k = EMBED_SIZE / Math.max(bw, bh);
   const crop = canvasOf(EMBED_SIZE, EMBED_SIZE);
-  crop.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, EMBED_SIZE, EMBED_SIZE);
+  const g = crop.getContext('2d');
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, EMBED_SIZE, EMBED_SIZE);
+  g.drawImage(img, bx, by, bw, bh, (EMBED_SIZE - bw * k) / 2, (EMBED_SIZE - bh * k) / 2, bw * k, bh * k);
   const vecT = tf.tidy(() => {
     const x = tf.div(tf.cast(tf.browser.fromPixels(crop), 'float32'), 255);
     const batch = tf.stack([x, tf.reverse(x, 1)]);

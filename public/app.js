@@ -118,15 +118,11 @@ async function init() {
   $('mode').addEventListener('change', reload);
   $('manual').addEventListener('change', reload);
   $('exact').addEventListener('change', reload);
-  $('otd').addEventListener('click', () => {
-    $('q').value = /on this day/i.test($('q').value) ? $('q').value.replace(/on this day/i, '').trim() : `${$('q').value.trim()} on this day`.trim();
-    reload();
-  });
+  $('filters-toggle').addEventListener('click', () => showFilters($('filters').hidden));
   $('surprise').addEventListener('click', surprise);
   $('surprise').after(selectButton()); // tick several photos to share or add to an album (pick-photos.js)
   $('clear').addEventListener('click', () => { near = null; $('q').value = ''; $('mode').checked = false; $('manual').checked = false; $('exact').checked = false; kind = ''; showKind(); reload(); });
   $('more').addEventListener('click', loadMore);
-  $('grow-toggle').addEventListener('click', () => setGrowing(!document.body.classList.contains('growing')));
   $('expand-all').addEventListener('click', () => {
     expandAll = !expandAll;
     expanded.clear(); collapsed.clear();
@@ -162,13 +158,25 @@ function setUpKinds(present, fromLink) {
 }
 
 function showKind() {
+  countFilters();
   for (const btn of $('type-filter').querySelectorAll('[data-type]')) btn.setAttribute('aria-pressed', String(btn.dataset.type === kind));
+}
+
+/** The Filters button: opens the search settings, and shows how many are switched on. */
+function showFilters(open) {
+  $('filters').hidden = !open;
+  $('filters-toggle').setAttribute('aria-expanded', String(open));
+}
+function countFilters() {
+  const n = [$('manual').checked, $('exact').checked, !!kind].filter(Boolean).length;
+  $('filters-n').textContent = n;
+  $('filters-n').hidden = !n;
+  $('filters-toggle').classList.toggle('on', n > 0);
 }
 
 /** Switches between the timeline and the Growing up view (public/growing-up.js). */
 function setGrowing(on) {
   document.body.classList.toggle('growing', on);
-  $('grow-toggle').setAttribute('aria-pressed', String(on));
   $('grow-view').hidden = !on;
   if (on) startGrowing();
   else if (!timelineLoaded) reload();
@@ -205,7 +213,7 @@ function reload() {
   const q = params();
   history.replaceState(null, '', q.toString() ? `?${q}` : location.pathname);
   $('clear').hidden = !$('q').value.trim() && !near && !kind;
-  $('otd').setAttribute('aria-pressed', /on this day/i.test($('q').value));
+  countFilters();
   state.photos = []; state.nextOffset = 0;
   $('timeline').replaceChildren();
   loadMore();

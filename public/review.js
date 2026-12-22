@@ -6,7 +6,7 @@ import { localToday, whoAmI, useTile } from './common.js';
 import { parseDateInput, dateBoxValue, NEEDS_DATE_SOURCES, pickedDatesText } from './date-input.js';
 import { clickableFaces, askWho, NOT_THEM, filterPeople, isNewName } from './face-pick.js';
 import { pinButton } from './pins.js';
-import { rememberRecent, localRecent, rememberAdded, whoOrder, defaultShown, gridCols, whoPicker, WHO_ROWS } from './who-picker.js';
+import { rememberRecent, localRecent, rememberAdded, whoOrder, defaultShown, gridCols, whoPicker, WHO_ROWS, loadTogether, reorderSoon, peopleAt, samePlace } from './who-picker.js';
 import { attachTagComplete } from './tag-complete.js';
 import { attachTagChips } from './tag-chips.js';
 import { closeOnBackdrop } from './dialog-close.js';
@@ -21,12 +21,14 @@ import { rememberTags, recentNotIn } from './recent-tags.js';
 import { isPdf } from './pdf.js';
 import { addToList, openList } from './share-list.js';
 import { openAlbumPicker } from './album-picker.js';
+import { openNamePlace } from './name-place.js';
 import { openQuotePicker } from './quote-picker.js';
 import { setFavorite, paintFavorite } from './favorite.js';
 import { showHeicFallback } from './heic.js';
 import { formatDuration, rememberLength, showLengthWhenVisible } from './video-length.js';
 import { videoBar } from './video-seek.js';
 import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
+import { downloadPhotos } from './pick-photos.js';
 
 const $ = (id) => document.getElementById(id);
 const media = (key) => `/media/${encodeURI(key)}`;
@@ -563,7 +565,10 @@ function refreshSelection() {
   const n = selected.size;
   const opening = $('bulk').hidden && n > 0;
   $('bulk').hidden = n === 0;
-  if (opening) renderBulkPeople(); // the names fill 2 or 3 to a row, known only once the panel shows
+  const key = n ? JSON.stringify([bulkPlace()?.id, bulkTagged()]) : '';
+  // The names fill 2 or 3 to a row, known only once the panel shows; who comes first depends on the photos' place and people.
+  if (opening || (n && key !== bulkKey)) renderBulkPeople();
+  bulkKey = key;
   document.body.classList.toggle('has-bulk', n > 0);
   $('sel-count').textContent = `${plural(n, 'photo')} picked`;
   $('bulk-approve').hidden = !reviewing();
@@ -648,6 +653,13 @@ async function addSuggested(tag, its, button) {
 
 /** "Add or take off people" in the picked-photos panel: the same search box and rows of names as the bigger view. */
 let bulkWho = null;
+/** One of the picked photos when they were all taken around the same spot, for who is usually there. */
+const pickedItems = () => items.filter((it) => selected.has(it.p.id));
+const bulkPlace = () => samePlace(pickedItems().map((it) => it.p));
+/** Who is already on each picked photo, tagged or recognized. */
+const bulkTagged = () => pickedItems().map((it) => [...new Set([...it.personIds, ...(reviewing() ? it.matches : [])])]);
+let bulkKey = ''; // what the order of names depends on, to redraw them only when it changes
+
 function renderBulkPeople() {
   bulkWho ||= whoPicker($('bulk-people'), {
     people: () => people,
@@ -655,6 +667,8 @@ function renderBulkPeople() {
     toggle: (person, on) => { on ? chosenPeople.add(person.id) : chosenPeople.delete(person.id); },
     onAdd: (name) => addPerson(name, false),
     recent: () => recent,
+    photo: bulkPlace,
+    tagged: bulkTagged,
     missing: () => refreshPeople(),
   });
   bulkWho.render();
@@ -795,7 +809,11 @@ function showPlace(p) {
     href: `https://www.google.com/maps/search/?api=1&query=${Number(p.lat)},${Number(p.lon)}`,
     target: '_blank', rel: 'noopener', textContent: 'Open in map',
   });
-  box.append(name, ' ', map);
+  // The family's own name for the spot ("Mamaw's house"; public/name-place.js).
+  const rename = Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Name this place' });
+  rename.title = 'Give this spot your own name, like Mamaw’s house. Every photo taken around here will show it.';
+  rename.addEventListener('click', () => openNamePlace(p, { onSaved: () => { if (items[cur]?.p === p) showPlace(p); } }));
+  box.append(name, ' ', map, ' · ', rename);
 }
 
 async function openDetail(i) {
@@ -936,7 +954,7 @@ function addWhoBox(it, person, checked, show = true) {
     else if (reviewing() && !it.matches.includes(person.id)) it.matches.push(person.id);
     updateTile(it);
     // Picked from a search: clear it, ready for the next name. Otherwise rows stay put under the finger.
-    if ($('d-who-q').value.trim()) clearWhoSearch();
+    if ($('d-who-q').value.trim()) clearWhoSearch(); else if (cb.checked) reorderWho();
   });
   label.dataset.id = person.id;
   // ☆ pins them to the top of this list and the "Who is this?" menu.
@@ -949,7 +967,7 @@ function addWhoBox(it, person, checked, show = true) {
 /**
  * "Who is in this photo?": a search box with WHO_ROWS rows of names under it, two or three to a row depending on
  * the screen width (whoMax). With nothing typed: whoever is
- * ticked, then pinned names (★), then people tagged lately, then everyone else by name. Typing narrows it to
+ * ticked, then people often in photos with them or at the photo's place, then pinned names (★), then people tagged lately, then everyone else by name. Typing narrows it to
  * matching names, with "+ Add <name>" for someone new. The rest stay on the page, hidden, so saving sees every tick.
  */
 /** How many names fill WHO_ROWS rows: the list is a grid that fits 2 names a row on phones and 3 on wider screens. */
@@ -964,7 +982,8 @@ function showWho() {
   let shown;
   const max = whoMax();
   if (typed) shown = filterPeople(all, typed).slice(0, max);
-  else shown = defaultShown(all, { isOn: (id) => boxes[id]?.checked, max, cols: whoCols(), recent });
+  else shown = defaultShown(all, { isOn: (id) => boxes[id]?.checked, max, cols: whoCols(), recent,
+    place: peopleAt(items[cur]?.p, () => { if ($('detail').open && !$('d-who-q').value.trim()) showWho(); }) });
   const on = new Set(shown.map((p) => Number(p.id)));
   for (const p of shown) { const l = labels.get(Number(p.id)); l.hidden = false; list.append(l); }
   for (const [id, l] of labels) if (!on.has(id)) { l.hidden = true; list.append(l); }
@@ -979,6 +998,14 @@ function showWho() {
   $('d-who-more').hidden = !!typed || more <= 0;
   $('d-who-more').textContent = `Type to find ${more === 1 ? 'the 1 other person' : `the other ${more} people`}.`;
 }
+
+/** After a tick, brings up the people often in photos with whoever is ticked, keeping the keyboard's place. */
+const reorderWho = reorderSoon(() => {
+  if (!$('detail').open || $('d-who-q').value.trim()) return;
+  const at = $('d-who-list').contains(document.activeElement) ? document.activeElement : null;
+  showWho();
+  at?.focus({ preventScroll: true });
+});
 
 function clearWhoSearch() {
   $('d-who-q').value = '';
@@ -1576,6 +1603,14 @@ function init() {
     if (!it) return;
     openAlbumPicker([it.p], { onChange: () => { updateTile(it); if (items[cur] === it) paintFavorite($('d-fav'), it.p.favorite); } });
   });
+  $('bulk-download').addEventListener('click', () => {
+    const picked = items.filter((it) => selected.has(it.p.id)).map((it) => it.p);
+    downloadPhotos(picked, (msg) => { $('bulk-msg').textContent = msg; });
+  });
+  $('d-download').addEventListener('click', () => {
+    const it = items[cur];
+    if (it) downloadPhotos([it.p], (msg) => { $('d-status').textContent = msg; });
+  });
   $('bulk-list').addEventListener('click', () => {
     const picked = items.filter((it) => selected.has(it.p.id)).map((it) => it.p);
     const added = addToList(picked);
@@ -1660,6 +1695,7 @@ async function start() {
       }
     }).catch((err) => console.warn('Matching faces again failed', err));
   }).catch((err) => { $('status').textContent = err.message; });
+  loadTogether().then(() => { if ($('detail').open) showWho(); });
   tagsReady = loadTags().then((t) => { allTags = t; });
   isAdmin = (await whoAmI()).role === 'admin'; // also brings the admin's pins from the site
   document.querySelectorAll('.admin-only').forEach((el) => { el.hidden = !isAdmin; });

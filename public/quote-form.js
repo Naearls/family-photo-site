@@ -7,7 +7,7 @@ import { openPhotoPicker } from './album-picker.js';
 import { openRecorder, clock } from './stories.js';
 
 export const KIND_TEXT = {
-  quote: { icon: '❝', name: 'Quote', who: 'Who said it?', body: 'What did they say?', bodyHint: 'Write it the way they said it, e.g. Can I have more pasghetti?', note: 'What was going on?', noteHint: 'e.g. at breakfast, or: her word for spaghetti' },
+  quote: { icon: '“”', name: 'Quote', who: 'Who said it?', body: 'What did they say?', bodyHint: 'Write it the way they said it, e.g. Can I have more pasghetti?', note: 'What was going on?', noteHint: 'e.g. at breakfast, or: her word for spaghetti' },
   story: { icon: '📖', name: 'Story', who: 'Who is it about?', body: 'The story', bodyHint: 'What happened? Or record it below.', note: 'A short title', noteHint: 'e.g. The great cookie heist' },
 };
 const ITEMS_MAX = 40; // attached to one (src/quotes.js)
@@ -55,9 +55,9 @@ export function whoText(q) {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || 'Someone';
 }
 
-/** Kids first (ticked "In Growing up", then the youngest), then everyone else by name. */
+/** Kids first (people with a birthday, youngest first), then everyone else by name. */
 export function kidsFirst(a, b) {
-  return (b.growing_up - a.growing_up) || (!!b.birthday - !!a.birthday) || (b.birthday || '').localeCompare(a.birthday || '') || a.name.localeCompare(b.name);
+  return (!!b.birthday - !!a.birthday) || (b.birthday || '').localeCompare(a.birthday || '') || a.name.localeCompare(b.name);
 }
 
 // ---- The form ----
@@ -71,7 +71,7 @@ const HTML = `
     <div class="q-field">
       <span class="q-label">What is it?</span>
       <div class="chips-row" id="qf-kind" role="group" aria-label="What is it?">
-        <button type="button" class="chip-toggle" data-kind="quote" aria-pressed="true">❝ Something they said</button>
+        <button type="button" class="chip-toggle" data-kind="quote" aria-pressed="true">“” Something they said</button>
         <button type="button" class="chip-toggle" data-kind="story" aria-pressed="false">📖 A story</button>
       </div>
     </div>
@@ -202,9 +202,9 @@ export async function openQuoteForm({ quote = null, photos = [], who = [], date 
   if (!quote) setTimeout(() => (form.who.size ? $('qf-body') : $('qf-people').querySelector('button'))?.focus(), 50);
 }
 
-/** The people offered: the kids (or everyone, when nobody's marked), plus anyone already picked. */
+/** The people offered: the kids (people with a birthday; everyone, when nobody has one), plus anyone already picked. */
 function offered() {
-  const kids = people.filter((p) => p.growing_up);
+  const kids = people.filter((p) => p.birthday);
   const base = showEveryone || !kids.length ? people : kids;
   return [...new Set([...base, ...people.filter((p) => form.who.has(p.id))])].sort(kidsFirst);
 }

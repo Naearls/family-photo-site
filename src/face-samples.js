@@ -8,6 +8,9 @@
 // family list is loaded (refreshStaleSamples). A face moved or unmarked stops counting, since it's no longer theirs.
 import { NEEDS_DATE_SOURCES } from '../public/date-input.js';
 
+/** How dogs and cats are cropped for matching now (public/pets.js PET_CROP); see migration 0055. */
+export const PET_CROP = 2;
+
 export const SAMPLE_LIMITS = {
   face: { items: 'photo_faces', dims: 128, perYear: 8, max: 120, extras: 40, pet: 0, minSize: 80 },
   pet: { items: 'photo_pets', dims: 1280, perYear: 4, max: 20, extras: 20, pet: 1, minSize: 0 },
@@ -15,8 +18,9 @@ export const SAMPLE_LIMITS = {
 // A face narrower than minSize pixels in the photo is too blurry to compare well once it's scaled up, and
 // such faces end up looking "close enough" to any child. They stay marked but aren't used as samples.
 // Faces an admin set aside on the People page (no_sample) aren't used either.
+// Pet data from before dogs were cropped to their own box (crop 1, migration 0055) isn't used until it's redone.
 export const usableSample = (L, alias = 'f') => `${alias}.no_sample = 0 AND ${alias}.descriptor <> '[]'${L.minSize
-  ? ` AND COALESCE(json_extract(${alias}.box, '$.width'), 0) >= ${L.minSize}` : ''}`;
+  ? ` AND COALESCE(json_extract(${alias}.box, '$.width'), 0) >= ${L.minSize}` : ''}${L.pet ? ` AND ${alias}.crop = ${PET_CROP}` : ''}`;
 const DATED = `p.taken_at_source NOT IN (${NEEDS_DATE_SOURCES.map((s) => `'${s}'`).join(', ')})`;
 const same = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
 
@@ -63,7 +67,7 @@ export async function refreshSamples(db, person) {
   const { results: extras } = await db.prepare(`SELECT e.descriptor, CASE WHEN p.id IS NOT NULL AND ${DATED}
       THEN CAST(substr(p.taken_at, 1, 4) AS INTEGER) END AS yr
     FROM face_extra_samples e LEFT JOIN photos p ON p.id = e.photo_id
-    WHERE e.person_id = ? AND e.kind = ? ORDER BY e.id DESC LIMIT ?`).bind(person.id, person.pet ? 'pet' : 'face', L.extras).all();
+    WHERE e.person_id = ? AND e.kind = ?${person.pet ? ` AND e.crop = ${PET_CROP}` : ''} ORDER BY e.id DESC LIMIT ?`).bind(person.id, person.pet ? 'pet' : 'face', L.extras).all();
   const list = [], years = [];
   for (const r of [...marks, ...extras]) {
     let d;

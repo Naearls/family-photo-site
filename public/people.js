@@ -25,7 +25,7 @@ const KIND = {
   },
   pet: {
     api: 'pets', candidates: 'pet-candidates', unscanned: '&for=pets', ready: () => loadPetModels(),
-    detect: (img, loose) => detectPets(img, loose ? { minScore: 0.2 } : {}),
+    detect: (img, loose) => detectPets(img, { ...(loose ? { minScore: 0.2 } : {}), family: pets() }),
     match: (ds) => matchPets(pets(), ds), thing: 'dog or cat', things: 'dogs or cats', sample: 'pet sample',
     describeBox: async (img, box) => ({ box, descriptor: await describe(img, box), found: true }),
     noLoad: 'Pet recognition did not load in this browser. Try Chrome or Safari on a computer.',
@@ -94,7 +94,6 @@ function personRow(p) {
   // Facts worth seeing at a glance.
   const facts = el('div', { className: 'pc-facts' });
   if (p.birthday) facts.append(el('span', { textContent: `🎂 ${birthdayText(p)}` }));
-  if (p.growing_up) facts.append(el('span', { textContent: '🌱 In Growing up' }));
   if (p.deceased) facts.append(el('span', { textContent: `🕊 In loving memory${p.passed_on ? ` · ${p.passed_on.slice(0, 4)}` : ''}` }));
 
   // Recognition: how many samples, and how to add more.
@@ -152,13 +151,6 @@ function personRow(p) {
     try { await post(`/api/admin/people/${p.id}`, { birthday: bd.value }, 'PATCH'); p.birthday = bd.value || null; changed(); } catch (err) { alert(err.message); }
   });
 
-  // Growing up on the timeline shows only the people ticked here (everyone with photos while nobody is).
-  const grow = el('input', { type: 'checkbox', checked: !!p.growing_up });
-  grow.addEventListener('change', async () => {
-    try { await post(`/api/admin/people/${p.id}`, { growingUp: grow.checked }, 'PATCH'); p.growing_up = grow.checked; changed(); } catch (err) { alert(err.message); grow.checked = !grow.checked; }
-    drawGrowSummary();
-  });
-
   // Passed away: their photos make up the "In loving memory" albums. The date is optional.
   const gone = el('input', { type: 'checkbox', checked: !!p.deceased });
   const goneOn = el('input', { type: 'date', value: p.passed_on || '', title: 'Date they passed away (optional)', hidden: !p.deceased });
@@ -185,7 +177,6 @@ function personRow(p) {
   panel.append(
     field('Recognized as', how),
     field('Birthday', bd),
-    check(grow, 'Show in Growing up'),
     check(gone, 'Passed away', goneOn),
     el('div', { className: 'pc-edit-actions' }, rename, del),
   );
@@ -224,7 +215,6 @@ function drawPeople() {
   drawChips();
   $('people-none').hidden = list.length > 0;
   drawAddOffer();
-  drawGrowSummary();
   showFaceCheck();
 }
 
@@ -235,14 +225,6 @@ function drawAddOffer() {
   $('add-name').textContent = `“${name}”`;
   $('add-person').hidden = !name || taken;
   $('people-none').textContent = name && !taken ? `Nobody called “${name}” yet.` : 'Nobody here yet.';
-}
-
-/** Who Growing up shows, under the people summary. */
-function drawGrowSummary() {
-  const ticked = people.filter((p) => p.growing_up).map((p) => p.name.split(' ')[0]);
-  $('grow-summary').textContent = ticked.length
-    ? `Growing up shows: ${ticked.join(', ')}.`
-    : 'Growing up shows everyone with photos. Tick “In Growing up” to show only certain people.';
 }
 
 // How sure face guesses are, worked out on the family's own saved faces (each one matched as if it were new).
@@ -303,14 +285,15 @@ async function addSamples(person, files, countEl) {
 //   1. photos tagged with the person that haven't given them a face sample yet, then
 //   2. other photos with at least one face nobody has marked.
 // Photos nobody has checked for faces yet are checked here in the background and added as they're found.
-const picker = { person: null, gen: 0, tiles: new Map(), seen: new Set(), next: {}, current: null, added: 0 };
+const picker = { person: null, gen: 0, tiles: new Map(), seen: new Set(), next: {}, current: null, added: 0, taught: 0 };
+const MIN_FACE = 80; // narrower faces are marked but not learned from (SAMPLE_LIMITS in src/face-samples.js)
 const media = (key) => `/media/${encodeURI(key)}`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 async function openPicker(person) {
   const g = ++picker.gen;
   const K = kindOf(person);
-  Object.assign(picker, { person, K, added: 0, tiles: new Map(), seen: new Set(), next: { tagged: 0, others: 0 } });
+  Object.assign(picker, { person, K, added: 0, taught: 0, tiles: new Map(), seen: new Set(), next: { tagged: 0, others: 0 } });
   $('pk-back').hidden = false;
   $('pk-skip').hidden = true;
   if (person.pet) {
@@ -469,6 +452,29 @@ function viewMessage(count, open) {
 
 clickableFaces($('pk-boxes'), () => picker.current, (i) => markFace(i));
 
+// A face can be stored without its face data (wiped while face recognition was off for whoever was marked on it).
+// Marking such a face teaches nothing until it's looked at again. `f` is { id, r2_key, content_type, idx, box, width }.
+async function readFaceAgain(f) {
+  if (!(await modelsReady)) return false;
+  if (isHeic(f)) await convertPhoto(f).catch(() => {});
+  const img = await loadImage(media(f.r2_key));
+  const k = img.naturalWidth / f.width; // the box is in the scan's size
+  const got = await describeBox(img, { x: f.box.x * k, y: f.box.y * k, width: f.box.width * k, height: f.box.height * k });
+  img.src = '';
+  if (!got?.descriptor?.length) return false;
+  return (await post(`/api/admin/photos/${f.id}/faces/${f.idx}/data`, { descriptor: got.descriptor }, 'PUT')).filled;
+}
+
+/** Faces already marked that never got their face data back: read them now, so they count. */
+async function readBlankFaces() {
+  const { faces } = await api('/api/admin/blank-faces');
+  let filled = 0;
+  for (const f of faces) {
+    try { if (await readFaceAgain(f)) filled++; } catch { /* a photo this browser can't open: tried again next visit */ }
+  }
+  if (filled) await refresh();
+}
+
 async function markFace(i) {
   const cur = picker.current;
   if (cur.file) { cur.done(cur.faces[i]); return; }
@@ -488,10 +494,21 @@ async function markFace(i) {
     cur.labels = cur.labels.map((l, j) => (j !== i && l === person.name ? null : l));
     cur.labels[i] = person.name;
     if (was) cur.faces[i].person_id = person.id;
+    const face = cur.faces[i];
+    let why = '';
+    if (!person.pet && face.box.width < MIN_FACE) why = `it’s too small in this photo to learn ${person.name}’s face from`;
+    else if (!person.pet && face.no_data) {
+      $('pk-status').textContent = 'Reading the face…';
+      const ok = await readFaceAgain({ ...cur.photo, idx: face.idx, box: face.box, width: cur.width }).catch(() => false);
+      if (ok) face.no_data = false; else why = 'the site couldn’t read it. It will try again next time this page is opened';
+    }
     drawBoxes($('pk-boxes'), cur.width, cur.height, cur.faces, cur.labels, cur.labels.map(Boolean));
     removePickerTile(cur.photo.id); // gone from the list when you go back
     picker.added++;
-    $('pk-status').textContent = `Added. That’s ${plural(picker.added, `new ${K.sample}`)} for ${person.name}. This photo is now off the list. Go back to pick another, or close when done.`;
+    if (picker.current !== cur) return;
+    if (why) { $('pk-status').textContent = `Marked as ${person.name}, but this face isn’t used for recognizing them: ${why}. Go back to pick another.`; return; }
+    picker.taught++;
+    $('pk-status').textContent = `Added. That’s ${plural(picker.taught, `new ${K.sample}`)} for ${person.name}. This photo is now off the list. Go back to pick another, or close when done.`;
   } catch (err) { $('pk-status').textContent = err.message; }
 }
 
@@ -655,7 +672,7 @@ function savedTile(f, person, K, g) {
   const not = Object.assign(document.createElement('button'), { type: 'button', className: 'link danger', textContent: `Not ${person.name}` });
   const show = () => {
     tile.classList.toggle('off', !f.used);
-    why.textContent = f.no_sample ? 'Not used (set aside)' : f.used ? '' : f.box.width < 80 && !person.pet ? 'Not used (too small)' : 'Not used';
+    why.textContent = f.no_sample ? 'Not used (set aside)' : f.used ? '' : f.box.width < MIN_FACE && !person.pet ? 'Not used (too small)' : 'Not used (not read yet)';
     aside.textContent = f.no_sample ? 'Use again' : 'Don’t use';
     aside.hidden = !f.used && !f.no_sample; // too small: nothing to switch
   };
@@ -665,7 +682,7 @@ function savedTile(f, person, K, g) {
     try {
       await post(`/api/admin/photos/${f.photo_id}/${K.api}/${f.idx}/aside`, { aside: !f.no_sample }, 'PUT');
       f.no_sample = !f.no_sample;
-      f.used = !f.no_sample && (person.pet || f.box.width >= 80);
+      f.used = !f.no_sample && (person.pet || f.box.width >= MIN_FACE);
       saved.changed = true;
       show();
     } catch (err) { alert(err.message); }
@@ -719,3 +736,4 @@ async function refresh() {
 }
 
 await loadPeople();
+readBlankFaces().catch(() => {});

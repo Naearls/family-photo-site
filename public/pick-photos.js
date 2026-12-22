@@ -11,7 +11,7 @@ import { addToList, openList } from './share-list.js';
 import { EXPIRY_CHOICES, linkRow } from './share.js';
 import { closeOnBackdrop } from './dialog-close.js';
 import { setFavorite } from './favorite.js';
-import { whoPicker, rememberAdded, rememberRecent } from './who-picker.js';
+import { whoPicker, rememberAdded, rememberRecent, samePlace } from './who-picker.js';
 import { attachTagComplete, addKnownTags } from './tag-complete.js';
 import { rememberTags } from './recent-tags.js';
 
@@ -85,6 +85,7 @@ function paintTile(btn) {
 function changed() {
   document.querySelectorAll('.pickable').forEach(paintTile);
   drawBar();
+  if (picked.size && who && !$('pick-extra')?.hidden) who.render(); // the order depends on who is on the picked photos
 }
 
 /** Turns picking on or off. Off forgets what was picked. */
@@ -216,15 +217,22 @@ function favorite() {
 // ---- ⬇ Download: on a phone the share menu has "Save images"; on a computer each file downloads ----
 const DOWNLOAD_MAX = 50;
 const isPhone = () => window.matchMedia?.('(pointer: coarse)').matches && canSendFiles();
-function download() {
-  const list = pickedPhotos();
+function download() { downloadPhotos(pickedPhotos(), say); }
+
+/**
+ * Downloads photos (Review uses this too). Phones get the share menu's "Save images"; computers download
+ * each original, a little apart since browsers drop downloads started all at once. `tell` gets a message.
+ */
+export function downloadPhotos(list, tell = () => {}) {
+  if (!list.length) return;
   if (isPhone()) { openPickShare(list, { save: true }); return; }
-  const some = list.slice(0, DOWNLOAD_MAX);
+  const some = list.slice(0, DOWNLOAD_MAX), used = new Set();
   some.forEach((p, i) => setTimeout(() => {
-    const a = Object.assign(document.createElement('a'), { href: full(p), download: fileName(p, p.content_type, new Set()) });
+    const a = Object.assign(document.createElement('a'), { href: full(p), download: fileName(p, p.content_type, used) });
     document.body.append(a); a.click(); a.remove();
   }, i * 400));
-  say(`Downloading ${plural(some.length)}${list.length > some.length ? ` (the first ${DOWNLOAD_MAX}; download the rest after)` : ''}. If the browser asks, allow it to download several files.`);
+  if (some.length === 1) tell('Downloading. Look in your Downloads.');
+  else tell(`Downloading ${plural(some.length)}${list.length > some.length ? ` (the first ${DOWNLOAD_MAX}; download the rest after)` : ''}. If the browser asks, allow it to download several files.`);
 }
 
 // ---- 🗑 Trash, with Undo (family can undo for a while; src/family-access.js) ----
@@ -274,6 +282,8 @@ async function drawWho() {
     people: () => everyone,
     isOn: (id) => chosenPeople.has(id),
     toggle: (person, on) => { on ? chosenPeople.set(person.id, person.name) : chosenPeople.delete(person.id); },
+    photo: () => samePlace(pickedPhotos()),
+    tagged: () => pickedPhotos().map((p) => (p.people || []).map((x) => x.id)),
     onAdd: async (name) => {
       const { person } = await api('/api/admin/people', { method: 'POST', body: JSON.stringify({ name, noFaces: true }) });
       if (!person) throw new Error('Couldn’t add them. Try again.');
