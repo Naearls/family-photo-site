@@ -2,6 +2,13 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.23.4",
+      "notes": [
+        "Add from a link: type a note (like Lake trip) next to the link or in the list below, and paste the next link right away.",
+        "Album and folder links (iCloud, Google Photos, Google Drive, Dropbox, OneDrive) are checked again 5 minutes after you paste the link, then every 10 minutes until no more photos turn up. Late photos join the same group."
+      ]
+    },
+    {
       "version": "2026.12.23.3",
       "notes": [
         "Photos can be shared straight from Review: 🔗 Share link on an open photo, or 🔗 Share for picked photos. The link keeps working after the photo is approved. Links also keep working when a shared photo turns out to be a copy of one already on the site and the two become one."

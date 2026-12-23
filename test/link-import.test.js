@@ -6,7 +6,7 @@ import { memoryD1 } from './d1.js';
 import { parseAlbumLink, streamHost, readBplist, ckDate, ckPlace, ckResource } from '../src/icloud.js';
 import { lookLink, fetchLinkItem } from '../src/link-import.js';
 import { findLinks, fetchLink } from '../src/links.js';
-import { queueLink, runLinkQueue, listJobs, setNote, stopJob, pauseJob, resumeJob, retryJob, cancelJob, anyQueued, localIn } from '../src/link-queue.js';
+import { queueLink, runLinkQueue, listJobs, setNote, recheckDue, checkNow, stopChecking, stopJob, pauseJob, resumeJob, retryJob, cancelJob, anyQueued, localIn } from '../src/link-queue.js';
 
 const withExif = new Uint8Array(readFileSync(new URL('./fixtures/with-exif.jpg', import.meta.url)));
 const noExif = new Uint8Array(readFileSync(new URL('./fixtures/no-exif.jpg', import.meta.url)));
@@ -424,6 +424,103 @@ describe('links come in one at a time, and can be paused, resumed or cancelled',
     env.DB.raw.prepare(`UPDATE link_job_items SET status = 'working', tries = 1, claimed_at = ? WHERE job_id = ?`)
       .run(new Date().toISOString().replace(/\.\d+Z$/, 'Z'), first.id);
     expect((await listJobs(env.DB))[0].held).toBeUndefined();
+  });
+
+  describe('late photos on an iCloud link', () => {
+    const start = Date.now();
+    const at = (min) => new Date(start + min * 60000);
+    const part = (set, n) => fakeICloud(set.records[0].slice(0, n * 2), set.files); // the album as it lists its first n photos
+    const watchedJob = async (env, id) => (await listJobs(env.DB)).find((j) => j.id === id);
+
+    it('looks again by itself, and adds what turned up to the same group', async () => {
+      const { env, store } = siteEnv();
+      const set = albums(5);
+      const { job } = await queueLink(env, set.urls[0], meta, { note: 'Lake', fetchImpl: part(set, 2), now: at(0) });
+      expect(job).toMatchObject({ total: 2, recheckAt: at(5).toISOString().replace(/\.\d+Z$/, 'Z') });
+      await runLinkQueue(env, store, { fetchImpl: part(set, 2), pause: noPause });
+      expect(await recheckDue(env, { fetchImpl: part(set, 5), now: at(4) })).toBe(false);
+      expect(await recheckDue(env, { fetchImpl: part(set, 5), now: at(5) })).toBe(true);
+      expect(await watchedJob(env, job.id)).toMatchObject({ status: 'waiting', total: 5, added: 2, left: 3, late: 3, note: 'Lake' });
+      await runLinkQueue(env, store, { fetchImpl: part(set, 5), pause: noPause });
+      expect(await watchedJob(env, job.id)).toMatchObject({ status: 'done', added: 5, toReview: 5 });
+    });
+
+    it('looks every 10 minutes while more turn up, and stops when nothing did', async () => {
+      const { env } = siteEnv();
+      const set = albums(4);
+      const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 1), now: at(0) });
+      const look = (n, min) => recheckDue(env, { fetchImpl: part(set, n), now: at(min) });
+      expect(await look(2, 5)).toBe(true);
+      expect(await look(3, 14)).toBe(false);
+      expect(await look(3, 15)).toBe(true);
+      expect(await look(3, 25)).toBe(true);
+      expect(await watchedJob(env, job.id)).toMatchObject({ total: 3, late: 2, recheckAt: null });
+      expect(await look(4, 60)).toBe(false);
+    });
+
+    it('stops after one look when nothing turned up, but gives a look that failed one more try', async () => {
+      const { env } = siteEnv();
+      const set = albums(2, 2);
+      const down = async () => new Response('no', { status: 503 });
+      const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 2), now: at(0) });
+      await recheckDue(env, { fetchImpl: part(set, 2), now: at(5) });
+      expect((await watchedJob(env, job.id)).recheckAt).toBeNull();
+      const b = (await queueLink(env, set.urls[1], meta, { fetchImpl: fakeICloud(set.records[1], set.files), now: at(6) })).job;
+      await recheckDue(env, { fetchImpl: down, now: at(11) });
+      expect((await watchedJob(env, b.id)).recheckAt).toBeTruthy();
+      await recheckDue(env, { fetchImpl: async () => { throw new Error('offline'); }, now: at(21) });
+      expect((await watchedJob(env, b.id)).recheckAt).toBeNull();
+    });
+
+    it('does not add ones still coming in twice, and an early look keeps the planned one', async () => {
+      const { env, store } = siteEnv();
+      const set = albums(4);
+      const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 3), now: at(0) });
+      await runLinkQueue(env, store, { maxItems: 1, fetchImpl: part(set, 3), pause: noPause });
+      expect(await checkNow(env, job.id, { fetchImpl: part(set, 4), now: at(1) })).toMatchObject({ found: 1, job: { total: 4, left: 3 } });
+      const planned = (await watchedJob(env, job.id)).recheckAt;
+      expect(await checkNow(env, job.id, { fetchImpl: part(set, 4), now: at(2) })).toMatchObject({ found: 0, job: { recheckAt: planned } });
+      await runLinkQueue(env, store, { fetchImpl: part(set, 4), pause: noPause });
+      expect(await watchedJob(env, job.id)).toMatchObject({ status: 'done', added: 4, dup: 0 });
+    });
+
+    it('tries ones that failed again, counting them once', async () => {
+      const { env, store } = siteEnv();
+      const set = albums(2);
+      const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 2), now: at(0) });
+      const { [Object.keys(set.files)[1]]: _, ...some } = set.files;
+      await runLinkQueue(env, store, { fetchImpl: fakeICloud(set.records[0], some), pause: noPause });
+      expect(await watchedJob(env, job.id)).toMatchObject({ added: 1, failed: 1 });
+      await recheckDue(env, { fetchImpl: part(set, 2), now: at(6) });
+      await runLinkQueue(env, store, { fetchImpl: part(set, 2), pause: noPause });
+      expect(await watchedJob(env, job.id)).toMatchObject({ total: 2, added: 2, failed: 0, late: 0, recheckAt: null });
+    });
+
+    it('keeps checking an album with nothing new, joins a repeat paste to it, and can stop', async () => {
+      const { env } = siteEnv();
+      const set = albums(2);
+      const first = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 0), now: at(0) });
+      expect(first).toMatchObject({ nothing: true, job: { status: 'done', total: 0 } });
+      const again = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 2), now: at(1) });
+      expect(again).toMatchObject({ again: true, found: 2, job: { id: first.job.id, status: 'waiting', total: 2 } });
+      expect((await stopChecking(env.DB, first.job.id)).recheckAt).toBeNull();
+      expect((await queueLink(env, albums(1, 1).urls[1], meta, { fetchImpl: part(set, 1), now: at(2) })).job.recheckAt).toBeTruthy();
+    });
+
+    it('stops checking a cancelled link', async () => {
+      const { env } = siteEnv();
+      const set = albums(2);
+      const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 1), now: at(0) });
+      await cancelJob(env.DB, job.id);
+      expect(await recheckDue(env, { fetchImpl: part(set, 2), now: at(6) })).toBe(false);
+    });
+  });
+
+  it('takes a note given with the link', async () => {
+    const { env } = siteEnv();
+    const set = albums(1);
+    const { job } = await queueLink(env, set.urls[0], meta, { note: ' Beach  week ', fetchImpl: fetchAll(set) });
+    expect(job.note).toBe('Beach week');
   });
 
   it('keeps a note on a link, typed while it comes in or after, and clears it', async () => {

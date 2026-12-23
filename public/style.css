@@ -232,10 +232,10 @@ dialog .next { right: 10px; }
 .link-import p { margin: 0; }
 .link-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .link-row input { flex: 1 1 260px; min-width: 0; font-size: 1rem; }
+.link-row #link-note { flex: 1 1 200px; }
 .link-status { font-size: 0.95em; }
 .link-status.problem { color: var(--danger); }
 .link-import progress { width: 100%; }
-.link-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .link-jobs { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 .link-jobs-head { font-weight: 600; }
 .link-job { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; }
@@ -246,15 +246,19 @@ dialog .next { right: 10px; }
 .link-note input { width: 100%; min-width: 0; font-size: 1rem; padding: 6px 10px; }
 .link-note-said { font-size: 0.8em; color: var(--muted); }
 .link-note-said.problem { color: var(--danger); }
-.link-job button, .link-job a { grid-column: 3; grid-row: 1 / span 3; white-space: nowrap; font-size: 0.9em; }
+.link-job button, .link-job a { grid-column: 3; grid-row: 1 / span 2; white-space: nowrap; font-size: 0.9em; }
 .link-job .link-acts { grid-column: 3; grid-row: 1 / span 3; display: flex; gap: 2px; align-items: center; }
 .link-job .link-acts button { grid-column: auto; grid-row: auto; }
+.link-job .link-said { grid-column: 1 / 3; }
+.link-job .link-problem { color: var(--danger); }
 .link-job[data-status="paused"] strong { color: var(--muted); }
 .link-held { grid-column: 1 / -1; margin: 4px 0 2px !important; font-size: 0.88em; padding: 8px 10px; border-radius: 10px; background: var(--chip); }
-.link-held button.link { grid-column: auto; grid-row: auto; padding: 0; font-size: 1em; }
+.link-watch { grid-column: 1 / -1 !important; }
+.link-watch button.link, .link-held button.link { grid-column: auto; grid-row: auto; padding: 0; font-size: 1em; }
 @media (max-width: 700px) {
   .link-job { grid-template-columns: minmax(0, 1fr) auto; }
   .link-job progress { grid-column: 1 / -1; }
+  .link-job .link-said { grid-column: 1; }
   .link-job button, .link-job a, .link-job .link-acts { grid-column: 2; grid-row: 1 / span 2; }
   .link-job a { white-space: normal; max-width: 9.5rem; text-align: right; }
   .link-job .link-note { grid-column: 1 / -1; grid-row: 3; max-width: none; margin: 4px 0 6px; }

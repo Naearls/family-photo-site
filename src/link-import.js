@@ -20,7 +20,10 @@ const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
 const NOT_ALBUM = 'That’s an iCloud link to a few photos, not a shared album. Ask whoever sent it to put the photos in a Shared Album and send that link instead (in Photos: Albums, then Shared Albums, then the album, then Invite by link).';
 const UNKNOWN = 'That link isn’t one the site can read. It understands iCloud Shared Albums, Google Photos shared albums, Google Drive, Dropbox and OneDrive folders and files, WeTransfer, and iCloud Mail Drop.';
 
-/** What's behind a link: { kind, title, total, already, items } or { error }. */
+/**
+ * What's behind a link: { kind, title, total, already, items } or { error }. `grows` is true for an
+ * album or folder that may list more photos a little later (src/link-services/index.js).
+ */
 export async function lookLink(env, url, fetchImpl = fetch) {
   const found = findService(url);
   if (found) return lookService(env, found, fetchImpl);
@@ -30,7 +33,7 @@ export async function lookLink(env, url, fetchImpl = fetch) {
       const { title, items, utcDates } = await listAlbum(album, fetchImpl);
       const have = await imported(env.DB, items.map((i) => `icloud:${i.source}`));
       const fresh = items.filter((i) => !have.has(`icloud:${i.source}`));
-      return { kind: 'album', title, total: items.length, already: items.length - fresh.length, items: fresh, utcDates: !!utcDates };
+      return { kind: 'album', title, total: items.length, already: items.length - fresh.length, items: fresh, utcDates: !!utcDates, grows: true };
     } catch (err) {
       if (err instanceof AlbumError) return { error: err.message };
       throw err;
@@ -149,7 +152,7 @@ async function lookService(env, { service, link }, fetchImpl) {
   const fresh = items.filter((i) => !have.has(key(i)));
   const kind = items.length === 1 && !title ? 'file' : 'album';
   return { kind, title: kind === 'file' ? service.name : title || `${service.name} link`, total: items.length,
-    already: items.length - fresh.length, items: fresh, utcDates: !!utcDates };
+    already: items.length - fresh.length, items: fresh, utcDates: !!utcDates, grows: !!service.grows?.(link, kind) };
 }
 
 async function imported(db, keys) {

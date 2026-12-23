@@ -86,4 +86,4 @@ async function open(link, item, { fetchImpl = fetch } = {}) {
   }
 }
 
-export default { id: 'gdrive', name: NAME, match, list, open };
+export default { id: 'gdrive', name: NAME, match, list, open, grows: (link) => !!link.folder };

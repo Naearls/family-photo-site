@@ -6,6 +6,10 @@
 //   match(url)                        -> link details, or null if the link isn't this service's
 //   list(link, { fetchImpl, env })    -> { title, items: [{ source, name, video, size, date? }], utcDates? }
 //   open(link, item, { fetchImpl, env }) -> { res | bytes, contentType, filename, size, date?, lat?, lon? }
+//   grows(link, kind)                 -> true for an album or folder that can still be filling up: its link works
+//                                        while photos are still uploading, and lists only the ones that made it so far.
+//                                        The queue looks at those again (src/link-queue.js). Left out for WeTransfer,
+//                                        which gives out its link only once everything is uploaded.
 //
 // item.source must be the same every time the same photo is listed, so pasting a link again later
 // brings in only what's new. Anything to tell the person is thrown as a LinkError; its message is

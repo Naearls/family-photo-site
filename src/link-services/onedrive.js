@@ -120,4 +120,4 @@ async function open(link, item, { fetchImpl = fetch } = {}) {
   return download(fetchImpl, url, NAME, { filename: it.name || item.name, size: Number(it.size) || 0 });
 }
 
-export default { id: 'onedrive', name: NAME, match, list, open };
+export default { id: 'onedrive', name: NAME, match, list, open, grows: (link, kind) => kind === 'album' };

@@ -9,6 +9,12 @@
 // Cancel drops what's left, and can also delete the photos it already brought in, for good
 // (for a link pasted by mistake).
 //
+// Shared albums and folders can list only some of their photos while the rest are still uploading
+// (every service but WeTransfer; `grows` in src/link-services/index.js), so those links are looked at again
+// after 5 minutes, and then every 10 minutes for as long as more keep turning up (recheckDue, from the
+// every-minute timer). What turned up joins the same group. Pasting the link again in that time, or
+// "Check now", looks straight away (checkNow).
+//
 // Who does the work: whatever runs next of
 //   - the request that queued the link (it carries on for ~25 s after answering),
 //   - a site page that is open somewhere (public/link-queue.js asks /api/upload/link/work),
@@ -26,6 +32,8 @@ const ITEMS_PER_RUN = 12;     // ~3 outside fetches each: stays under the free p
 const TRIES = 3;
 const STUCK_MS = 10 * 60 * 1000; // a runner that stopped part way (closed, timed out) left this item; try it again
 const LIST_LIMIT = 20;
+const FIRST_CHECK_MS = 5 * 60 * 1000;  // an album or folder link is looked at again this long after it's pasted
+const NEXT_CHECK_MS = 10 * 60 * 1000; // and again this long after a look that found more
 const NOTE_MAX = 200;
 const HELD_MS = 90 * 1000;      // an item on its way longer than this is shown as held up
 
@@ -47,35 +55,120 @@ export function localIn(iso, timeZone) {
 }
 
 /**
- * Puts a link in the queue. meta is the usual upload details (from readUploadMeta).
+ * Puts a link in the queue. meta is the usual upload details (from readUploadMeta); note is its label, if any.
  * Answers { job } (the new job, or the one already queued for this link), { nothing, total, title }
- * when everything behind the link is already on the site, or { error }.
+ * when everything behind the link is already on the site, or { error }. An album or folder with nothing
+ * new also gets a job (next to `nothing`), so the site keeps checking it.
  */
-export async function queueLink(env, url, meta, { timeZone = 'UTC', fetchImpl = fetch, now = new Date() } = {}) {
+export async function queueLink(env, url, meta, { timeZone = 'UTC', note = '', fetchImpl = fetch, now = new Date() } = {}) {
   const open = await env.DB.prepare(`SELECT id FROM link_jobs INDEXED BY link_jobs_open
     WHERE status IN ('waiting', 'running') AND url = ? LIMIT 1`).bind(url).first()
     || await env.DB.prepare(`SELECT id FROM link_jobs INDEXED BY link_jobs_paused
       WHERE status = 'paused' AND url = ? LIMIT 1`).bind(url).first();
   if (open) return { job: await jobById(env.DB, open.id), already: true };
 
+  // Still being checked for late photos: this is one more check, and what's found joins that group.
+  const watched = await env.DB.prepare(`SELECT id FROM link_jobs INDEXED BY link_jobs_recheck
+    WHERE recheck_at IS NOT NULL AND url = ? AND status = 'done' LIMIT 1`).bind(url).first();
+  if (watched) {
+    const r = await checkNow(env, watched.id, { fetchImpl, now });
+    if (r.error) return { error: r.error };
+    return { job: r.job, again: true, found: r.found, ...(r.found ? {} : { nothing: true, total: r.total, title: r.job.title, kind: r.job.kind }) };
+  }
+
   const found = await lookLink(env, url, fetchImpl);
   if (found.error) return { error: found.error };
-  if (!found.items.length) return { nothing: true, total: found.total, title: found.title, kind: found.kind };
+  const watch = !!found.grows;
+  const empty = !found.items.length;
+  if (empty && !watch) return { nothing: true, total: found.total, title: found.title, kind: found.kind };
 
   const id = crypto.randomUUID();
   const at = nowIso(now);
-  const items = found.items.map((item) => (found.utcDates && item.date ? { ...item, localDate: localIn(item.date, timeZone) } : item));
-  const stmts = [env.DB.prepare(`INSERT INTO link_jobs (id, url, kind, title, total, meta, batch_id, created_by, created_at, updated_at, line)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, url, found.kind, found.title || null, items.length,
-    JSON.stringify({ ...meta, batchId: meta.batchId }), meta.batchId, meta.sender || null, at, at, now.getTime())];
-  // D1 takes at most 100 values a statement: 30 items (3 each) at a time.
+  const items = withLocalDates(found, timeZone);
+  const stmts = [env.DB.prepare(`INSERT INTO link_jobs (id, url, kind, title, status, finished_at, recheck_at, total, meta, batch_id, created_by, created_at, updated_at, line, note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, url, found.kind, found.title || null,
+    empty ? 'done' : 'waiting', empty ? at : null, watch ? nowIso(new Date(now.getTime() + FIRST_CHECK_MS)) : null, items.length,
+    JSON.stringify({ ...meta, batchId: meta.batchId, timeZone }), meta.batchId, meta.sender || null, at, at, now.getTime(), cleanNote(note))];
+  stmts.push(...addItems(env.DB, id, items, 0));
+  await env.DB.batch(stmts);
+  const job = await jobById(env.DB, id);
+  return empty ? { job, nothing: true, total: found.total, title: found.title, kind: found.kind } : { job };
+}
+
+/** Old-style iCloud albums (and some services) only know the moment in UTC: works out the local time. */
+const withLocalDates = (found, timeZone) => found.items.map((item) => (
+  found.utcDates && item.date ? { ...item, localDate: localIn(item.date, timeZone) } : item));
+
+/** Statements that put items in a link's list, numbered from `from`. D1 takes at most 100 values each: 30 items (3 each) at a time. */
+function addItems(db, id, items, from) {
+  const stmts = [];
   for (let i = 0; i < items.length; i += 30) {
     const part = items.slice(i, i + 30);
-    stmts.push(env.DB.prepare(`INSERT INTO link_job_items (job_id, n, item) VALUES ${part.map(() => '(?, ?, ?)').join(', ')}`)
-      .bind(...part.flatMap((it, k) => [id, i + k, JSON.stringify(it)])));
+    stmts.push(db.prepare(`INSERT INTO link_job_items (job_id, n, item) VALUES ${part.map(() => '(?, ?, ?)').join(', ')}`)
+      .bind(...part.flatMap((it, k) => [id, from + i + k, JSON.stringify(it)])));
   }
-  await env.DB.batch(stmts);
-  return { job: await jobById(env.DB, id) };
+  return stmts;
+}
+
+/** Looks again at one link whose time has come (one index row when there is none). Answers whether it did. */
+export async function recheckDue(env, { fetchImpl = fetch, now = new Date() } = {}) {
+  const due = await env.DB.prepare(`SELECT id FROM link_jobs INDEXED BY link_jobs_recheck
+    WHERE recheck_at IS NOT NULL AND recheck_at <= ? ORDER BY recheck_at LIMIT 1`).bind(nowIso(now)).first();
+  if (!due) return false;
+  const r = await checkNow(env, due.id, { fetchImpl, now });
+  console.log('Link checked again', JSON.stringify({ found: r?.found, error: r?.error }));
+  return true;
+}
+
+/**
+ * Looks at a link again now and queues what turned up since, in the same group. Ones that
+ * didn't come through before are tried again too. Answers { job, found, total } or { error }, or null if there's no such link.
+ */
+export async function checkNow(env, id, { fetchImpl = fetch, now = new Date() } = {}) {
+  const db = env.DB;
+  const row = await db.prepare('SELECT url, meta, failed, recheck_at, checked_at FROM link_jobs WHERE id = ?').bind(id).first();
+  if (!row) return null;
+  if (!row.recheck_at) return { job: await jobById(db, id), found: 0, total: 0 };
+  // The next time is set first, so two runners don't both do this one, and one that stops part way is tried again.
+  const next = nowIso(new Date(now.getTime() + NEXT_CHECK_MS));
+  const mine = await db.prepare('UPDATE link_jobs SET recheck_at = ?, checked_at = ? WHERE id = ? AND recheck_at = ? RETURNING id')
+    .bind(next, nowIso(now), id, row.recheck_at).first();
+  if (!mine) return { job: await jobById(db, id), found: 0, total: 0 };
+  // Nothing more: that was the last look, unless it was asked for ahead of the planned one, which still happens.
+  const settle = () => db.prepare('UPDATE link_jobs SET recheck_at = ? WHERE id = ? AND recheck_at = ?')
+    .bind(row.recheck_at > nowIso(now) ? row.recheck_at : null, id, next).run();
+  // Read before looking: an item that finishes meanwhile is then either in this list or known as brought in.
+  const { results: listed } = await db.prepare('SELECT item FROM link_job_items WHERE job_id = ?').bind(id).all();
+  const coming = new Set(listed.map((r) => JSON.parse(r.item).source));
+  const look = await lookLink(env, row.url, fetchImpl).catch((err) => {
+    console.error('Looking at a link again failed', err);
+    return { error: 'That link couldn’t be read just now. Please try again later.' };
+  });
+  if (look.error) {
+    if (row.checked_at) await settle(); // the first look gets one more try
+    return { error: look.error };
+  }
+  const items = withLocalDates(look, JSON.parse(row.meta).timeZone || 'UTC').filter((i) => !coming.has(i.source));
+  if (items.length) {
+    const { from } = await db.prepare(`SELECT MAX(total, COALESCE((SELECT MAX(n) + 1 FROM link_job_items WHERE job_id = ?), 0)) AS "from"
+      FROM link_jobs WHERE id = ?`).bind(id, id).first();
+    await db.batch([
+      ...addItems(db, id, items, from),
+      db.prepare(`UPDATE link_jobs SET total = total - failed + ?, late = late + MAX(0, ? - failed), failed = 0, title = COALESCE(?, title),
+        line = CASE WHEN status = 'done' THEN ? ELSE line END, finished_at = NULL, updated_at = ?,
+        status = CASE WHEN status = 'done' THEN 'waiting' ELSE status END WHERE id = ? AND status != 'stopped'`)
+        .bind(items.length, items.length, look.title || null, now.getTime(), nowIso(now), id),
+    ]);
+  }
+  // Ones that failed before and are tried again don't count as more turning up.
+  if (items.length <= row.failed) await settle();
+  return { job: await jobById(db, id), found: items.length, total: look.total };
+}
+
+/** Stops checking a link for late photos. */
+export async function stopChecking(db, id) {
+  await db.prepare('UPDATE link_jobs SET recheck_at = NULL WHERE id = ?').bind(id).run();
+  return jobById(db, id);
 }
 
 /**
@@ -123,10 +216,11 @@ export async function listJobs(db, { now = new Date() } = {}) {
   return out;
 }
 
+const cleanNote = (note) => String(note ?? '').replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX) || null;
+
 /** Sets a link's note (empty clears it), whatever the link is doing. Shown on the Upload page and in Review. */
 export async function setNote(db, id, note) {
-  const text = String(note ?? '').replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX);
-  await db.prepare('UPDATE link_jobs SET note = ? WHERE id = ?').bind(text || null, id).run();
+  await db.prepare('UPDATE link_jobs SET note = ? WHERE id = ?').bind(cleanNote(note), id).run();
   return jobById(db, id);
 }
 
@@ -166,7 +260,7 @@ export async function resumeJob(db, id, { now = new Date() } = {}) {
 export async function cancelJob(db, id, { remove = false, bucket = null, now = new Date() } = {}) {
   const at = nowIso(now);
   await db.batch([
-    db.prepare(`UPDATE link_jobs SET status = 'stopped', removed = ?, updated_at = ?, finished_at = ?
+    db.prepare(`UPDATE link_jobs SET status = 'stopped', recheck_at = NULL, removed = ?, updated_at = ?, finished_at = ?
       WHERE id = ? AND status IN ('waiting', 'running', 'paused')`).bind(remove ? 1 : 0, at, at, id),
     db.prepare(`DELETE FROM link_job_items WHERE job_id = ? AND (status = 'waiting' OR claimed_at < ?)`)
       .bind(id, nowIso(new Date(now.getTime() - STUCK_MS))),
@@ -210,12 +304,13 @@ export async function anyQueued(db) {
 
 // ---- Inside ---------------------------------------------------------------------------
 
-const JOB_COLS = 'id, url, kind, title, status, total, added, dup, failed, last_error, batch_id, created_by, created_at, finished_at, removed, note';
+const JOB_COLS = 'id, url, kind, title, status, total, added, dup, failed, last_error, batch_id, created_by, created_at, finished_at, removed, note, recheck_at, checked_at, late';
 
 function shape(r) {
   return { id: r.id, url: r.url, kind: r.kind, title: r.title, status: r.status, total: r.total, added: r.added,
     dup: r.dup, failed: r.failed, left: Math.max(0, r.total - r.added - r.dup - r.failed), error: r.last_error,
-    batchId: r.batch_id, by: r.created_by, createdAt: r.created_at, finishedAt: r.finished_at, removed: !!r.removed, note: r.note || '' };
+    batchId: r.batch_id, by: r.created_by, createdAt: r.created_at, finishedAt: r.finished_at, removed: !!r.removed, note: r.note || '',
+    recheckAt: r.recheck_at, checkedAt: r.checked_at, late: r.late };
 }
 
 async function jobById(db, id) {
@@ -288,8 +383,9 @@ async function claimNext(db, now) {
       onTheirWay++; // another runner took it first
     }
     if (onTheirWay || working.length === 10) continue;
-    await db.prepare(`UPDATE link_jobs SET status = 'done', updated_at = ?, finished_at = ? WHERE id = ? AND status IN ('waiting', 'running')`)
-      .bind(at, at, job.id).run();
+    await db.prepare(`UPDATE link_jobs SET status = 'done', updated_at = ?, finished_at = ? WHERE id = ? AND status IN ('waiting', 'running')
+      AND NOT EXISTS (SELECT 1 FROM link_job_items WHERE job_id = ?)`) // a check for late photos may have just added some
+      .bind(at, at, job.id, job.id).run();
   }
   return null;
 }

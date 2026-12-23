@@ -7,7 +7,7 @@ import { match, problemFrom, SETUP } from '../src/link-services/dropbox.js';
 import { findService } from '../src/link-services/index.js';
 import { lookLink, fetchLinkItem } from '../src/link-import.js';
 import { classify, findLinks } from '../src/links.js';
-import { queueLink, runLinkQueue } from '../src/link-queue.js';
+import { queueLink, runLinkQueue, recheckDue, listJobs } from '../src/link-queue.js';
 import { ingestEmail } from '../src/ingest.js';
 import { confirmationText } from '../src/reply.js';
 import { dropboxLinksAdmin } from '../src/link-services/dropbox-admin.js';
@@ -136,6 +136,7 @@ describe('Dropbox folder links', () => {
     const fake = fakeDropbox({ tree: TREE, files: FILES });
     const q = await queueLink(env, FOLDER, meta, { fetchImpl: fake });
     expect(q.job).toMatchObject({ kind: 'album', total: 3 });
+    expect(q.job.recheckAt).toBeTruthy(); // looked at again, in case more were still uploading
     const run = await runLinkQueue(env, store, { fetchImpl: fake, pause: async () => {} });
     expect(run.done).toBe(3);
     const { results } = await env.DB.prepare('SELECT content_type, taken_at_source FROM photos ORDER BY content_type').all();
@@ -143,6 +144,16 @@ describe('Dropbox folder links', () => {
     expect(results.some((p) => p.taken_at_source === 'exif')).toBe(true);
     expect(objects.size).toBeGreaterThanOrEqual(3);
     expect(await queueLink(env, FOLDER, meta, { fetchImpl: fake })).toMatchObject({ nothing: true, total: 3 });
+  });
+
+  it('adds photos that finish uploading to the folder later to the same group', async () => {
+    const { env, store } = siteEnv();
+    const some = { ...TREE, '': TREE[''].filter((e) => e.name !== 'SLD_5388.jpg') };
+    const { job } = await queueLink(env, FOLDER, meta, { fetchImpl: fakeDropbox({ tree: some, files: FILES }) });
+    await runLinkQueue(env, store, { fetchImpl: fakeDropbox({ tree: some, files: FILES }), pause: async () => {} });
+    const now = new Date(Date.now() + 6 * 60000);
+    expect(await recheckDue(env, { fetchImpl: fakeDropbox({ tree: TREE, files: FILES }), now })).toBe(true);
+    expect((await listJobs(env.DB)).find((j) => j.id === job.id)).toMatchObject({ status: 'waiting', total: 3, left: 1, late: 1 });
   });
 
   it('a link to a folder inside the shared folder falls back to the top link plus a path', async () => {

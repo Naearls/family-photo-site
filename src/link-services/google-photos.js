@@ -109,4 +109,4 @@ export function parseBatch(text, count) {
   return out;
 }
 
-export default { id: 'gphotos', name: NAME, match, list, open };
+export default { id: 'gphotos', name: NAME, match, list, open, grows: () => true };

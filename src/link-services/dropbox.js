@@ -128,7 +128,7 @@ export async function open(link, item, { fetchImpl = fetch, env } = {}) {
   return { res, contentType: mediaType(null, filename) || (res.headers.get('Content-Type') || '').split(';')[0], filename, size: Number(item.size) || 0 };
 }
 
-export default { id: 'dropbox', name: 'Dropbox', match, list, open };
+export default { id: 'dropbox', name: 'Dropbox', match, list, open, grows: (link) => !link.preview };
 
 // ---- Signing in as the site's Dropbox app ---------------------------------------------
 

@@ -43,7 +43,7 @@ import { checkRoutes, minutesAgo, HEIC_GRACE_MINUTES, PENDING_COLUMNS, pendingRo
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 import { lookLink, fetchLinkItem } from './link-import.js';
 import { dropboxLinksAdmin } from './link-services/dropbox-admin.js';
-import { queueLink, listJobs, setNote, stopJob, pauseJob, resumeJob, retryJob, cancelJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
+import { queueLink, listJobs, setNote, recheckDue, checkNow, stopChecking, stopJob, pauseJob, resumeJob, retryJob, cancelJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
 import { cachedRead, allTags, tagList, noteTags } from './read-cache.js';
 import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
 import { namedPlaceRoutes } from './named-places.js';
@@ -173,8 +173,10 @@ export default {
     const env = await withSettings(rawEnv);
     if (event.cron === LINK_CRON) {
       // Links queued on the Upload page carry on with no page open (src/link-queue.js). Most minutes: one index row.
+      // Album and folder links are looked at again for late photos first; that takes some of the run's outside fetches.
+      const checked = await recheckDue(env).catch((err) => { console.error('Link check failed', err); return true; });
       if (await anyQueued(env.DB)) {
-        const r = await runLinkQueue(env, d1Store(env), { budgetMs: 50000 }).catch((err) => ({ error: String(err) }));
+        const r = await runLinkQueue(env, d1Store(env), { budgetMs: 50000, ...(checked ? { maxItems: 6 } : {}) }).catch((err) => ({ error: String(err) }));
         console.log('Link imports', JSON.stringify(r));
         return;
       }
@@ -1204,16 +1206,19 @@ async function upload(request, url, env, role = 'family', ctx = null) {
   if (path === '/date' && request.method === 'POST') return uploadDates(request, env);
 
   // "Add from a link": an iCloud shared album, or a Drive, Dropbox or Mail Drop file (src/link-import.js).
+  // Only pages opened before links were queued in one step still ask this first.
   if (path === '/link/look' && request.method === 'POST') {
     const { url: link } = await request.json();
     const r = await lookLink(env, String(link || '').slice(0, 2000));
     return json(r, r.error ? 400 : 200);
   }
-  // Pressing Add puts the link in a queue the server works through (src/link-queue.js), so the page can be left.
+  // Pressing Get photos puts the link in a queue the server works through (src/link-queue.js), so the page can be left.
   if (path === '/link/queue' && request.method === 'POST') {
     const body = await request.json();
     const tz = typeof body.timeZone === 'string' && /^[\w/+-]{1,60}$/.test(body.timeZone) ? body.timeZone : 'UTC';
-    const r = await queueLink(env, String(body.url || '').trim().slice(0, 2000), uploadMeta(body.meta), { timeZone: tz });
+    const queued = queueLink(env, String(body.url || '').trim().slice(0, 2000), uploadMeta(body.meta), { timeZone: tz, note: body.note });
+    ctx?.waitUntil?.(queued.catch(() => {})); // reading a big album takes a few seconds: carry on if the page is closed meanwhile
+    const r = await queued;
     if (r.error) return json(r, 400);
     if (r.job) keepLinksGoing(env, ctx, 25000);
     return json(r);
@@ -1241,6 +1246,18 @@ async function upload(request, url, env, role = 'family', ctx = null) {
     const { id } = await request.json();
     const job = await resumeJob(env.DB, String(id || ''));
     if (job) keepLinksGoing(env, ctx, 25000);
+    return job ? json({ job }) : json({ error: 'Not found' }, 404);
+  }
+  // Look at a link again for late photos now, or stop looking (src/link-queue.js).
+  if (path === '/link/check' && request.method === 'POST') {
+    const { id } = await request.json();
+    const r = await checkNow(env, String(id || ''));
+    if (r?.found) keepLinksGoing(env, ctx, 25000);
+    return r ? json(r, r.error ? 400 : 200) : json({ error: 'Not found' }, 404);
+  }
+  if (path === '/link/uncheck' && request.method === 'POST') {
+    const { id } = await request.json();
+    const job = await stopChecking(env.DB, String(id || ''));
     return job ? json({ job }) : json({ error: 'Not found' }, 404);
   }
   if (path === '/link/note' && request.method === 'POST') {

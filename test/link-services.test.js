@@ -59,6 +59,17 @@ describe('which service a link belongs to', () => {
     expect(id('https://example.com/x.jpg')).toBe(null);
   });
 
+  it('looks again only at albums and folders that can still be filling up', () => {
+    const grows = (u, kind) => { const { service, link } = findService(u); return !!service.grows?.(link, kind); };
+    expect(grows('https://drive.google.com/drive/folders/1AbCdEfGhIjK', 'album')).toBe(true);
+    expect(grows('https://drive.google.com/file/d/1AbCdEfGhIjK/view', 'file')).toBe(false);
+    expect(grows('https://photos.app.goo.gl/AbCd1234', 'file')).toBe(true); // an album with one photo so far
+    expect(grows('https://1drv.ms/i/c/918879c9b833df87/IQDLN?e=x', 'file')).toBe(false);
+    expect(grows('https://www.dropbox.com/scl/fo/abc/HASH?rlkey=k&dl=0', 'album')).toBe(true);
+    expect(grows('https://www.dropbox.com/scl/fo/abc/HASH?rlkey=k&dl=0&preview=a.jpg', 'file')).toBe(false);
+    expect(grows('https://we.tl/t-AbCdEf123', 'album')).toBe(false);
+  });
+
   it('puts emailed albums and folders in the link queue', () => {
     const links = findLinks('https://photos.app.goo.gl/AbCd1234 https://we.tl/t-AbCdEf123 https://drive.google.com/drive/folders/1AbCdEfGhIjK', '');
     expect(links.map((l) => [l.provider, !!l.album])).toEqual([['Google Photos', true], ['WeTransfer', true], ['Google Drive folder', true]]);
@@ -144,6 +155,7 @@ describe('Google Photos shared albums', () => {
     };
     const url = 'https://photos.app.goo.gl/AbCd1234';
     const found = await lookLink(env, url, fake);
+    expect(found.grows).toBe(true);
     expect(found).toMatchObject({ kind: 'album', title: 'Fall hike', total: 2, utcDates: true });
     expect(found.items.map((i) => [i.name, i.video, i.caption, i.date])).toEqual([
       ['IMG_100.JPG', false, 'At the top!', '2025-12-06T05:46:40.000Z'], ['MOV_7.MOV', true, '', '2025-12-07T09:33:20.000Z']]);
@@ -190,6 +202,7 @@ describe('OneDrive', () => {
       return new Response('nope', { status: 401 });
     };
     const found = await lookLink(env, url, fake);
+    expect(found.grows).toBe(true);
     expect(found).toMatchObject({ kind: 'album', title: 'Christmas', total: 2 });
     expect(found.items.map((i) => [i.source, i.video])).toEqual([['A', false], ['B', true]]);
     expect(found.items[0].download).toBeUndefined(); // short-lived: asked for again when fetching
@@ -229,6 +242,7 @@ describe('WeTransfer', () => {
     };
     const url = 'https://we.tl/t-AbCdEf123';
     const found = await lookLink(env, url, fake);
+    expect(found.grows).toBe(false);
     expect(found).toMatchObject({ kind: 'album', title: 'Wedding', total: 2 });
     expect(found.items.map((i) => [i.name, i.video])).toEqual([['DSC_1.JPG', false], ['first dance.mp4', true]]);
     const r = await fetchLinkItem(env, store, { url, item: found.items[0] }, meta, { fetchImpl: fake });
