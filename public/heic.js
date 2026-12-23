@@ -24,6 +24,11 @@ async function decode(blob) {
   try {
     return await createImageBitmap(blob);
   } catch { /* fall through to the converter */ }
+  return heicBitmap(blob);
+}
+
+/** A HEIC Blob opened with the bundled converter (which works in a worker, so the page stays free). */
+export async function heicBitmap(blob) {
   lib ||= import(/* @vite-ignore */ CONVERTER);
   const { heicTo } = await lib;
   return heicTo({ blob, type: 'bitmap' });
@@ -59,18 +64,21 @@ const running = new Map();
 export function convertPhoto(p, source = null) {
   if (!isHeic(p)) return Promise.resolve(p);
   if (!running.has(p.id)) {
-    const job = chain.then(async () => {
+    // Opened one at a time, but the next one is opened while this one's copy is on its way to the site.
+    const copy = chain.then(async () => {
       const blob = source || await fetch(`/media/${encodeURI(p.r2_key)}`, { credentials: 'same-origin' }).then((r) => {
         if (!r.ok) throw new Error('Couldn’t download the photo');
         return r.blob();
       });
-      const jpeg = await heicToJpeg(blob);
+      return heicToJpeg(blob);
+    });
+    chain = copy.catch(() => {});
+    const job = copy.then(async (jpeg) => {
       const res = await fetch(`/api/photos/${encodeURIComponent(p.id)}/jpeg`, { method: 'PUT', body: jpeg, credentials: 'same-origin' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Saving failed (${res.status})`);
       return { r2_key: data.r2_key, content_type: 'image/jpeg' };
     });
-    chain = job.catch(() => {});
     running.set(p.id, job);
     job.catch(() => running.delete(p.id)); // let a later try start fresh
   }

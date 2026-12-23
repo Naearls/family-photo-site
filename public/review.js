@@ -13,9 +13,9 @@ import { closeOnBackdrop } from './dialog-close.js';
 import { isHeic } from './heic.js';
 import { loadPetModels, matchPets, describe as describePet } from './pets.js';
 import { loadImage } from './faces.js';
-import { checkPhoto, loadCheck } from './photo-check.js';
+import { checkPhoto, convertFirst, loadCheck } from './photo-check.js';
 import { HELPER_LOCK, helperChannel, becomeHelper } from './photo-helper.js';
-import { smallPreview, cancelPreview } from './small-preview.js';
+import { smallPreview, cancelPreview, previewsDone } from './small-preview.js';
 import { loadTags, addKnownTags } from './tag-complete.js';
 import { rememberTags, recentNotIn } from './recent-tags.js';
 import { isPdf } from './pdf.js';
@@ -112,8 +112,11 @@ const selected = new Set();
 let handled = [];
 let anchor = null;            // last tile picked, for shift-click
 const chosenPeople = new Set();
+let converting = null;         // { done, of } while iPhone photos are turned into JPEGs, before the face check
 let modelsOk = null;           // null while face recognition is still loading
 let modelsReady = null;
+let firstListShown = () => {};
+const firstList = new Promise((r) => { firstListShown = r; }); // the first list of photos is on the page
 let queueRun = Promise.resolve(); // the current background face-matching pass
 let petsReady = Promise.resolve(false); // picture models: find pets and suggest tags
 let peopleReady = Promise.resolve(); // the family list has arrived (start)
@@ -194,6 +197,7 @@ async function load({ append = false } = {}) {
   refreshSelection();
   updateStatus();
   if (reviewing()) queueRun = processQueue(g);
+  firstListShown();
 }
 
 function updateCount() {
@@ -225,6 +229,7 @@ function updateStatus() {
     return;
   }
   if (!items.length) { $('status').textContent = ''; return; }
+  if (converting?.of) { $('status').textContent = `Converting iPhone photos: ${converting.done} of ${converting.of} done. Face matching starts after that.`; return; }
   if (modelsOk === null) { $('status').textContent = 'Loading face recognition…'; return; }
   const done = items.filter((it) => it.state === 'done' || it.state === 'checked' || it.state === 'failed').length;
   const first = { added: 'oldest', 'added-new': 'newest', taken: 'oldest', 'taken-new': 'newest' }[sortBy];
@@ -349,10 +354,9 @@ function renderTile(it) {
   // No small copy yet (a new photo not checked so far): a small copy of the photo is made in this browser while
   // it waits its turn, rather than an empty square for minutes. Not the photo itself: dozens of full-size phone
   // photos in the grid made the page too slow to add tags (small-preview.js). Only tiles near the screen get one,
-  // and the face check reuses the same download (media is cached). iPhone photos most browsers can't show stay
-  // hidden until their copy is made.
-  else if (!isVideo(it.p) && !isPdf(it.p) && it.p.content_type.startsWith('image/') && !isHeic(it.p)) {
-    smallPreview(img, media(it.p.r2_key)); // the img stays empty (not hidden) until then, so it can be seen on screen
+  // and the face check reuses the same download (media is cached).
+  else if (isVideo(it.p) || (!isPdf(it.p) && it.p.content_type.startsWith('image/'))) {
+    smallPreview(img, it.p); // the img stays empty (not hidden) until then, so it can be seen on screen
   } else img.hidden = true;
   open.append(img);
   if (isVideo(it.p)) {
@@ -402,10 +406,12 @@ function setThumb(it, url) {
 // (photo-helper.js); the "photo-helper" lock keeps one tab of this browser doing it at a time, and
 // photos another tab or computer has already checked arrive ready (loaded from the site, not redone).
 async function processQueue(g) {
-  await modelsReady;
-  await peopleReady;
-  await tagsReady;
+  await previewsDone(); // the photos show first; the face check keeps the computer busy
   const work = async () => {
+    await convertAllFirst(g);
+    await modelsReady;
+    await peopleReady;
+    await tagsReady;
     for (let it; (it = nextToCheck());) {
       if (g !== gen) return;
       await ensureProcessed(it);
@@ -415,6 +421,33 @@ async function processQueue(g) {
   };
   if (navigator.locks) await navigator.locks.request(HELPER_LOCK, work);
   else await work();
+  updateStatus();
+}
+
+/**
+ * Turns every new iPhone (HEIC) photo in the list into a JPEG before the slower face check starts, those on
+ * screen first. Two at a time: the next one is opened while the last one's copy is sent.
+ */
+async function convertAllFirst(g) {
+  const tried = new Set();
+  const todo = () => items.filter((it) => isHeic(it.p) && it.state === 'waiting' && !it.promise && !tried.has(it));
+  converting = { done: 0, of: todo().length };
+  if (converting.of) updateStatus();
+  const lane = async () => {
+    for (let list; g === gen && (list = todo()).length;) {
+      const it = list.find((x) => onScreen.has(x.el)) || list[0];
+      tried.add(it);
+      // One that fails is tried again by its face check.
+      await convertFirst(it.p, (blob) => setThumb(it, URL.createObjectURL(blob)))
+        .catch((err) => console.warn('HEIC convert failed', err));
+      if (g !== gen) return;
+      converting.done++;
+      updateStatus();
+    }
+  };
+  await Promise.all([lane(), lane()]);
+  if (g !== gen) return;
+  converting = null;
   updateStatus();
 }
 
@@ -1674,8 +1707,10 @@ function init() {
 async function start() {
   init();
   becomeHelper(); // this browser keeps checking new photos in the background on the rest of the site
-  modelsReady = loadModels().then((ok) => { modelsOk = ok; updateStatus(); });
-  petsReady = loadPetModels();
+  // Starting the face and pet models holds the page up for a few seconds, so the photos on screen come first.
+  const photosFirst = Promise.race([firstList, new Promise((r) => setTimeout(r, 5000))]).then(() => previewsDone());
+  modelsReady = photosFirst.then(loadModels).then((ok) => { modelsOk = ok; updateStatus(); });
+  petsReady = photosFirst.then(loadPetModels);
   // The family list (with everyone's face samples, a few MB) and the tags load alongside the photos, not before
   // them: the photos show as soon as their list arrives, and names fill in on the tiles when the family list does.
   // Checking photos (processQueue) and the bigger view wait for both.

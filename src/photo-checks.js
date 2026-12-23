@@ -17,7 +17,7 @@ const MAX_TAGS = 30;
 const MAX_PEOPLE = 30;
 
 const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-const minutesAgo = (now, m) => iso(new Date(now.getTime() - m * 60_000));
+export const minutesAgo = (now, m) => iso(new Date(now.getTime() - m * 60_000));
 
 /** Who is marked or guessed on a photo (table `photos`): faces, pets, and people recognized in a video. */
 const MATCH_IDS = `(SELECT json_group_array(x) FROM (

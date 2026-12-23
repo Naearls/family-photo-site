@@ -2,6 +2,12 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.23",
+      "notes": [
+        "Review shows new iPhone photos and videos within a few seconds. Before, their squares could stay empty for minutes while faces were being matched. iPhone photos are all converted first, and face matching starts after that."
+      ]
+    },
+    {
       "version": "2026.12.22",
       "notes": [
         "The Albums page has a search box. Type a few words, like family photos, to see only the albums and tags with those words in their name."

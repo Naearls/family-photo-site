@@ -10,7 +10,7 @@
 //
 // The site hands each photo to one browser at a time (src/photo-checks.js), so computers don't repeat each
 // other. In one browser the "photo-helper" lock keeps a single tab working (the Review page takes it too).
-// When nothing is left, iPhone photos that never got their JPEG copy are converted the same way. After that,
+// iPhone photos without a JPEG copy are all converted first (quick), then new photos are checked. After that,
 // computers redo old dog and cat data (pet-recrop.js) and look at older photos not yet scanned for "what's
 // in it" (search), one at a time, handed out by the site like new photos (src/labels.js claimLabels).
 // Phones leave that catch-up to computers.
@@ -158,6 +158,11 @@ async function run(computer) {
   let left = 0, heicQueue = [], heicTotal = 0;
   // Exact number still to do when it's LEFT_CAP or more: fetched now and then, counted down in between.
   let total = 0, totalAt = 0;
+  const refreshHeic = async () => {
+    const heic = await getJson(`/api/admin/heic?limit=20&settled=1&skip=${encodeURIComponent([...skipHeic.keys()].slice(-50).join(','))}`);
+    heicQueue = heic.photos.filter((p) => !skipHeic.has(p.id));
+    heicTotal = heicQueue.length ? Math.max(heicQueue.length, heic.total - skipHeic.size) : 0;
+  };
   const refreshTotal = async () => {
     const r = await getJson('/api/admin/checks?exact=1');
     left = r.left; total = r.total || 0; totalAt = Date.now();
@@ -217,12 +222,9 @@ async function run(computer) {
     if (!left && !heicQueue.length && (!catchingUp || Date.now() - lookedAt > LOOK_EVERY_MS || woken)) {
       lookedAt = Date.now(); woken = false;
       await refreshTotal();
-      if (!left) {
-        const heic = await getJson(`/api/admin/heic?limit=20&skip=${encodeURIComponent([...skipHeic.keys()].slice(-50).join(','))}`);
-        heicQueue = heic.photos.filter((p) => !skipHeic.has(p.id));
-        heicTotal = Math.max(0, heic.total - skipHeic.size);
-      }
+      await refreshHeic();
     }
+    if (!heicQueue.length && heicTotal > 0) await refreshHeic(); // the next 20
     if (!left && !heicQueue.length) {
       // Nothing new: computers redo dog and cat data saved before the tighter crop (a few boxes; until then
       // those pets aren't guessed well), make small grid copies of older photos (quick), then look at older
@@ -241,13 +243,29 @@ async function run(computer) {
       continue;
     }
 
+    // iPhone photos first: converting is much quicker than the full check, and lets every browser show them.
+    // One per turn of the lock, so a Review tab that opens meanwhile gets its turn quickly.
+    if (heicQueue.length) {
+      showBadge(`Converting iPhone photos · ${heicTotal.toLocaleString()} left`);
+      const convert = async () => {
+        const p = heicQueue.shift();
+        const { convertPhoto } = await import('./heic.js');
+        await convertPhoto(p).catch((err) => { console.warn('HEIC convert failed', err); saveHeicSkip(skipHeic, p.id); });
+        heicTotal = Math.max(0, heicTotal - 1);
+      };
+      if (navigator.locks) await navigator.locks.request(HELPER_LOCK, convert);
+      else await convert();
+      await new Promise((r) => setTimeout(r, 50)); // let the page breathe between photos
+      continue;
+    }
+
     // Load the face and picture models the first time there's work.
     if (!tools) {
       showBadge('Getting ready to find faces…');
       const [check, faces, pets, tagsMod] = await Promise.all([
         import('./photo-check.js'), import('./faces.js'), import('./pets.js'), import('./tag-complete.js')]);
       await Promise.all([faces.loadModels(), pets.loadPetModels()]);
-      tools = { ...check, convertPhoto: (await import('./heic.js')).convertPhoto };
+      tools = check;
       allTags = await tagsMod.loadTags().catch(() => []);
     }
     if (Date.now() - peopleAt > PEOPLE_REFRESH_MS) {
@@ -261,38 +279,29 @@ async function run(computer) {
       const count = n >= LEFT_CAP ? Math.max(total, n) : n;
       return `Processing photos · ${count.toLocaleString()} left`;
     };
-    const heicText = () => `Processing iPhone photos · ${heicTotal.toLocaleString()} left`;
-    showBadge(left ? leftText(left) : heicText());
+    showBadge(leftText(left));
     // One photo per turn of the lock, so a Review tab that opens meanwhile gets its turn quickly.
     let did = false;
     let scanning = null; // the photo's "what's in it" scan, waited for outside the lock
     const turn = async () => {
-      if (left) {
-        const { photos, left: now } = await getJson('/api/admin/checks/claim', { method: 'POST', body: JSON.stringify({ limit: 1 }) });
-        left = now;
-        const p = photos[0];
-        if (!p) return;
-        did = true;
-        showBadge(leftText(now));
-        current = p.id;
-        try {
-          // The "what's in it" scan (slow for videos) finishes after the lock is let go, so a Review tab waiting for
-          // its turn isn't held up by it; the helper still waits for it before taking the next photo.
-          const r = await tools.checkPhoto(p, { people, allTags, personIds: p.person_ids, tags: p.tags });
-          scanning = r.labelsDone;
-          post?.postMessage({ type: 'checked', id: p.id, p: { r2_key: p.r2_key, content_type: p.content_type, thumb_key: p.thumb_key },
-            matches: r.matches, suggested: r.suggested, merged: r.merged });
-        } catch (err) {
-          failed++;
-          console.warn('Checking a photo failed', p.id, err);
-        } finally { current = null; total = Math.max(0, total - 1); }
-        return;
-      }
-      const p = heicQueue.shift();
+      const { photos, left: now } = await getJson('/api/admin/checks/claim', { method: 'POST', body: JSON.stringify({ limit: 1 }) });
+      left = now;
+      const p = photos[0];
+      if (!p) return;
       did = true;
-      showBadge(heicText());
-      await tools.convertPhoto(p).catch((err) => { console.warn('HEIC convert failed', err); saveHeicSkip(skipHeic, p.id); });
-      heicTotal = Math.max(0, heicTotal - 1);
+      showBadge(leftText(now));
+      current = p.id;
+      try {
+        // The "what's in it" scan (slow for videos) finishes after the lock is let go, so a Review tab waiting for
+        // its turn isn't held up by it; the helper still waits for it before taking the next photo.
+        const r = await tools.checkPhoto(p, { people, allTags, personIds: p.person_ids, tags: p.tags });
+        scanning = r.labelsDone;
+        post?.postMessage({ type: 'checked', id: p.id, p: { r2_key: p.r2_key, content_type: p.content_type, thumb_key: p.thumb_key },
+          matches: r.matches, suggested: r.suggested, merged: r.merged });
+      } catch (err) {
+        failed++;
+        console.warn('Checking a photo failed', p.id, err);
+      } finally { current = null; total = Math.max(0, total - 1); }
     };
     if (navigator.locks) await navigator.locks.request(HELPER_LOCK, turn);
     else await turn();

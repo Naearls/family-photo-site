@@ -39,7 +39,7 @@ import { vectorRoutes } from './vectors.js';
 import { lookForRoutes, refreshExamples } from './look-for.js';
 import { tagLookRoutes } from './tag-looks.js';
 import { recentlyTagged, peopleTogether, peopleNear } from './recent-people.js';
-import { checkRoutes, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
+import { checkRoutes, minutesAgo, HEIC_GRACE_MINUTES, PENDING_COLUMNS, pendingRow } from './photo-checks.js';
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 import { lookLink, fetchLinkItem } from './link-import.js';
 import { dropboxLinksAdmin } from './link-services/dropbox-admin.js';
@@ -984,9 +984,11 @@ async function admin(request, url, env, role = 'admin', ctx = null) {
     const kind = url.searchParams.get('kind') === 'others' ? 'others' : 'tagged';
     return json(await faceCandidates(env.DB, Number(url.searchParams.get('person')), kind, Math.max(0, Number(url.searchParams.get('offset')) || 0), m[1]));
   }
-  // iPhone (HEIC) photos that still need a JPEG copy; the review page makes them in the background.
+  // iPhone (HEIC) photos that still need a JPEG copy; the background helper makes them. ?settled=1 leaves out the
+  // newest ones, which the Upload page they came from is probably still doing.
   if (path === '/heic' && method === 'GET') {
-    return json(await heicPending(env.DB, Math.min(200, Number(url.searchParams.get('limit')) || 50), (url.searchParams.get('skip') || '').split(',').filter(Boolean)));
+    return json(await heicPending(env.DB, Math.min(200, Number(url.searchParams.get('limit')) || 50), (url.searchParams.get('skip') || '').split(',').filter(Boolean),
+      url.searchParams.get('settled') ? minutesAgo(new Date(), HEIC_GRACE_MINUTES) : undefined));
   }
 
   // Dog and cat data to redo with the tighter crop (migration 0055); the background helper does it.

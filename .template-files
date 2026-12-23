@@ -118,6 +118,7 @@ public/fingerprint.js
 public/fixes.html
 public/fixes.js
 public/growing-up.js
+public/heic-thumb.js
 public/heic.js
 public/index.html
 public/label-names.js
@@ -301,6 +302,7 @@ test/fixtures/no-exif.jpg
 test/fixtures/with-exif.jpg
 test/growing-up-people.test.js
 test/heic-date.test.js
+test/heic-thumb.test.js
 test/heic.test.js
 test/ingest.test.js
 test/labels.test.js

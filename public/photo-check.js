@@ -29,6 +29,30 @@ async function api(path, opts = {}) {
 }
 const send = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body) });
 
+/** Saves thumbnail `blob` of photo `p`, and the small copy for the photo grids made from it (tiles.js). */
+async function saveThumb(p, blob, onThumb) {
+  const { thumb_key } = await api(`/api/admin/photos/${p.id}/thumb`, { method: 'PUT', body: blob });
+  p.thumb_key = thumb_key;
+  await saveTileFromBlob(p.id, blob, { top: isPdf(p) }).catch((err) => console.warn('Making the grid tile failed', err));
+  onThumb(blob);
+}
+
+/**
+ * Makes the JPEG copy of iPhone (HEIC) photo `p` and its thumbnail, without looking for faces. Much quicker than
+ * checkPhoto, so a page does this for all its new iPhone photos first. checkPhoto skips what's done here.
+ */
+export async function convertFirst(p, onThumb = () => {}) {
+  if (!isHeic(p)) return;
+  await convertPhoto(p);
+  if (p.thumb_key) return;
+  const img = await loadImage(media(p.r2_key));
+  try {
+    await whenCalm();
+    const blob = p.thumb_key ? null : await makeThumb(img, img.naturalWidth, img.naturalHeight);
+    if (blob) await saveThumb(p, blob, onThumb);
+  } finally { img.src = ''; }
+}
+
 /**
  * Checks photo `p` (Review page shape). `people` is the family list with face samples, `allTags` every tag
  * on the site. `onThumb(blob)` is called when a new thumbnail is saved. `waitForLabels` waits for the
@@ -40,13 +64,7 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
   const humans = people.filter((x) => !x.pet), pets = people.filter((x) => x.pet);
   const r = { size: null, faces: [], pets: [], matches: [], suggested: [], objects: null, chances: null,
     facesSaved: false, taught: null, petsSaved: false, petTaught: null, merged: null, saved: false };
-  const thumb = async (blob) => {
-    const { thumb_key } = await api(`/api/admin/photos/${p.id}/thumb`, { method: 'PUT', body: blob });
-    p.thumb_key = thumb_key;
-    // The small copy for the photo grids, from the same picture (tiles.js).
-    await saveTileFromBlob(p.id, blob, { top: isPdf(p) }).catch((err) => console.warn('Making the grid tile failed', err));
-    onThumb(blob);
-  };
+  const thumb = (blob) => saveThumb(p, blob, onThumb);
   let complete = true; // everything that should have run did, so the check can be saved
   let labels = null;
 

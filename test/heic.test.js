@@ -52,6 +52,12 @@ describe('JPEG copies of iPhone photos', () => {
     expect(photo('h').content_type).toBe('image/heic');
   });
 
+  it('can leave out photos added just now, whose Upload page is still making the copies', async () => {
+    db.raw.exec("UPDATE photos SET created_at = '2026-12-01T10:00:00Z'; UPDATE photos SET created_at = '2026-12-01T12:00:00Z' WHERE id = 'h'");
+    const { total, photos } = await heicPending(db, 50, [], '2026-12-01T11:45:00Z');
+    expect([total, photos.map((p) => p.id)]).toEqual([1, ['f']]);
+  });
+
   it('lists HEIC photos still waiting for a copy', async () => {
     expect(await heicPending(db)).toEqual({ total: 2, photos: [
       { id: 'f', r2_key: 'originals/2024/f.HEIF', content_type: 'image/heif' },
