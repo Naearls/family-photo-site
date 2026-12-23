@@ -110,7 +110,11 @@ To pick several photos at once, press **☐ Select** on the Timeline, a search, 
 
 Each phone or computer also has its own **share list**: press **＋ Share list** on a photo, on picked photos, or on Review's picked photos. A **Share list** button appears at the bottom of the page: open it, take off any you don't want, give it a name if you like, and make one link for the whole list. Then press **Start a new list** to build another one for someone else; each link keeps the photos it was made with.
 
-Anyone signed in can make links, and **More > Shared links** lists every link with how often it was opened and a **Stop sharing** button that ends it at once. A deleted photo drops out of any link. Share pages tell search engines to stay away, like the rest of the site.
+Anyone signed in can make links, and **More > Shared links** lists every link with how often it was opened and a **Stop sharing** button that ends it at once. A deleted photo drops out of any link.
+
+**From Review:** photos that are still waiting can be shared too, with **🔗 Share link** in the bigger view or **🔗 Share** for picked photos. A link stays with its photo: it keeps working after the photo is approved, and if the photo turns out to be a copy of one already on the site, the link opens the copy that was kept.
+
+Share pages tell search engines to stay away, like the rest of the site.
 
 ## Pets
 

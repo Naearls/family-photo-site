@@ -15,6 +15,7 @@
 // ends, the files are deleted from storage (removeEndedFiles, daily).
 import { albumWhere, albumContext, listAlbums } from './albums.js';
 import { mediaType } from './ingest.js';
+import { isHeicType } from './heic.js';
 import { friendlyDate, NEEDS_DATE_SOURCES } from '../public/date-input.js';
 
 export const EXPIRY_DAYS = [7, 30, 365, 0]; // 0 = until someone stops it
@@ -25,6 +26,14 @@ export const UPLOAD_LIMIT = 100;       // files in one share-only link
 const SMALL_FILE_LIMIT = 95 * 1024 * 1024; // bigger files come in pieces
 const SHARED_KEY = /^shared\/[\w-]{36}(?:-view)?\.[a-z0-9]{1,5}$/;
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+
+/**
+ * SQL for the photo a stored photo id stands for now. A shared photo can still be waiting in Review, and when
+ * the same picture is on the site twice the two become one photo under one of their ids (src/near-dupes.js):
+ * links made to the other id follow it there, and go back by themselves if the two are split apart again.
+ * The merges are only looked at when the id itself is gone.
+ */
+const photoNow = (id) => `COALESCE((SELECT id FROM photos WHERE id = ${id}), (SELECT kept_id FROM photo_merges WHERE dropped_id = ${id} AND split_at IS NULL))`;
 const cleanName = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 40);
 const nowIso = (now = Date.now()) => new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
@@ -175,6 +184,9 @@ export async function removeStrayFiles(env, now = Date.now()) {
 
 const shareUrl = (env, url, token) => `${(env.SITE_URL || url.origin).replace(/\/$/, '')}/s/${token}`;
 
+/** The id a photo has now (another one if it was merged into a copy), or null when it's gone. */
+const currentPhotoId = async (env, id) => (await env.DB.prepare(`SELECT ${photoNow('?1')} AS id`).bind(id).first())?.id || null;
+
 export async function createShare(env, body, now = Date.now()) {
   let kind = ['photo', 'album', 'list', 'upload'].includes(body?.kind) ? body.kind : null;
   let target = String(body?.target || '');
@@ -197,12 +209,16 @@ export async function createShare(env, body, now = Date.now()) {
       const chunk = asked.slice(i, i + 90);
       const { results } = await env.DB.prepare(`SELECT id FROM photos WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all();
       const found = new Set(results.map((r) => r.id));
-      photoIds.push(...chunk.filter((id) => found.has(id)));
+      for (const id of chunk) {
+        const now = found.has(id) ? id : await currentPhotoId(env, id);
+        if (now && !photoIds.includes(now)) photoIds.push(now);
+      }
     }
     if (!photoIds.length) return { error: 'Pick some photos first' };
     title = String(body?.title || '').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
   } else if (kind === 'photo') {
-    if (!(await env.DB.prepare('SELECT 1 FROM photos WHERE id = ?').bind(target).first())) return { error: 'That photo is gone', status: 404 };
+    target = await currentPhotoId(env, target);
+    if (!target) return { error: 'That photo is gone', status: 404 };
   } else {
     const { albums } = await (await listAlbums(env)).json();
     const a = albums.find((x) => x.key === target);
@@ -229,15 +245,20 @@ export async function createShare(env, body, now = Date.now()) {
 async function listShares(env, url, now) {
   const kind = url.searchParams.get('kind'), target = url.searchParams.get('target');
   const where = ['s.revoked_at IS NULL'], args = [];
-  if (kind && target) { where.push('s.kind = ? AND s.target = ?', '(s.expires_at IS NULL OR s.expires_at > ?)'); args.push(kind, target, nowIso(now)); }
+  if (kind && target) {
+    // A photo's links include those made to a copy that was merged into it.
+    where.push(kind === 'photo' ? 's.kind = ? AND (s.target = ? OR s.target IN (SELECT dropped_id FROM photo_merges WHERE kept_id = ? AND split_at IS NULL))' : 's.kind = ? AND s.target = ?',
+      '(s.expires_at IS NULL OR s.expires_at > ?)');
+    args.push(kind, target, ...(kind === 'photo' ? [target] : []), nowIso(now));
+  }
   const { results } = await env.DB.prepare(`SELECT s.token, s.kind, s.target, s.title, s.created_by, s.created_at, s.expires_at, s.views, s.last_viewed_at,
       p.r2_key, p.thumb_key, p.content_type, p.caption, p.taken_at, (p.id IS NOT NULL) AS photo_exists,
       CASE WHEN s.target = '${UPLOAD_TARGET}' THEN (SELECT COUNT(*) FROM share_files f WHERE f.token = s.token)
-        ELSE (SELECT COUNT(*) FROM share_link_photos sl JOIN photos q ON q.id = sl.photo_id WHERE sl.token = s.token) END AS photo_count,
+        ELSE (SELECT COUNT(DISTINCT q.id) FROM share_link_photos sl JOIN photos q ON q.id = ${photoNow('sl.photo_id')} WHERE sl.token = s.token) END AS photo_count,
       f1.id AS preview, CASE WHEN f1.view_key IS NOT NULL THEN 'image/jpeg' ELSE f1.content_type END AS preview_type
     FROM share_links s LEFT JOIN photos p ON p.id = CASE s.kind
-      WHEN 'photo' THEN s.target
-      WHEN 'list' THEN (SELECT sl.photo_id FROM share_link_photos sl JOIN photos q ON q.id = sl.photo_id WHERE sl.token = s.token ORDER BY sl.position LIMIT 1)
+      WHEN 'photo' THEN ${photoNow('s.target')}
+      WHEN 'list' THEN (SELECT q.id FROM share_link_photos sl JOIN photos q ON q.id = ${photoNow('sl.photo_id')} WHERE sl.token = s.token ORDER BY sl.position LIMIT 1)
     END
     LEFT JOIN share_files f1 ON s.target = '${UPLOAD_TARGET}' AND f1.id = (SELECT id FROM share_files WHERE token = s.token ORDER BY position LIMIT 1)
     WHERE ${where.join(' AND ')} ORDER BY s.created_at DESC LIMIT 500`).bind(...args).all();
@@ -264,17 +285,20 @@ const FILE_COLS = `f.id, COALESCE(f.view_key, f.r2_key) AS r2_key, f.view_key AS
   NULL AS taken_at, NULL AS taken_at_source, NULL AS date_precision, NULL AS caption, f.r2_key AS original_key, f.filename`;
 const isUpload = (s) => s.kind === 'list' && s.target === UPLOAD_TARGET;
 
-/** The photo, if this link covers it (the photo itself, or one of the album's or list's photos). */
+/**
+ * The photo, if this link covers it (the photo itself, or one of the album's or list's photos).
+ * A page left open may still ask by the id the link was made with, so that id works too.
+ */
 async function sharedPhoto(env, s, photoId) {
   if (isUpload(s)) {
     return env.DB.prepare(`SELECT ${FILE_COLS} FROM share_files f WHERE f.token = ? AND f.id = ? AND f.removed_at IS NULL`).bind(s.token, photoId).first();
   }
   if (s.kind === 'photo') {
-    if (photoId !== s.target) return null;
-    return env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos p WHERE p.id = ?`).bind(photoId).first();
+    const p = await env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos p WHERE p.id = ${photoNow('?1')}`).bind(s.target).first();
+    return p && (photoId === s.target || photoId === p.id) ? p : null;
   }
   if (s.kind === 'list') {
-    return env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos p JOIN share_link_photos sl ON sl.photo_id = p.id WHERE sl.token = ? AND p.id = ?`).bind(s.token, photoId).first();
+    return env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos p JOIN share_link_photos sl ON p.id = ${photoNow('sl.photo_id')} WHERE sl.token = ?1 AND (sl.photo_id = ?2 OR p.id = ?2)`).bind(s.token, photoId).first();
   }
   const w = albumWhere(s.target, await albumContext(env.DB));
   if (!w) return null;
@@ -287,9 +311,10 @@ async function albumPhotos(env, s) {
     return results;
   }
   if (s.kind === 'list') {
-    const { results } = await env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos p JOIN share_link_photos sl ON sl.photo_id = p.id
+    const { results } = await env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos p JOIN share_link_photos sl ON p.id = ${photoNow('sl.photo_id')}
       WHERE sl.token = ? ORDER BY sl.position`).bind(s.token).all();
-    return results;
+    const seen = new Set(); // two copies in one list that have since become one photo show once
+    return results.filter((p) => !seen.has(p.id) && seen.add(p.id));
   }
   const w = albumWhere(s.target, await albumContext(env.DB));
   if (!w) return null;
@@ -344,7 +369,9 @@ function media(token, p) {
   const alt = esc(p.caption || 'Family photo');
   if (kindOf(p) === 'video') return `<video src="${src}" controls playsinline preload="metadata"${p.thumb_key ? ` poster="${esc(fileUrl(token, p, 'thumb'))}"` : ''}></video>`;
   if (kindOf(p) === 'pdf') return `<a href="${src}" target="_blank" rel="noopener">${p.thumb_key ? `<img src="${esc(fileUrl(token, p, 'thumb'))}" alt="${alt}">` : 'Open the PDF'}</a>`;
-  return `<img src="${src}" alt="${alt}">`;
+  // An iPhone photo shared before its JPEG copy was made only opens in Safari: others get the small picture.
+  const small = isHeicType(p.content_type) && p.thumb_key ? ` onerror="this.onerror=null;this.src='${esc(fileUrl(token, p, 'thumb'))}'"` : '';
+  return `<img src="${src}" alt="${alt}"${small}>`;
 }
 
 function photoPage(token, p) {
@@ -383,7 +410,7 @@ function albumPage(token, s, photos) {
       const el = document.createElement(p.kind === 'video' ? 'video' : 'img');
       el.src = p.kind === 'pdf' ? p.thumb : p.full;
       if (p.kind === 'video') { el.controls = true; el.playsInline = true; el.preload = 'metadata'; }
-      else el.alt = p.caption || 'Family photo';
+      else { el.alt = p.caption || 'Family photo'; el.onerror = () => { el.onerror = null; el.src = p.thumb; }; }
       stage.replaceChildren(el);
       info.replaceChildren();
       if (p.caption) info.append(Object.assign(document.createElement('strong'), { textContent: p.caption }));

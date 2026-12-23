@@ -29,7 +29,8 @@ import { showHeicFallback } from './heic.js';
 import { formatDuration, rememberLength, showLengthWhenVisible } from './video-length.js';
 import { videoBar } from './video-seek.js';
 import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
-import { downloadPhotos } from './pick-photos.js';
+import { downloadPhotos, openPickShare } from './pick-photos.js';
+import { openShare } from './share.js';
 
 const $ = (id) => document.getElementById(id);
 const media = (key) => `/media/${encodeURI(key)}`;
@@ -1678,6 +1679,12 @@ function init() {
     const it = items[cur];
     if (!it) return;
     openAlbumPicker([it.p], { onChange: () => { updateTile(it); if (items[cur] === it) paintFavorite($('d-fav'), it.p.favorite); } });
+  });
+  // Sharing goes by the photo itself, so a link made here keeps working once it's approved.
+  $('bulk-share').addEventListener('click', () => openPickShare(items.filter((it) => selected.has(it.p.id)).map((it) => it.p)));
+  $('d-share').addEventListener('click', () => {
+    const p = items[cur]?.p;
+    if (p) openShare({ kind: 'photo', target: p.id, what: p.content_type.startsWith('video/') ? 'video' : p.content_type === 'application/pdf' ? 'PDF' : 'photo' });
   });
   $('bulk-download').addEventListener('click', () => {
     const picked = items.filter((it) => selected.has(it.p.id)).map((it) => it.p);

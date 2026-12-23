@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { memoryD1 } from './d1.js';
 import { shareApiRoutes, sharedRoutes, createShare, byteRange, removeEndedFiles, removeStrayFiles } from '../src/share.js';
+import { mergeIntoStatements, splitMerge } from '../src/near-dupes.js';
 
 function memoryR2() {
   const files = new Map();
@@ -165,6 +166,50 @@ describe('share links', () => {
 
     expect((await api('POST', '/api/shares', { kind: 'list', photoIds: ['nope'] })).status).toBe(400);
     expect((await api('POST', '/api/shares', { kind: 'list', photoIds: Array.from({ length: 301 }, (_, i) => `p${i}`) })).status).toBe(400);
+  });
+
+  it('shares a photo still waiting in Review, and the link keeps working once it is approved', async () => {
+    env.DB.raw.prepare("UPDATE photos SET faces_processed = 0 WHERE id = 'a'").run();
+    const { share } = await (await api('POST', '/api/shares', { kind: 'photo', target: 'a', days: 7 })).json();
+    expect(await (await visit(`/s/${share.token}`)).text()).toContain('/full/a"');
+    env.DB.raw.prepare("UPDATE photos SET faces_processed = 1, caption = 'Named in Review' WHERE id = 'a'").run();
+    const html = await (await visit(`/s/${share.token}`)).text();
+    expect(html).toContain('/full/a"');
+    expect(html).toContain('Named in Review');
+    expect((await visit(`/s/${share.token}/full/a`)).status).toBe(200);
+  });
+
+  it('follows a photo that was merged into a copy, and goes back when they are split apart', async () => {
+    const one = (await (await api('POST', '/api/shares', { kind: 'photo', target: 'a', days: 7 })).json()).share;
+    const list = (await (await api('POST', '/api/shares', { kind: 'list', photoIds: ['a', 'b', 'c'], days: 7 })).json()).share;
+    const get = (id) => env.DB.raw.prepare('SELECT * FROM photos WHERE id = ?').get(id);
+    const none = { dropTags: [], dropPeople: [], keepTags: [], keepPeople: [], dist: 1 };
+    await env.DB.batch(mergeIntoStatements(env.DB, get('b'), get('a'), none));
+
+    expect(await (await visit(`/s/${one.token}`)).text()).toContain('/full/b"');
+    expect((await visit(`/s/${one.token}/full/b`)).status).toBe(200);
+    expect((await visit(`/s/${one.token}/full/a`)).status).toBe(200); // a page left open
+    expect((await visit(`/s/${one.token}/full/secret`)).status).toBe(404);
+    expect(await (await visit(`/s/${list.token}`)).text()).toContain('2 photos'); // a and b are one photo now
+    expect((await visit(`/s/${list.token}/full/a`)).status).toBe(200);
+    expect((await visit(`/s/${list.token}/full/secret`)).status).toBe(404);
+
+    // The kept photo lists the link, Shared links shows its picture, and the old id can still be shared.
+    const mine = (await (await api('GET', '/api/shares?kind=photo&target=b')).json()).shares;
+    expect(mine.map((x) => x.token)).toEqual([one.token]);
+    const all = (await (await api('GET', '/api/shares')).json()).shares;
+    expect(all.find((x) => x.token === one.token)).toMatchObject({ photo_exists: true, r2_key: 'originals/2024/b.jpg' });
+    expect(all.find((x) => x.token === list.token).photo_count).toBe(2);
+    expect((await createShare(env, { kind: 'photo', target: 'a', days: 7 }, NOW)).target).toBe('b');
+    expect((await createShare(env, { kind: 'list', photoIds: ['a', 'b', 'c'], days: 7 }, NOW)).photo_count).toBe(2);
+
+    // Merged once more into a third copy: still found.
+    await env.DB.batch(mergeIntoStatements(env.DB, get('d'), get('b'), none));
+    expect(await (await visit(`/s/${one.token}`)).text()).toContain('/full/d"');
+
+    const { id } = env.DB.raw.prepare("SELECT id FROM photo_merges WHERE dropped_id = 'a'").get();
+    await splitMerge(env.DB, id);
+    expect(await (await visit(`/s/${one.token}`)).text()).toContain('/full/a"');
   });
 
   it('sends videos in pieces when the phone asks', async () => {
