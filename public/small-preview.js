@@ -89,8 +89,7 @@ async function make(img) {
   }
   const blob = await download(p);
   if (!still()) return;
-  let small = await shrink(blob);
-  if (!small && isHeic(p)) small = await insideHeic(blob);
+  const small = await standIn(p, blob);
   if (!small && isHeic(p) && still()) {
     // Takes seconds, and one at a time: don't hold up the other tiles for it.
     convertPhoto(p, blob).then(() => download(p)).then(shrink)
@@ -99,6 +98,12 @@ async function make(img) {
     return;
   }
   if (still()) show(img, small);
+}
+
+/** A small JPEG of photo `p` (its file is `blob`, if downloaded already), or null if this browser can't open it. */
+export async function standIn(p, blob = null) {
+  blob ||= await download(p);
+  return await shrink(blob) || (isHeic(p) ? insideHeic(blob) : null);
 }
 
 function show(img, small) {

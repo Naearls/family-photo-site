@@ -26,6 +26,7 @@ const ITEMS_PER_RUN = 12;     // ~3 outside fetches each: stays under the free p
 const TRIES = 3;
 const STUCK_MS = 10 * 60 * 1000; // a runner that stopped part way (closed, timed out) left this item; try it again
 const LIST_LIMIT = 20;
+const NOTE_MAX = 200;
 const HELD_MS = 90 * 1000;      // an item on its way longer than this is shown as held up
 
 const isOpenStatus = (status) => status === 'waiting' || status === 'running' || status === 'paused';
@@ -122,6 +123,13 @@ export async function listJobs(db, { now = new Date() } = {}) {
   return out;
 }
 
+/** Sets a link's note (empty clears it), whatever the link is doing. Shown on the Upload page and in Review. */
+export async function setNote(db, id, note) {
+  const text = String(note ?? '').replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX);
+  await db.prepare('UPDATE link_jobs SET note = ? WHERE id = ?').bind(text || null, id).run();
+  return jobById(db, id);
+}
+
 /** Tries a link's held items again now (ahead of the next link), each with one more chance. */
 export async function retryJob(db, id, { now = new Date() } = {}) {
   await db.prepare(`UPDATE link_job_items SET claimed_at = ?, tries = MIN(tries, ${TRIES - 1})
@@ -202,12 +210,12 @@ export async function anyQueued(db) {
 
 // ---- Inside ---------------------------------------------------------------------------
 
-const JOB_COLS = 'id, url, kind, title, status, total, added, dup, failed, last_error, batch_id, created_by, created_at, finished_at, removed';
+const JOB_COLS = 'id, url, kind, title, status, total, added, dup, failed, last_error, batch_id, created_by, created_at, finished_at, removed, note';
 
 function shape(r) {
   return { id: r.id, url: r.url, kind: r.kind, title: r.title, status: r.status, total: r.total, added: r.added,
     dup: r.dup, failed: r.failed, left: Math.max(0, r.total - r.added - r.dup - r.failed), error: r.last_error,
-    batchId: r.batch_id, by: r.created_by, createdAt: r.created_at, finishedAt: r.finished_at, removed: !!r.removed };
+    batchId: r.batch_id, by: r.created_by, createdAt: r.created_at, finishedAt: r.finished_at, removed: !!r.removed, note: r.note || '' };
 }
 
 async function jobById(db, id) {

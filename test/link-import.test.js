@@ -6,7 +6,7 @@ import { memoryD1 } from './d1.js';
 import { parseAlbumLink, streamHost, readBplist, ckDate, ckPlace, ckResource } from '../src/icloud.js';
 import { lookLink, fetchLinkItem } from '../src/link-import.js';
 import { findLinks, fetchLink } from '../src/links.js';
-import { queueLink, runLinkQueue, listJobs, stopJob, pauseJob, resumeJob, retryJob, cancelJob, anyQueued, localIn } from '../src/link-queue.js';
+import { queueLink, runLinkQueue, listJobs, setNote, stopJob, pauseJob, resumeJob, retryJob, cancelJob, anyQueued, localIn } from '../src/link-queue.js';
 
 const withExif = new Uint8Array(readFileSync(new URL('./fixtures/with-exif.jpg', import.meta.url)));
 const noExif = new Uint8Array(readFileSync(new URL('./fixtures/no-exif.jpg', import.meta.url)));
@@ -424,6 +424,21 @@ describe('links come in one at a time, and can be paused, resumed or cancelled',
     env.DB.raw.prepare(`UPDATE link_job_items SET status = 'working', tries = 1, claimed_at = ? WHERE job_id = ?`)
       .run(new Date().toISOString().replace(/\.\d+Z$/, 'Z'), first.id);
     expect((await listJobs(env.DB))[0].held).toBeUndefined();
+  });
+
+  it('keeps a note on a link, typed while it comes in or after, and clears it', async () => {
+    const { env, store } = siteEnv();
+    const set = albums(3);
+    const [a] = await queueAll(env, set);
+    const fake = fetchAll(set);
+    expect(a.note).toBe('');
+    await runLinkQueue(env, store, { maxItems: 1, fetchImpl: fake, pause: noPause });
+    expect(await setNote(env.DB, a.id, '  Lake trip\n with cousins ')).toMatchObject({ note: 'Lake trip with cousins', status: 'running' });
+    await runLinkQueue(env, store, { fetchImpl: fake, pause: noPause });
+    expect((await listJobs(env.DB))[0]).toMatchObject({ status: 'done', added: 3, note: 'Lake trip with cousins' });
+    expect((await setNote(env.DB, a.id, 'x'.repeat(500))).note).toHaveLength(200);
+    expect((await setNote(env.DB, a.id, ' ')).note).toBe('');
+    expect(await setNote(env.DB, 'nope', 'hi')).toBeNull();
   });
 
   it('pauses a link so the next one comes in, then resumes it just behind the one coming in', async () => {

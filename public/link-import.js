@@ -6,6 +6,8 @@
 // Links come in one at a time, in line. Pause lets the next one start (Resume puts it back just
 // behind the one coming in); Cancel asks first, and can also delete what already came in, for good.
 // Pasting the same album again later brings in only what's new, so a cancelled import carries on.
+// Each link in the list has a note box ("Lake trip"), usable while it comes in or after. It saves by
+// itself, and the list redrawing every few seconds leaves the box being typed in alone.
 // Opening /upload?link=<link> fills the box and looks it up (the email reply can link there).
 import { loadJobs, onJobs, keepGoing, isOpen, mark } from './link-queue.js';
 import { closeOnBackdrop } from './dialog-close.js';
@@ -188,21 +190,122 @@ function heldNote(job) {
 /** A finished link whose photos have all been reviewed (or that brought nothing new) drops off the list. */
 const settled = (job) => !isOpen(job) && job.status !== 'paused' && !job.removed && !(job.toReview > 0);
 
+// The note box of each link (by job id), kept between redraws so typing isn't interrupted.
+const rows = new Map(); // id -> { row, note }
+
+/** A link's note box. It saves a moment after typing stops, and when leaving the box or pressing Enter. */
+function noteBox(id) {
+  const el = document.createElement('div');
+  el.className = 'link-note';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = 200;
+  input.placeholder = 'Add a note…';
+  input.autocomplete = 'off';
+  input.enterKeyHint = 'done';
+  const said = document.createElement('span');
+  said.className = 'link-note-said';
+  said.setAttribute('role', 'status');
+  said.hidden = true;
+  el.append(input, said);
+
+  let saved = '', savedAt = 0, saving = false, timer = null;
+  const tell = (text, problem = false) => {
+    said.textContent = text;
+    said.classList.toggle('problem', problem);
+    said.hidden = !text;
+  };
+  const value = () => input.value.trim();
+  async function save() {
+    if (saving || value() === saved) return;
+    clearTimeout(timer);
+    saving = true;
+    try {
+      // One save at a time, so an older one can't land after a newer one.
+      while (value() !== saved) {
+        const note = value();
+        const res = await fetch('/api/upload/link/note', { method: 'POST', credentials: 'same-origin', keepalive: true,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, note }) });
+        if (res.status === 401) { location.href = '/login'; return; }
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        saved = note;
+        savedAt = Date.now();
+      }
+      tell('Saved');
+      timer = setTimeout(() => tell(''), 2500);
+    } catch {
+      tell('Not saved yet. Trying again soon.', true);
+      timer = setTimeout(save, 5000);
+    } finally {
+      saving = false;
+    }
+  }
+  input.addEventListener('input', () => {
+    tell('');
+    clearTimeout(timer);
+    timer = setTimeout(save, 1000);
+    const link = el.parentElement?.querySelector('a[data-review]');
+    if (link) link.href = reviewLink(shown.find((j) => j.id === id), value());
+  });
+  input.addEventListener('blur', save);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+  return {
+    el, input, value,
+    /** What the site has, unless something typed here is still to be saved. */
+    update(job) {
+      input.setAttribute('aria-label', `Note for ${titleOf(job)}`);
+      const site = job.note || '';
+      if (saving || value() !== saved || document.activeElement === input) return;
+      if (Date.now() - savedAt < 5000) return; // this look at the list may be from just before the save
+      saved = site;
+      input.value = site;
+    },
+  };
+}
+
+function reviewLink(job, note) {
+  const q = new URLSearchParams({ batch: job.batchId, pending: '1' });
+  if (job.kind === 'album' && job.title) q.set('name', titleOf(job));
+  if (note) q.set('note', note);
+  return `/review?${q}`;
+}
+
+/**
+ * Makes `parent`'s children exactly `children`, in that order, never moving the one holding the cursor:
+ * moving it would drop the cursor (and close a phone's keyboard), so the others are placed around it.
+ */
+function putInOrder(parent, children) {
+  const active = parent.ownerDocument.activeElement;
+  const keep = children.find((c) => c.parentNode === parent && c.contains(active)) || null;
+  for (const old of [...parent.childNodes]) if (!children.includes(old)) old.remove();
+  let before = !!keep;
+  for (const c of children) {
+    if (c === keep) before = false;
+    else if (before) parent.insertBefore(c, keep);
+    else parent.append(c);
+  }
+}
+
 function showJobs(all) {
-  const jobs = all.filter((j) => !settled(j));
+  const typing = (j) => { const r = rows.get(j.id); return !!r && r.note.input === document.activeElement; };
+  const jobs = all.filter((j) => !settled(j) || typing(j));
   shown = jobs;
   const box = $('link-jobs');
-  box.replaceChildren();
+  for (const id of [...rows.keys()]) if (!jobs.some((j) => j.id === id)) rows.delete(id);
   box.hidden = !jobs.length;
-  if (!jobs.length) return;
+  if (!jobs.length) { box.replaceChildren(); return; }
   const head = document.createElement('p');
   head.className = 'link-jobs-head';
   head.textContent = jobs.some((j) => isOpen(j) || j.status === 'paused') ? 'Coming in from links (you can leave this page)' : 'Added from links';
-  box.append(head);
+  const list = [head];
   // The server sends them in order: the one coming in, the rest in line, paused ones, then finished ones (newest first).
   for (const job of jobs) {
-    const row = document.createElement('div');
-    row.className = 'link-job';
+    if (!rows.has(job.id)) {
+      const el = document.createElement('div');
+      el.className = 'link-job';
+      rows.set(job.id, { row: el, note: noteBox(job.id) });
+    }
+    const { row, note } = rows.get(job.id);
     row.dataset.status = job.status;
     const title = document.createElement('strong');
     title.textContent = titleOf(job);
@@ -227,7 +330,9 @@ function showJobs(all) {
     }
     if (job.by) parts.push(`by ${job.by}`);
     line.textContent = parts.join(' · ');
-    row.append(title, line);
+    note.update(job);
+    const cells = [title, line];
+    if (!job.removed) cells.push(note.el);
     if (isOpen(job) || job.status === 'paused') {
       const bar = document.createElement('progress');
       bar.max = job.total || 1;
@@ -236,17 +341,20 @@ function showJobs(all) {
       acts.className = 'link-acts';
       acts.append(job.status === 'paused' ? button('resume', job.id, 'Resume') : button('pause', job.id, 'Pause'),
         button('cancel', job.id, 'Cancel', 'danger'));
-      row.append(bar, acts);
-      if (job.held) row.append(heldNote(job));
+      cells.push(bar, acts);
+      if (job.held) cells.push(heldNote(job));
     } else if (job.added && !job.removed && job.toReview !== 0) {
       // Only while some of its photos are still waiting in Review, and then only those.
       const a = document.createElement('a');
-      a.href = `/review?batch=${encodeURIComponent(job.batchId)}&pending=1${job.kind === 'album' && job.title ? `&name=${encodeURIComponent(titleOf(job))}` : ''}`;
+      a.dataset.review = '';
+      a.href = reviewLink(job, note.value());
       a.textContent = job.toReview ? `Add names and captions (${job.toReview.toLocaleString()} left)` : 'Add names and captions';
-      row.append(a);
+      cells.push(a);
     }
-    box.append(row);
+    putInOrder(row, cells);
+    list.push(row);
   }
+  putInOrder(box, list);
 }
 
 init();

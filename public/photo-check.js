@@ -47,7 +47,7 @@ export async function convertFirst(p, onThumb = () => {}) {
   if (p.thumb_key) return;
   const img = await loadImage(media(p.r2_key));
   try {
-    await whenCalm();
+    await whenCalm(p);
     const blob = p.thumb_key ? null : await makeThumb(img, img.naturalWidth, img.naturalHeight);
     if (blob) await saveThumb(p, blob, onThumb);
   } finally { img.src = ''; }
@@ -69,13 +69,13 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
   let labels = null;
 
   if (isVideo(p)) {
-    await whenCalm(); // each heavy step waits until the person isn't clicking or typing (calm.js)
+    await whenCalm(p); // each heavy step waits until the person isn't clicking or typing (calm.js)
     if (!p.thumb_key) {
       const blob = await videoThumb(media(p.r2_key));
       if (blob) await thumb(blob);
     }
     // What's in the video (a frame every few seconds), for search.
-    if (p.needs_labels !== 0 && p.needs_labels !== false) { await whenCalm(); labels = scanPhoto(p); }
+    if (p.needs_labels !== 0 && p.needs_labels !== false) { await whenCalm(p); labels = scanPhoto(p); }
     // Who is in it: about ten frames are looked at, and the people recognized are ticked (no face boxes).
     if (faceapi) {
       const frames = humans.some((x) => x.descriptors?.length)
@@ -86,15 +86,15 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
   } else if (isPdf(p)) {
     // A PDF gets a picture of its first page. Faces aren't looked for in documents.
     if (!p.thumb_key) {
-      await whenCalm();
+      await whenCalm(p);
       const { blob } = await pdfFirstPage(media(p.r2_key));
       await thumb(blob);
     }
   } else {
     // iPhone (HEIC) photo: make the JPEG copy everyone else will see. If that fails, Safari can still open the HEIC.
-    await whenCalm(); // each heavy step waits until the person isn't clicking or typing (calm.js)
+    await whenCalm(p); // each heavy step waits until the person isn't clicking or typing (calm.js)
     if (isHeic(p)) await convertPhoto(p).catch((err) => console.warn('HEIC convert failed', err));
-    await whenCalm();
+    await whenCalm(p);
     const img = await loadImage(media(p.r2_key));
     let ownsImg = true;
     try {
@@ -102,30 +102,30 @@ export async function checkPhoto(p, { people = [], allTags = [], personIds = [],
       let fp = null;
       try { fp = fingerprint(img); } catch (err) { console.warn('Fingerprint failed', err); }
       if (!p.thumb_key) {
-        await whenCalm();
+        await whenCalm(p);
         const blob = await makeThumb(img, img.naturalWidth, img.naturalHeight);
         if (blob) await thumb(blob);
       }
-      await whenCalm();
+      await whenCalm(p);
       r.faces = await detect(img);
       // Each person is guessed for at most one face in the photo (the closest one).
       const guesses = matchFaces(humans, r.faces.map((f) => f.descriptor), photoYear(p)).map((m) => m?.person.id ?? null);
       let petGuesses = [];
       if (petModelsLoaded()) {
-        await whenCalm();
+        await whenCalm(p);
         // Low enough to include unsure animals for detectPets; tags and labels keep their own higher limits.
         const objects = await findObjects(img, { minScore: PET_MAYBE }).catch((err) => { console.warn('Object detection failed', err); return []; });
         if (pets.length) {
-          await whenCalm();
+          await whenCalm(p);
           r.pets = await detectPets(img, { objects, family: pets }).catch((err) => { console.warn('Pet detection failed', err); return []; });
           petGuesses = matchPets(pets, r.pets.map((f) => f.descriptor)).map((m) => m?.person.id ?? null);
         }
-        await whenCalm();
+        await whenCalm(p);
         const chances = await sceneChances(img).catch(() => null);
         Object.assign(r, { objects, chances });
         // The newer picture model: playgrounds and artwork, the family's own "Things to look for", and
         // tags whose photos this one looks like (learned from the family's tagging).
-        await whenCalm();
+        await whenCalm(p);
         const look = (await loadSceneModel()) ? await lookAt(img).catch(() => null) : null;
         r.look = look;
         const prepared = look ? await currentLookFor() : [];

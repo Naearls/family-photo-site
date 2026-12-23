@@ -10,12 +10,13 @@ import { rememberRecent, localRecent, rememberAdded, whoOrder, defaultShown, gri
 import { attachTagComplete } from './tag-complete.js';
 import { attachTagChips } from './tag-chips.js';
 import { closeOnBackdrop } from './dialog-close.js';
-import { isHeic } from './heic.js';
+import { isHeic, convertPhoto } from './heic.js';
+import { goFirst, doneFirst } from './calm.js';
 import { loadPetModels, matchPets, describe as describePet } from './pets.js';
 import { loadImage } from './faces.js';
 import { checkPhoto, convertFirst, loadCheck } from './photo-check.js';
 import { HELPER_LOCK, helperChannel, becomeHelper } from './photo-helper.js';
-import { smallPreview, cancelPreview, previewsDone } from './small-preview.js';
+import { smallPreview, cancelPreview, previewsDone, standIn } from './small-preview.js';
 import { loadTags, addKnownTags } from './tag-complete.js';
 import { rememberTags, recentNotIn } from './recent-tags.js';
 import { isPdf } from './pdf.js';
@@ -71,6 +72,7 @@ let mode = 'review';          // 'review' = needs review, 'batch' = one upload, 
 const batch = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('batch'); // set when the Upload page sent someone here
 // With &name=… (a named link on the Upload page, like "2024 family photos (Dropbox)"): shown as a heading.
 const batchName = typeof location === 'undefined' ? '' : (new URLSearchParams(location.search).get('name') || '').trim().slice(0, 150);
+const batchNote = typeof location === 'undefined' ? '' : (new URLSearchParams(location.search).get('note') || '').trim().slice(0, 200); // typed on the Upload page
 // With &pending=1 (a link on the Upload page): only that upload's photos still waiting for review.
 const batchPending = typeof location !== 'undefined' && new URLSearchParams(location.search).get('pending') === '1';
 let isAdmin = false;          // only the admin teaches face recognition (tapping a face box saves a face sample)
@@ -116,6 +118,8 @@ let converting = null;         // { done, of } while iPhone photos are turned in
 let modelsOk = null;           // null while face recognition is still loading
 let modelsReady = null;
 let firstListShown = () => {};
+let photoOpened = () => {};
+const firstOpened = new Promise((r) => { photoOpened = r; }); // someone opened a photo: its faces are looked for at once
 const firstList = new Promise((r) => { firstListShown = r; }); // the first list of photos is on the page
 let queueRun = Promise.resolve(); // the current background face-matching pass
 let petsReady = Promise.resolve(false); // picture models: find pets and suggest tags
@@ -150,6 +154,39 @@ function showBig(img, url, full) {
   img.parentElement.classList.add('loading');
   img.src = url;
 }
+/**
+ * Shows a new photo that has no small copy yet as soon as it's opened: first the picture from its square, shown big,
+ * then the photo itself. An iPhone (HEIC) photo is turned into a JPEG for that, ahead of any others waiting.
+ * `still` says whether the photo is still the open one. Resolves when done; never fails.
+ */
+async function showNewPhoto(it, still) {
+  const p = it.p, img = $('d-img'), frame = img.parentElement;
+  img.removeAttribute('src'); delete img.dataset.full;
+  frame.classList.add('loading');
+  let real = false;
+  const small = async () => {
+    const tile = it.el?.querySelector('img');
+    const blob = tile?.naturalWidth && !tile.hidden ? null : await standIn(p);
+    const url = blob ? URL.createObjectURL(blob) : tile?.naturalWidth ? tile.src : null;
+    if (!url || real || !still()) return;
+    img.classList.add('stand-in');
+    img.src = url;
+  };
+  const big = async () => {
+    if (isHeic(p)) { await smallShown; await convertPhoto(p); } // both use the converter: the quick one goes first
+    const url = bigSrc(p);
+    await loadImage(url); // ready before it takes the small one's place
+    if (!still()) return;
+    real = true;
+    img.classList.remove('stand-in');
+    img.dataset.full = media(p.r2_key);
+    img.src = url;
+  };
+  const failed = (err) => console.warn('Showing the photo failed', err);
+  const smallShown = small().catch(failed);
+  await big().catch(failed);
+}
+
 const redrawBoxes = (it) => drawBoxes($('d-boxes'), it.size.w, it.size.h, allBoxes(it), it.labels, markedBoxes(it));
 
 // ---- Loading ----------------------------------------------------------------
@@ -882,7 +919,11 @@ async function openDetail(i) {
   showWho();
 
   const img = $('d-img'), video = $('d-video'), canvas = $('d-boxes');
+  let picture = null; // resolves once a photo without a small copy shows
   canvas.width = 0; canvas.height = 0;
+  img.classList.remove('stand-in');
+  // The open photo is looked at before all others, right away.
+  if (!isVideo(p) && !isPdf(p) && it.state !== 'done' && it.state !== 'failed') { goFirst(p); photoOpened(); }
   if (isVideo(p)) {
     img.hidden = true; img.removeAttribute('src');
     $('d-vid').hidden = false; video.src = media(p.r2_key);
@@ -898,13 +939,15 @@ async function openDetail(i) {
       Object.assign(document.createElement('a'), { href: media(p.r2_key), target: '_blank', rel: 'noopener', textContent: 'Open the PDF' }));
   } else {
     video.pause(); video.removeAttribute('src'); video.load(); $('d-vid').hidden = true; $('d-vid-cover').hidden = true;
-    img.hidden = false; showBig(img, bigSrc(p), media(p.r2_key)); $('d-full').hidden = false;
+    img.hidden = false; $('d-full').hidden = false;
+    if (p.thumb_key) showBig(img, bigSrc(p), media(p.r2_key));
+    else picture = showNewPhoto(it, () => cur === i && items[i] === it);
     status.textContent = it.state === 'done' ? '' : 'Looking for faces…';
   }
   if (!dlg.open) { dlg.showModal(); showWho(); } // the list's width (2 or 3 names a row) is only known once it shows
   // Fetch the next photo's picture now, so it's ready when this one is saved.
   const nextP = items[i + 1]?.p;
-  if (nextP && !isVideo(nextP) && !isPdf(nextP)) new Image().src = bigSrc(nextP);
+  if (nextP && !isVideo(nextP) && !isPdf(nextP) && !isHeic(nextP)) new Image().src = bigSrc(nextP);
 
   renderDetailSuggest(it); // recent tags show at once; the picture's own suggestions join once it's checked
   if (isVideo(p)) { await videoWho(it, i); return; }
@@ -913,12 +956,11 @@ async function openDetail(i) {
     if (cur === i && dlg.open && p.thumb_key) { showBig(img, media(p.thumb_key)); img.hidden = false; $('d-full').hidden = false; }
     return;
   }
-  await ensureProcessed(it);
+  await ensureProcessed(it).finally(() => doneFirst(p));
+  await picture; // face boxes go on the photo itself, not on its small stand-in
   if (cur !== i || !dlg.open) return;
   renderDetailSuggest(it);
-  // An iPhone photo now has a JPEG copy and a thumbnail: show those instead of the HEIC.
-  if (!img.src.endsWith(bigSrc(p)) && !img.src.endsWith(media(p.r2_key))) showBig(img, bigSrc(p), media(p.r2_key));
-  else if (img.dataset.full !== media(p.r2_key)) img.dataset.full = media(p.r2_key);
+  if (!isHeic(p) && img.dataset.full !== media(p.r2_key)) img.dataset.full = media(p.r2_key);
   if (it.state === 'failed') {
     status.textContent = isHeic(p)
       ? 'This iPhone (HEIC) photo couldn’t be opened here. Try this page in Safari. You can still tick names and save.'
@@ -1451,6 +1493,7 @@ function setMode(m) {
   handled = []; // "‹ Back" only goes back within one list
   for (const t of ['review', 'undated', 'batch', 'reviewed', 'all', 'merges']) $(`tab-${t}`).setAttribute('aria-pressed', String(m === t));
   $('batch-title').hidden = !(m === 'batch' && batchName);
+  $('batch-note').hidden = !(m === 'batch' && batchNote);
   $('q').hidden = !SEARCH_MODES.includes(m);
   showSortControls();
   $('q').placeholder = m === 'all' ? 'Search: Emma beach 2024, June to August…' : 'Search: Lena (faces guessed too), beach, 2024…';
@@ -1708,7 +1751,8 @@ async function start() {
   init();
   becomeHelper(); // this browser keeps checking new photos in the background on the rest of the site
   // Starting the face and pet models holds the page up for a few seconds, so the photos on screen come first.
-  const photosFirst = Promise.race([firstList, new Promise((r) => setTimeout(r, 5000))]).then(() => previewsDone());
+  const photosFirst = Promise.race([firstList, new Promise((r) => setTimeout(r, 5000)), firstOpened])
+    .then(() => Promise.race([previewsDone(), firstOpened]));
   modelsReady = photosFirst.then(loadModels).then((ok) => { modelsOk = ok; updateStatus(); });
   petsReady = photosFirst.then(loadPetModels);
   // The family list (with everyone's face samples, a few MB) and the tags load alongside the photos, not before
@@ -1735,6 +1779,7 @@ async function start() {
   isAdmin = (await whoAmI()).role === 'admin'; // also brings the admin's pins from the site
   document.querySelectorAll('.admin-only').forEach((el) => { el.hidden = !isAdmin; });
   $('tab-batch').hidden = !batch;
+  $('batch-note').textContent = batchNote;
   if (batch && batchName) {
     $('batch-title').textContent = batchName;
     $('tab-batch').textContent = 'From this link';

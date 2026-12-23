@@ -43,7 +43,7 @@ import { checkRoutes, minutesAgo, HEIC_GRACE_MINUTES, PENDING_COLUMNS, pendingRo
 import { nearSql, nearbyCount, photoPlace, NEARBY_METERS } from './nearby.js';
 import { lookLink, fetchLinkItem } from './link-import.js';
 import { dropboxLinksAdmin } from './link-services/dropbox-admin.js';
-import { queueLink, listJobs, stopJob, pauseJob, resumeJob, retryJob, cancelJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
+import { queueLink, listJobs, setNote, stopJob, pauseJob, resumeJob, retryJob, cancelJob, runLinkQueue, anyQueued, LINK_CRON } from './link-queue.js';
 import { cachedRead, allTags, tagList, noteTags } from './read-cache.js';
 import { anyPlacesWaiting, nameWaitingPlaces } from './places.js';
 import { namedPlaceRoutes } from './named-places.js';
@@ -1241,6 +1241,11 @@ async function upload(request, url, env, role = 'family', ctx = null) {
     const { id } = await request.json();
     const job = await resumeJob(env.DB, String(id || ''));
     if (job) keepLinksGoing(env, ctx, 25000);
+    return job ? json({ job }) : json({ error: 'Not found' }, 404);
+  }
+  if (path === '/link/note' && request.method === 'POST') {
+    const { id, note } = await request.json();
+    const job = await setNote(env.DB, String(id || ''), note);
     return job ? json({ job }) : json({ error: 'Not found' }, 404);
   }
   if (path === '/link/retry' && request.method === 'POST') {

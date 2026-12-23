@@ -238,16 +238,27 @@ dialog .next { right: 10px; }
 .link-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .link-jobs { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 .link-jobs-head { font-weight: 600; }
-.link-job { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.link-job { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; }
 .link-job strong, .link-job .muted { grid-column: 1; font-size: 0.95em; overflow-wrap: break-word; }
 .link-job .muted { font-size: 0.88em; }
-.link-job progress { grid-column: 1; width: 100%; }
-.link-job button, .link-job a { grid-column: 2; grid-row: 1 / span 3; white-space: nowrap; font-size: 0.9em; }
-.link-job .link-acts { grid-column: 2; grid-row: 1 / span 3; display: flex; gap: 2px; align-items: center; }
+.link-job progress { grid-column: 1 / 3; width: 100%; }
+.link-note { grid-column: 2; grid-row: 1 / span 2; display: grid; gap: 2px; max-width: 22rem; }
+.link-note input { width: 100%; min-width: 0; font-size: 1rem; padding: 6px 10px; }
+.link-note-said { font-size: 0.8em; color: var(--muted); }
+.link-note-said.problem { color: var(--danger); }
+.link-job button, .link-job a { grid-column: 3; grid-row: 1 / span 3; white-space: nowrap; font-size: 0.9em; }
+.link-job .link-acts { grid-column: 3; grid-row: 1 / span 3; display: flex; gap: 2px; align-items: center; }
 .link-job .link-acts button { grid-column: auto; grid-row: auto; }
 .link-job[data-status="paused"] strong { color: var(--muted); }
 .link-held { grid-column: 1 / -1; margin: 4px 0 2px !important; font-size: 0.88em; padding: 8px 10px; border-radius: 10px; background: var(--chip); }
 .link-held button.link { grid-column: auto; grid-row: auto; padding: 0; font-size: 1em; }
+@media (max-width: 700px) {
+  .link-job { grid-template-columns: minmax(0, 1fr) auto; }
+  .link-job progress { grid-column: 1 / -1; }
+  .link-job button, .link-job a, .link-job .link-acts { grid-column: 2; grid-row: 1 / span 2; }
+  .link-job a { white-space: normal; max-width: 9.5rem; text-align: right; }
+  .link-job .link-note { grid-column: 1 / -1; grid-row: 3; max-width: none; margin: 4px 0 6px; }
+}
 /* Cancel a link: are-you-sure window with "also remove what came in" */
 dialog.confirm-sheet { width: min(480px, 100vw - 24px); padding: 20px; }
 .confirm-sheet h2 { margin: 0 0 8px; font-size: 1.2em; overflow-wrap: break-word; }
@@ -510,6 +521,7 @@ button.secondary, .button.secondary { background: var(--chip); color: var(--text
 .r-toolbar { max-width: 1200px; margin: 0 auto; padding: 12px 16px 4px; display: grid; gap: 8px; }
 .r-toolbar #q { max-width: 520px; }
 .batch-title { margin: 0; font-size: 1.25em; overflow-wrap: anywhere; }
+.batch-note { margin: 4px 0 0; overflow-wrap: anywhere; }
 .r-select { min-height: 2em; }
 .r-select .muted { font-size: 0.9em; }
 .r-help { margin: 0; font-size: 0.85em; }
@@ -604,6 +616,7 @@ dialog.detail::backdrop { background: rgba(0,0,0,0.75); }
 .d-img { position: relative; max-width: 100%; max-height: 100%; }
 .d-img img { display: block; max-width: 100%; max-height: 100vh; max-height: 100dvh; object-fit: contain; }
 .d-img img[hidden] + canvas { display: none; }
+.d-img img.stand-in { height: 100vh; height: 100dvh; width: auto; } /* the small copy, shown big until the photo itself is ready */
 .d-img.loading { visibility: hidden; } /* until the photo has loaded, so its face boxes never sit on the last one */
 .d-img canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 /* Video in the bigger view: the picture fills what's left above an always-on bar with a progress bar to drag. */
@@ -699,6 +712,7 @@ dialog.detail .next { right: auto; left: calc(62% - 58px); }
   /* The photo's box is as tall as the photo may be, so a tall photo isn't cut off at the bottom. */
   .d-media { min-height: 45vh; height: 60vh; height: 60dvh; }
   .d-img img { max-height: 60vh; max-height: 60dvh; }
+  .d-img img.stand-in { height: 60vh; height: 60dvh; }
   #d-video { max-height: 55vh; }
   .d-form { padding-top: 14px; overflow: visible; }
   dialog.detail .next { left: auto; right: 10px; }

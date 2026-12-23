@@ -66,6 +66,7 @@ migrations/0057_pet_recheck.sql
 migrations/0058_pet_recheck_review.sql
 migrations/0059_pet_recheck_review_only.sql
 migrations/0060_reguess_rule_out.sql
+migrations/0061_link_notes.sql
 package-lock.json
 package.json
 public/_headers
@@ -284,6 +285,7 @@ test/birthday-tags.test.js
 test/book.test.js
 test/box-draw.test.js
 test/bulk.test.js
+test/calm.test.js
 test/code-files.test.js
 test/d1.js
 test/dates.test.js
