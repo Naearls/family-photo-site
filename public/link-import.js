@@ -8,8 +8,8 @@
 // Links come in one at a time, in line. Pause lets the next one start (Resume puts it back just
 // behind the one coming in); Cancel asks first, and can also delete what already came in, for good.
 // Pasting the same album again later brings in only what's new, so a cancelled import carries on.
-// Albums and folders can list only some photos at first, so the server looks at those links again after 5
-// minutes, then every 10 while more turn up, and adds them; each row says when it looks next, with "Check now".
+// Albums and folders can list only some photos at first, so the server looks at those links again once
+// they're in, then every few minutes while more turn up, and adds them; each row says when it looks next, with "Check now".
 // Each link in the list has a note box ("Lake trip"), usable while it comes in or after. It saves by
 // itself, and the list redrawing every few seconds leaves the box being typed in alone.
 // Opening /upload?link=<link> fills the box (the email reply can link there).
@@ -168,6 +168,14 @@ const clock = (iso) => {
 function watchNote(job) {
   const note = document.createElement('p');
   note.className = 'link-watch muted';
+  if (isOpen(job) || job.status === 'paused') {
+    note.textContent = 'Checks for more photos once these are in.';
+    return note;
+  }
+  if (new Date(job.recheckAt) <= new Date()) {
+    note.textContent = 'Checking for more photos in a moment.';
+    return note;
+  }
   note.append(`${job.checkedAt ? `Checked for more photos at ${clock(job.checkedAt)}. Next check` : 'Checking for more photos'} at ${clock(job.recheckAt)}. `,
     button('check', job.id, 'Check now'));
   return note;

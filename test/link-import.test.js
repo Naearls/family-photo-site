@@ -436,36 +436,46 @@ describe('links come in one at a time, and can be paused, resumed or cancelled',
       const { env, store } = siteEnv();
       const set = albums(5);
       const { job } = await queueLink(env, set.urls[0], meta, { note: 'Lake', fetchImpl: part(set, 2), now: at(0) });
-      expect(job).toMatchObject({ total: 2, recheckAt: at(5).toISOString().replace(/\.\d+Z$/, 'Z') });
+      expect(job).toMatchObject({ total: 2, recheckAt: at(0).toISOString().replace(/\.\d+Z$/, 'Z') });
+      expect(await recheckDue(env, { fetchImpl: part(set, 5), now: at(1) })).toBe(false); // not in yet
       await runLinkQueue(env, store, { fetchImpl: part(set, 2), pause: noPause });
-      expect(await recheckDue(env, { fetchImpl: part(set, 5), now: at(4) })).toBe(false);
-      expect(await recheckDue(env, { fetchImpl: part(set, 5), now: at(5) })).toBe(true);
+      expect(await recheckDue(env, { fetchImpl: part(set, 5), now: at(1) })).toBe(true); // in: straight away
       expect(await watchedJob(env, job.id)).toMatchObject({ status: 'waiting', total: 5, added: 2, left: 3, late: 3, note: 'Lake' });
       await runLinkQueue(env, store, { fetchImpl: part(set, 5), pause: noPause });
       expect(await watchedJob(env, job.id)).toMatchObject({ status: 'done', added: 5, toReview: 5 });
     });
 
-    it('looks every 10 minutes while more turn up, and stops when nothing did', async () => {
-      const { env } = siteEnv();
-      const set = albums(4);
-      const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 1), now: at(0) });
+    it('looks when the link is all in, then 5 minutes after more came in, then every 10, until nothing turned up', async () => {
+      const { env, store } = siteEnv();
+      const set = albums(5);
+      const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 2), now: at(0) });
       const look = (n, min) => recheckDue(env, { fetchImpl: part(set, n), now: at(min) });
-      expect(await look(2, 5)).toBe(true);
-      expect(await look(3, 14)).toBe(false);
-      expect(await look(3, 15)).toBe(true);
-      expect(await look(3, 25)).toBe(true);
-      expect(await watchedJob(env, job.id)).toMatchObject({ total: 3, late: 2, recheckAt: null });
-      expect(await look(4, 60)).toBe(false);
+      const bringIn = (min, maxItems = 12) => runLinkQueue(env, store, { maxItems, fetchImpl: part(set, 5), pause: noPause, clock: () => +at(min) });
+      await bringIn(8, 1);
+      expect(await look(3, 9)).toBe(false); // still coming in
+      await bringIn(20);
+      expect(await look(3, 20)).toBe(true); // all in: straight away, one more
+      expect(await look(4, 26)).toBe(false); // that one isn't in yet
+      await bringIn(30);
+      expect(await look(4, 34)).toBe(false);
+      expect(await look(4, 35)).toBe(true); // 5 minutes after it came in, one more
+      await bringIn(36);
+      expect(await look(4, 45)).toBe(false);
+      expect(await look(4, 46)).toBe(true); // 10 minutes after that one, nothing
+      expect(await watchedJob(env, job.id)).toMatchObject({ status: 'done', total: 4, added: 4, late: 2, recheckAt: null });
+      expect(await look(5, 90)).toBe(false);
     });
 
     it('stops after one look when nothing turned up, but gives a look that failed one more try', async () => {
-      const { env } = siteEnv();
+      const { env, store } = siteEnv();
       const set = albums(2, 2);
       const down = async () => new Response('no', { status: 503 });
       const { job } = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 2), now: at(0) });
+      await runLinkQueue(env, store, { fetchImpl: part(set, 2), pause: noPause });
       await recheckDue(env, { fetchImpl: part(set, 2), now: at(5) });
       expect((await watchedJob(env, job.id)).recheckAt).toBeNull();
       const b = (await queueLink(env, set.urls[1], meta, { fetchImpl: fakeICloud(set.records[1], set.files), now: at(6) })).job;
+      await runLinkQueue(env, store, { fetchImpl: fakeICloud(set.records[1], set.files), pause: noPause });
       await recheckDue(env, { fetchImpl: down, now: at(11) });
       expect((await watchedJob(env, b.id)).recheckAt).toBeTruthy();
       await recheckDue(env, { fetchImpl: async () => { throw new Error('offline'); }, now: at(21) });
@@ -501,6 +511,7 @@ describe('links come in one at a time, and can be paused, resumed or cancelled',
       const set = albums(2);
       const first = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 0), now: at(0) });
       expect(first).toMatchObject({ nothing: true, job: { status: 'done', total: 0 } });
+      expect(await recheckDue(env, { fetchImpl: part(set, 0), now: at(0.5) })).toBe(false); // given 5 minutes
       const again = await queueLink(env, set.urls[0], meta, { fetchImpl: part(set, 2), now: at(1) });
       expect(again).toMatchObject({ again: true, found: 2, job: { id: first.job.id, status: 'waiting', total: 2 } });
       expect((await stopChecking(env.DB, first.job.id)).recheckAt).toBeNull();
