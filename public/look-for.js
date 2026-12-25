@@ -41,13 +41,18 @@ function otherPhrases() {
   return others;
 }
 
+/** The "anything else" phrases a phrase is up against: the ones that share no word with it. */
+export function phrasesAgainst(text) {
+  const mine = wordsOf(text);
+  return otherPhrases().filter((o) => ![...o.words].some((w) => mine.has(w))).map((o) => o.v);
+}
+
 /** Prepares the list from GET /api/look-for for scoring: [{ id, label, v, against, ex }]. */
 export function prepareLookFor(items = []) {
-  return items.map((it) => {
-    const mine = wordsOf(`${it.label} ${it.phrase}`);
-    const against = otherPhrases().filter((o) => ![...o.words].some((w) => mine.has(w))).map((o) => o.v);
-    return { id: it.id, label: it.label, v: unpackUnit(it.vec), against, ex: it.examples ? unpackUnit(it.examples) : null };
-  });
+  return items.map((it) => ({
+    id: it.id, label: it.label, v: unpackUnit(it.vec), against: phrasesAgainst(`${it.label} ${it.phrase}`),
+    ex: it.examples ? unpackUnit(it.examples) : null,
+  }));
 }
 
 const dot = (a, b) => { let s = 0; for (let k = 0; k < DIMS; k++) s += a[k] * b[k]; return s; };

@@ -14,8 +14,8 @@ let db;
 const addPhoto = (id, lat, lon) => db.raw.prepare(`INSERT INTO photos (id, r2_key, content_type, taken_at, taken_at_source, lat, lon, created_at)
   VALUES (?, ?, 'image/jpeg', '2024-06-01T10:00:00', 'exif', ?, ?, '2026-12-01T00:00:00Z')`).run(id, `originals/${id}.jpg`, lat, lon);
 const photo = (id) => db.raw.prepare('SELECT place_label, place_names, place_named_id FROM photos WHERE id = ?').get(id);
-const search = async (q) => {
-  const { where, args } = buildWhere(parseQuery(q), {});
+const search = async (q, opts = {}) => {
+  const { where, args } = buildWhere(parseQuery(q), opts);
   return (await db.prepare(`SELECT p.id FROM photos p WHERE ${where.join(' AND ') || '1'} ORDER BY p.id`).bind(...args).all()).results.map((r) => r.id);
 };
 const fetchFn = async (url) => (url.includes('nominatim') ? Response.json(BARREN.nominatim) : Response.json({ elements: [] }));
@@ -43,6 +43,9 @@ describe('naming a place', () => {
     expect(await search('mamaw')).toEqual(['porch', 'yard']);
     expect(await search("Mamaw's house")).toEqual(['porch', 'yard']);
     expect(await search('Barren')).toEqual(['porch', 'town', 'yard']); // the county still finds them
+    // "Manual tags only": the name the family gave counts, the looked-up county doesn't.
+    expect(await search("Mamaw's house", { manualOnly: true })).toEqual(['porch', 'yard']);
+    expect(await search('Barren', { manualOnly: true })).toEqual([]);
     expect((await listNamedPlaces(db))[0]).toMatchObject({ name: "Mamaw's house", count: 2, created_by: 'Grandpa' });
   });
 

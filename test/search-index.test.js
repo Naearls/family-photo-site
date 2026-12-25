@@ -108,7 +108,7 @@ describe('searching with the index', () => {
     const sql = `SELECT p.id FROM photos p WHERE ${where.join(' AND ')} ORDER BY p.taken_at DESC, p.id`;
     const plan = db.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => r.detail);
     // Never every photo, tag, label or index row: only lookups by word, tag or person.
-    expect(plan.filter((d) => /^SCAN /.test(d) && !/^SCAN pe\b/.test(d)), `${q}\n${plan.join('\n')}`).toEqual([]);
+    expect(plan.filter((d) => /^SCAN /.test(d) && !/^SCAN (pe|named_places)\b/.test(d)), `${q}\n${plan.join('\n')}`).toEqual([]);
     return (await db.prepare(sql).bind(...args).all()).results.map((r) => r.id).sort();
   };
 
@@ -131,7 +131,8 @@ describe('searching with the index', () => {
     expect(await search('retriever')).toEqual(['lab']);         // one word of a label
     expect(await search('golden retriever')).toEqual(['lab']);  // a phrase within one label
     expect(await search('pets')).toEqual(['cap', 'lab', 'pet']); // dog, retriever, cats, and Biscuit's photo
-    expect(await search('cat')).toEqual(['cat', 'lab']);        // the start of a caption word, as before; the "cats" label
+    expect(await search('cat')).toEqual(['lab']);               // the "cats" label, not the start of "Catamaran"
+    expect(await search('catam')).toEqual(['cat']);             // the start of a longer word still counts
   });
 
   it('keeps "Exact match only" and "Manual tags only"', async () => {

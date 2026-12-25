@@ -623,7 +623,15 @@ async function listPhotos(url, env) {
   const birthdays = Object.fromEntries(peopleRows.filter((p) => p.birthday).map((p) => [p.id, p.birthday]));
   const manualOnly = url.searchParams.get('manual') === '1'; // "Only tags people added"
   const exact = url.searchParams.get('exact') === '1'; // "Exact match only": no similar words (src/similar.js)
-  const { where, args } = buildWhere(parsed, { mode: url.searchParams.get('mode') === 'any' ? 'any' : 'all', birthdays, manualOnly, exact, knownTags: tagRows });
+  const how = { mode: url.searchParams.get('mode') === 'any' ? 'any' : 'all', birthdays, manualOnly, exact, knownTags: tagRows };
+  // looks=1: photos the picture model picked (ids=, public/looks-like.js). They must still fit the people and
+  // dates in the search, and ones its words already find are left out, since the timeline shows those.
+  const looks = url.searchParams.get('looks') === '1';
+  const { where, args } = buildWhere(looks ? { ...parsed, tags: [], words: [] } : parsed, how);
+  if (looks) {
+    const byWords = buildWhere({ ...parsed, personIds: [], ranges: [], monthDays: [], months: [], ages: [] }, how);
+    if (byWords.where.length) { where.push(`NOT (${byWords.where.join(' AND ')})`); args.push(...byWords.args); }
+  }
   // The map asks for every photo with a location at once.
   const geo = url.searchParams.get('geo') === '1';
   if (geo) where.push('p.lat IS NOT NULL AND p.lon IS NOT NULL');

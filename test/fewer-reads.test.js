@@ -176,6 +176,22 @@ describe('searching and scrolling', () => {
     expect(two.photos[0].taken_at <= one.photos.at(-1).taken_at).toBe(true);
     expect(seen.some((sql) => /tag = \?/.test(sql))).toBe(false); // the second page didn't search again
   });
+
+  it('keeps picture guesses (looks=1) to the people and dates typed, without what the words already found', async () => {
+    const { default: worker } = await import('../src/index.js');
+    const { withSettings } = await import('../src/settings.js');
+    const { makeSessionCookie } = await import('../src/auth.js');
+    db.raw.exec("INSERT INTO people (id, name) VALUES (1, 'Emma')");
+    db.raw.exec("INSERT INTO photo_people (photo_id, person_id) VALUES ('p1', 1), ('p2', 1)");
+    db.raw.exec("INSERT INTO tags (photo_id, tag) VALUES ('p1', 'beach')");
+    const env = { DB: db, FAMILY_PASSWORD: 'f', ADMIN_PASSWORD: 'a', ASSETS: { fetch: async () => new Response('') } };
+    const cookie = (await makeSessionCookie(await withSettings(env), 'family')).split(';')[0];
+    const ids = async (q) => (await (await worker.fetch(new Request(`https://x.test/api/photos?${q}&looks=1&ids=p1,p2,p3`, { headers: { Cookie: cookie } }), env, {})).json()).photos.map((p) => p.id).sort();
+    expect(await ids('q=beach')).toEqual(['p2', 'p3']);
+    expect(await ids('q=Emma+beach')).toEqual(['p2']);
+    expect(await ids('q=beach+2023')).toEqual([]);
+    expect(await ids('q=beach&type=video')).toEqual([]);
+  });
 });
 
 describe('more pages that used to read every photo', () => {

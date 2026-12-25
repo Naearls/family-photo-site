@@ -2,6 +2,12 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.25.2",
+      "notes": [
+        "Search: photos matching your tags, captions and places come first, and guesses from the pictures wait behind a button and are stricter. Manual tags only and Exact match only now turn the guesses off, and short words match whole words only (car no longer finds carousel)."
+      ]
+    },
+    {
       "version": "2026.12.25",
       "notes": [
         "Map: tapping a bunch of photos or a place you named now lists its photos under the map, and tapping one opens it. Renaming or resizing a named place moved to an Edit place button there."

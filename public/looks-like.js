@@ -1,10 +1,12 @@
-// The timeline's "Photos that look like …" row (describe-search.js): shown above the usual search results
-// whenever the search has words in it that aren't a person or a date. Computers search this way at once;
-// phones ask first, since it downloads about 35 MB the first time.
+// The timeline's "Photos that look like …" row (describe-search.js): the picture model's own guesses, for a
+// search with words in it that aren't a person or a date. When tags and captions already found photos, the
+// guesses stay folded up behind a button so the sure results come first. Never with "Manual tags only" or
+// "Exact match only" (app.js), and never photos that don't fit the people and dates typed.
+// Computers search this way at once; phones ask first, since it downloads about 35 MB the first time.
 import { $, api, tile, withAge } from './common.js';
 import { showPhotos } from './viewer.js';
 import { pickable } from './pick-photos.js';
-import { describeSearch, forgetPhotos } from './describe-search.js';
+import { describeSearch } from './describe-search.js';
 
 const LOADED = 'describeLoaded'; // set once the words half has downloaded on this device
 const loadedBefore = () => { try { return localStorage.getItem(LOADED) === '1'; } catch { return false; } };
@@ -34,8 +36,11 @@ export function describedPart(text, understood = {}) {
 
 let current = 0; // the latest search; an older one finishing late is ignored
 
-/** Shows (or hides) the row for this search. */
-export async function showLooksLike(text, understood) {
+/**
+ * Shows (or hides) the row for this search. `query` is the search as the timeline asked for it (its people,
+ * dates and Show filter apply here too); `found` is whether the timeline has results of its own.
+ */
+export async function showLooksLike(text, understood, { query = new URLSearchParams(), found: haveResults = false } = {}) {
   const token = ++current;
   const box = $('looks');
   const what = describedPart(text, understood);
@@ -45,12 +50,14 @@ export async function showLooksLike(text, understood) {
   const grid = $('looks-grid');
   const note = $('looks-note');
   grid.replaceChildren();
+  grid.hidden = false;
   if (isPhone() && !loadedBefore()) {
     const go = Object.assign(document.createElement('button'), { type: 'button', className: 'chip-toggle', textContent: 'Find them' });
     note.replaceChildren('The site can look through the photos themselves for this. The first time it downloads about 35 MB to this phone (Wi-Fi is best). ', go);
-    go.addEventListener('click', () => { try { localStorage.setItem(LOADED, '1'); } catch {} showLooksLike(text, understood); });
+    go.addEventListener('click', () => { try { localStorage.setItem(LOADED, '1'); } catch {} showLooksLike(text, understood, { query, found: haveResults }); });
     return;
   }
+  box.hidden = haveResults && loadedBefore(); // quietly, so the results below don't jump about
   note.textContent = loadedBefore() ? 'Looking…' : 'Getting ready to look through the photos themselves (about 35 MB, the first time only)…';
   let found;
   try {
@@ -63,14 +70,37 @@ export async function showLooksLike(text, understood) {
     return;
   }
   if (token !== current) return;
-  if (!found.length) { note.textContent = 'Nothing in the photos looks much like that yet (photos are looked at in the background, so newer ones may not be ready).'; return; }
-  const data = await api(`/api/photos?ids=${found.map((f) => f.id).join(',')}`).catch(() => null);
+  const nothing = () => {
+    // With results below there's nothing worth saying.
+    if (haveResults) { box.hidden = true; return; }
+    note.textContent = 'Nothing in the photos looks much like that yet (photos are looked at in the background, so newer ones may not be ready).';
+  };
+  if (!found.length) { nothing(); return; }
+  const q = new URLSearchParams(query);
+  q.set('looks', '1');
+  q.set('ids', found.map((f) => f.id).join(','));
+  const data = await api(`/api/photos?${q}`).catch(() => null);
   if (token !== current || !data) return;
   const byId = new Map(data.photos.map((p) => [p.id, p]));
-  forgetPhotos(found.filter((f) => !byId.has(f.id)).map((f) => f.id)); // deleted since
   const list = found.map((f) => byId.get(f.id)).filter(Boolean);
-  note.textContent = `${list.length} found by what's in them, best matches first.`;
-  if (list.length) $('nomatch').hidden = true; // "No photos match" is only about the tags and words
+  if (!list.length) { nothing(); return; }
+  const about = 'These are guesses from the pictures themselves, best matches first.';
+  box.hidden = false;
+  if (haveResults) {
+    $('looks-title').textContent = '';
+    grid.hidden = true;
+    const open = Object.assign(document.createElement('button'), {
+      type: 'button', className: 'chip-toggle', textContent: `Show ${list.length} more that might look like “${what}”` });
+    open.addEventListener('click', () => {
+      $('looks-title').textContent = `Photos that might look like “${what}”`;
+      note.textContent = about;
+      grid.hidden = false;
+    });
+    note.replaceChildren(open);
+  } else {
+    note.textContent = about;
+    $('nomatch').hidden = true; // "No photos match" is only about the tags and words
+  }
   grid.replaceChildren(...list.map((p, i) => pickable(tile(p, {
     label: p.people.length ? p.people.map((x) => withAge(x, p.taken_at)).join(', ') : '',
     onClick: () => showPhotos(list, i),

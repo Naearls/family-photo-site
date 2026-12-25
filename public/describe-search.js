@@ -7,27 +7,35 @@
 // words half (about 35 MB, made smaller by scripts/word-model.mjs) is loaded from this site the first
 // time someone searches this way, and kept by the browser after that. Nothing typed leaves the site.
 import { onnxRuntime } from './scenes.js';
+import { lookChance, phrasesAgainst } from './look-for.js';
 import { wordSplitter, LENGTH } from './word-pieces.js';
 
 const DIR = '/vendor/words';
 const DIMS = 512;
-/** Photos must be at least this alike to be shown at all (the model's likeness, about 0.1 for unrelated). */
-export const MIN_LIKENESS = 0.18;
+/**
+ * Photos must be at least this alike to be shown at all (the model's likeness, about 0.1 for unrelated)...
+ * Measured on the demo's 226 photos: with 0.18 alone, a search for something in none of them ("ski", "wedding")
+ * showed about 7 wrong photos per 1,000; 0.2 together with MIN_CHANCE shows fewer than 1.
+ */
+export const MIN_LIKENESS = 0.2;
+/** ...and look more like the words typed than like all the everyday things in scene-words.js put together. */
+export const MIN_CHANCE = 0.5;
 /** And no further than this below the best match, so a search with one great match doesn't show 100 poor ones. */
 export const WITHIN = 0.08;
 export const MAX_RESULTS = 100;
 
-/** The photos that match `text` best, from `photos` (Map id → Int8Array): [{ id, score }], best first. */
-export function rankPhotos(textVector, photos, { min = MIN_LIKENESS, within = WITHIN, max = MAX_RESULTS } = {}) {
+/** The photos that match `text` best, from `photos` (Map id → Int8Array): [{ id, score }], best first. `against`: the everyday phrases it's up against. */
+export function rankPhotos(textVector, photos, { against = [], minChance = MIN_CHANCE, min = MIN_LIKENESS, within = WITHIN, max = MAX_RESULTS } = {}) {
   let tn = 0;
   for (let k = 0; k < DIMS; k++) tn += textVector[k] * textVector[k];
   tn = Math.sqrt(tn) || 1;
+  const phrase = { v: Array.from(textVector, (x) => x / tn), against };
   const scored = [];
   for (const [id, q] of photos) {
     let dot = 0, qn = 0;
     for (let k = 0; k < DIMS; k++) { dot += q[k] * textVector[k]; qn += q[k] * q[k]; }
     const score = dot / ((Math.sqrt(qn) || 1) * tn);
-    if (score >= min) scored.push({ id, score });
+    if (score >= min && lookChance(q, phrase) >= minChance) scored.push({ id, score });
   }
   scored.sort((a, b) => b.score - a.score);
   const best = scored[0]?.score ?? 0;
@@ -150,7 +158,7 @@ export function forgetPhotos(ids) {
 /** Everything at once: the best-matching photo ids for a description, best first. */
 export async function describeSearch(text) {
   const [vector, photos] = await Promise.all([describeVector(text), syncPhotoVectors()]);
-  return rankPhotos(vector, photos);
+  return rankPhotos(vector, photos, { against: phrasesAgainst(text) });
 }
 
 /** Whether the words half has already been downloaded on this device (so searching costs nothing more). */

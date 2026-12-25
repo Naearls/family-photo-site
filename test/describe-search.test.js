@@ -21,6 +21,15 @@ describe('ranking photos by a description', () => {
     expect(rankPhotos(unit(0), photos, { within: 1 }).map((x) => x.id)).toEqual(['beach', 'lake']);
     expect(rankPhotos(unit(3), photos)).toEqual([]);
   });
+  it('leaves out photos that look more like some everyday thing than like the words', () => {
+    const photos = new Map([
+      ['wedding', photo([[0, 100], [1, 20]])],
+      ['costume party', photo([[0, 60], [1, 100]])], // alike enough, but much more like a party
+    ]);
+    const all = { within: 1 };
+    expect(rankPhotos(unit(0), photos, all)).toHaveLength(2);
+    expect(rankPhotos(unit(0), photos, { ...all, against: [unit(1)] }).map((x) => x.id)).toEqual(['wedding']);
+  });
   it('makes a sentence about a photo', () => {
     expect(asPhrase('kids on a beach')).toBe('a photo of kids on a beach');
     expect(asPhrase('a photo of a dog')).toBe('a photo of a dog');

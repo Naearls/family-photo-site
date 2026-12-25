@@ -215,6 +215,10 @@ function reload() {
   $('clear').hidden = !$('q').value.trim() && !near && !kind;
   countFilters();
   state.photos = []; state.nextOffset = 0;
+  // A search still on its way is for the old words or filters: it's dropped (its token is out of date) rather
+  // than holding this one up, which used to leave the old results showing under the new search.
+  state.loading = false;
+  hideLooksLike();
   $('timeline').replaceChildren();
   loadMore();
 }
@@ -225,14 +229,15 @@ async function loadMore() {
   state.loading = true;
   const q = params(); q.set('offset', state.nextOffset); q.set('today', localToday());
   const token = (state.token = (state.token || 0) + 1);
-  const data = await api(`/api/photos?${q}`).finally(() => { state.loading = false; });
+  const data = await api(`/api/photos?${q}`).finally(() => { if (token === state.token) state.loading = false; });
   if (token !== state.token) return false; // a newer search started
   $('understood').textContent = describe(data.understood);
   $('mode-wrap').hidden = (data.understood?.people.length || 0) < 2;
   // "Photos that look like …" (looks-like.js): once per search, with its first page.
   if (!state.photos.length) {
     const text = $('q').value.trim();
-    if (text && !near) showLooksLike(text, data.understood); else hideLooksLike();
+    const guess = text && !near && !$('manual').checked && !$('exact').checked;
+    if (guess) { q.delete('offset'); showLooksLike(text, data.understood, { query: q, found: data.photos.length > 0 }); } else hideLooksLike();
   }
   state.photos.push(...data.photos);
   state.nextOffset = data.nextOffset;

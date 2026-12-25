@@ -86,7 +86,7 @@ describe('the every-minute job', () => {
     expect(await search('Holiday World')).toEqual(['ride1', 'ride2']);
     expect(await search('holiday world', { exact: true })).toEqual(['ride1', 'ride2']);
     expect(await search('Michigan')).toEqual(['home']);
-    expect(await search('michigan', { manualOnly: true })).toEqual(['home']);
+    expect(await search('michigan', { manualOnly: true })).toEqual([]); // looked up from GPS, not written by anyone
     expect(await search('Grand Rapids')).toEqual(['home']);
     expect(await search('Indiana Michigan')).toEqual([]);
   });
