@@ -15,6 +15,7 @@ import { openAlbumPicker } from './album-picker.js';
 import { openNamePlace } from './name-place.js';
 import { setFavorite, paintFavorite } from './favorite.js';
 import { whoPicker, rememberAdded, rememberRecent } from './who-picker.js';
+import { louder } from './video-sound.js';
 import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
 
 const HTML = `
@@ -25,6 +26,7 @@ const HTML = `
   <div class="v-media">
     <img id="v-img" alt="">
     <video id="v-video" controls playsinline preload="metadata" hidden></video>
+    <button type="button" class="d-full vid-louder" id="v-louder" hidden></button>
     <p class="v-loading" id="v-loading" role="status" hidden><span class="v-spin" aria-hidden="true"></span> Loading photo…</p>
     <button type="button" class="d-full" id="v-full" title="Show the photo on the whole screen (or double-click the photo). Pinch or double-tap to zoom." hidden><span aria-hidden="true">⛶</span> Full screen</button>
   </div>
@@ -131,6 +133,7 @@ function ensureDialog() {
     canPrev: () => !$('v-prev').disabled, canNext: () => !$('v-next').disabled,
   });
   $('v-full').addEventListener('click', zoom.open);
+  louder($('v-video'), $('v-louder'));
   openOnDoubleTap($('v-img'), zoom.open, () => !$('v-full').hidden && !$('v-img').hidden && !$('v-img').classList.contains('is-pdf'));
   $('v-close').addEventListener('click', () => d.close());
   d.addEventListener('close', () => { $('v-video').pause(); if (zoomDlg.open) zoomDlg.close(); });

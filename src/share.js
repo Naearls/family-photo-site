@@ -375,13 +375,17 @@ function media(token, p) {
 }
 
 function photoPage(token, p) {
-  const date = dateOf(p);
+  const date = dateOf(p), video = kindOf(p) === 'video';
   return `<main class="one">
     <figure>${media(token, p)}
       <figcaption>${p.caption ? `<strong>${esc(p.caption)}</strong>` : ''}${date ? `<span>${esc(date)}</span>` : ''}</figcaption>
     </figure>
-    <p><a class="button" href="${esc(fileUrl(token, p))}?download" download>Download</a></p>
-  </main>`;
+    <p>${video ? '<button type="button" class="button soft" id="louder" hidden></button> ' : ''}<a class="button" href="${esc(fileUrl(token, p))}?download" download>Download</a></p>
+  </main>${video ? `
+  <script type="module">
+    import { louder } from '/video-sound.js'; // turns quiet sound up
+    louder(document.querySelector('video'), document.getElementById('louder'));
+  </script>` : ''}`;
 }
 
 function albumPage(token, s, photos) {
@@ -412,6 +416,11 @@ function albumPage(token, s, photos) {
       if (p.kind === 'video') { el.controls = true; el.playsInline = true; el.preload = 'metadata'; }
       else { el.alt = p.caption || 'Family photo'; el.onerror = () => { el.onerror = null; el.src = p.thumb; }; }
       stage.replaceChildren(el);
+      if (p.kind === 'video') { // turns quiet sound up
+        const b = Object.assign(document.createElement('button'), { type: 'button', className: 'louder', hidden: true });
+        stage.append(b);
+        import('/video-sound.js').then((m) => m.louder(el, b)).catch(() => {});
+      }
       info.replaceChildren();
       if (p.caption) info.append(Object.assign(document.createElement('strong'), { textContent: p.caption }));
       if (p.date) info.append(Object.assign(document.createElement('span'), { textContent: p.date }));
@@ -445,6 +454,8 @@ const STYLE = `
   figcaption, #info { display: grid; gap: 2px; text-align: center; }
   .one p { text-align: center; }
   .button { display: inline-block; background: var(--accent); color: var(--accent-text); padding: 0.55em 1.1em; border-radius: 10px; text-decoration: none; font-weight: 600; }
+  .button.soft { background: var(--card); color: var(--text); border: 1px solid var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+  .button[hidden], .louder[hidden] { display: none; }
   a { color: var(--accent); }
   .muted { color: var(--muted); }
   h1 { font-size: 1.5em; margin: 0.2em 0; }
@@ -458,6 +469,7 @@ const STYLE = `
   dialog#big::backdrop { background: #000; }
   #stage { display: grid; place-items: center; min-height: 0; }
   #stage img, #stage video { max-width: 100vw; max-height: calc(100dvh - 90px); }
+  .louder { position: absolute; z-index: 1; top: 14px; left: 50%; transform: translateX(-50%); padding: 0.6em 1em; border: 0; border-radius: 999px; background: #0009; color: #fff; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
   #info { padding: 8px 16px 16px; }
   #info a { color: #fff; }
   dialog .x, dialog .nav { position: absolute; z-index: 1; background: #0008; color: #fff; border: 0; border-radius: 50%; width: 44px; height: 44px; font-size: 26px; line-height: 1; cursor: pointer; }

@@ -668,12 +668,18 @@ dialog.detail::backdrop { background: rgba(0,0,0,0.75); }
 .d-full span { font-size: 1.2em; line-height: 1; }
 .d-full:hover, .d-full:focus-visible { background: var(--accent); }
 .d-full[hidden] { display: none; }
+/* "Louder: on" over a video (video-sound.js): top middle, clear of the player's controls, the × and Home. */
+.vid-louder { place-self: start center; margin: 14px; font-size: 0.9em; }
+#v-video[hidden] + .vid-louder { display: none; }
+.d-vid { position: relative; }
+.d-vid .vid-louder { position: absolute; top: 0; left: 50%; transform: translateX(-50%); white-space: nowrap; }
 dialog.zoom {
   width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0;
   border: 0; background: #000; color: #fff; overflow: hidden;
 }
 dialog.zoom::backdrop { background: #000; }
-.zoom-stage { position: absolute; inset: 0; display: grid; place-items: center; touch-action: none; overflow: hidden; cursor: zoom-in; }
+/* The one row and column are pinned to the screen: left to size themselves they grow to the photo, and it opens zoomed in. */
+.zoom-stage { position: absolute; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; touch-action: none; overflow: hidden; cursor: zoom-in; }
 dialog.zoom.zoomed .zoom-stage { cursor: grab; }
 .zoom-img {
   max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; user-select: none;

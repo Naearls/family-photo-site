@@ -194,6 +194,7 @@ public/upload.html
 public/upload.js
 public/video-length.js
 public/video-seek.js
+public/video-sound.js
 public/viewer.js
 public/weekly.html
 public/weekly.js
@@ -360,6 +361,7 @@ test/tiles.test.js
 test/trash.test.js
 test/upload-queue.test.js
 test/video-faces.test.js
+test/video-sound.test.js
 test/views.test.js
 test/weekly.test.js
 test/who-default.test.js

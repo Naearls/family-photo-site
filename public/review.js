@@ -28,6 +28,7 @@ import { setFavorite, paintFavorite } from './favorite.js';
 import { showHeicFallback } from './heic.js';
 import { formatDuration, rememberLength, showLengthWhenVisible } from './video-length.js';
 import { videoBar } from './video-seek.js';
+import { louder } from './video-sound.js';
 import { photoZoom, openOnDoubleTap } from './photo-zoom.js';
 import { downloadPhotos, openPickShare } from './pick-photos.js';
 import { openShare } from './share.js';
@@ -1717,6 +1718,7 @@ function init() {
   const video = $('d-video');
   $('d-vid-cover').addEventListener('click', () => { $('d-vid-cover').hidden = true; video.play().catch(() => {}); });
   video.addEventListener('play', () => { $('d-vid-cover').hidden = true; });
+  louder(video, $('d-louder'));
   videoBar(video, $('d-vid-bar'), { onSeek: () => { $('d-vid-cover').hidden = true; } });
   video.addEventListener('loadedmetadata', () => {
     if (cur < 0 || !items[cur] || !isVideo(items[cur].p)) return;

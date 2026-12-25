@@ -280,6 +280,7 @@ describe('share without adding to the site', () => {
     const s = await createShare(env, { kind: 'upload', days: 7, files: [{ key: a.key, name: 'clip.mov' }] }, NOW);
     const html = await (await visit(`/s/${s.token}`)).text();
     expect(html).toContain('<video');
+    expect(html).toContain('/video-sound.js'); // quiet sound is turned up
     expect(html).toContain('Download');
 
     expect(await removeEndedFiles(env, NOW)).toBe(0);

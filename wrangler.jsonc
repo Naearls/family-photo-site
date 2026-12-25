@@ -26,7 +26,7 @@
       "!/pets.js", "!/pet-recrop.js", "!/phone-app.js", "!/phone-inbox.js", "!/phone.js", "!/photo-check.js", "!/photo-helper.js", "!/pins.js", "!/recent-tags.js", "!/recap.js", "!/review.js", "!/scene-words.js", "!/scenes.js",
       "!/setup.js", "!/share-list.js", "!/share-upload.js", "!/share.js", "!/shared.js", "!/slideshow.js", "!/speed.js",
       "!/stories.js", "!/style.css", "!/sw.js", "!/tag-chips.js", "!/tag-complete.js", "!/tags.js", "!/tiles.js", "!/trash.js",
-      "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js", "!/video-seek.js", "!/photo-zoom.js",
+      "!/upload-engine.js", "!/upload-queue.js", "!/upload-status.js", "!/upload-thumbs.js", "!/upload.js", "!/video-length.js", "!/video-seek.js", "!/video-sound.js", "!/photo-zoom.js",
       "!/viewer.js", "!/nav.js", "!/site-nav.js", "!/who-picker.js", "!/word-pieces.js", "!/weekly.js", "!/favicon.svg", "!/vendor/*"
     ]
   },

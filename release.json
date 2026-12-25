@@ -2,6 +2,12 @@
   "_about": "What's new in each version, newest first. Families' sites show the notes for every version newer than theirs on Admin › Updates, and only update when their admin says so. Add a version (YYYY.MM.DD, or YYYY.MM.DD.2 for a second one that day) with plain-English notes for any change families should get.",
   "versions": [
     {
+      "version": "2026.12.24",
+      "notes": [
+        "Quiet videos are turned up by themselves so people talking can be heard, on the site and on shared links. A Louder button on the video switches it off and on. The stored video and downloads don't change."
+      ]
+    },
+    {
       "version": "2026.12.23.5",
       "notes": [
         "Album and folder links are now checked for late photos as soon as the whole group is in, instead of 5 minutes after pasting. If more turned up, the site adds them and keeps checking until nothing new appears."
