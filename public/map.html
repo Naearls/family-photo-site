@@ -40,7 +40,17 @@
       <p id="mp-status" class="small-text" role="status"></p>
     </form>
   </section>
-  <div id="map" class="map" aria-label="Map of where photos were taken"></div>
+  <div class="map-wrap">
+    <div id="map" class="map" aria-label="Map of where photos were taken"></div>
+    <section id="map-tray" class="map-tray" aria-label="Photos taken here" hidden>
+      <div class="map-tray-top">
+        <strong id="map-tray-title" role="status"></strong>
+        <button type="button" class="link" id="map-tray-change" hidden>Edit place</button>
+        <button type="button" class="secondary map-tray-close" id="map-tray-close" aria-label="Close these photos">×</button>
+      </div>
+      <div id="map-tray-grid" class="map-tray-grid"></div>
+    </section>
+  </div>
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script src="/vendor/leaflet/leaflet.markercluster.js"></script>
   <script src="/map.js" type="module"></script>

@@ -18,7 +18,7 @@ Everything runs in your own Cloudflare account. For a family archive the cost is
 - **Finding your way:** every page has the same header (`public/nav.js`, put in by `src/site-nav.js`). Five sections, each with its own small tabs: **Photos** (Timeline, Calendar, Map, On this day), **Albums** (All albums, Favorites), **Growing up** (By age, Side by side), **Quotes & stories**, and **Watch & make** (Slideshow, Recaps, Photo book). Upload, Review (with how many photos are waiting) and Comments are always at the top; Shared links, Sunday email, Phone app, Admin and Log out are in the ☰ menu. On phones the five sections are a bar along the bottom. On the timeline, **Filters** holds Show (photos, videos, PDFs), Exact match only and Manual tags only. On a photo, ♥, Favorite, Comment and Tell its story are always there; the rest is under **⋯ More**.
 - **Other views:**
   - **Calendar:** a month at a time; each day shows a photo and how many were taken. Tap a day to see them.
-  - **Map:** every photo with a location, as photo pins that bunch together when zoomed out. Map pictures come from OpenStreetMap (no account or key). The search box filters the map too.
+  - **Map:** every photo with a location, as photo pins that bunch together when zoomed out. Tap a bunch or a named place to list its photos, and a photo to open it. Map pictures come from OpenStreetMap (no account or key). The search box filters the map too.
   - **Growing up** (its own section): one photo of a person for each year of age (needs their birthday on the admin page), each year, or each month. The site picks a photo where they're on their own; tap any spot to choose a different one.
 
 ## How it works

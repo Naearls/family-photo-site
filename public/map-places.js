@@ -1,7 +1,8 @@
 // Naming places on the map (src/named-places.js): "📍 Name a place" lets the family draw a circle around a
 // spot (Mamaw's farm) and name it; every photo inside then shows that name. Tap the map to put the middle,
 // or tap a bunch of photos to circle all of them; a slider sets how far around it counts. Places already
-// named are drawn as dashed circles; tapping one opens it to rename, move, resize or remove.
+// named are drawn as dashed circles; tapping one lists its photos (public/map.js), and from there
+// "Edit place" opens it to rename, move, resize or remove.
 import { $, api } from './common.js';
 
 /* global L */
@@ -9,7 +10,7 @@ const SIZES = [25, 50, 75, 100, 150, 200, 300, 400, 500, 650, 800, 1000, 1300, 1
 const M_PER_DEG = 111320;
 const FT_PER_M = 3.28084;
 
-let map, cluster, getPins;
+let map, cluster, getPins, onPlace, onNaming;
 let placesLayer = null;
 let places = [];
 let draft = null; // { id?, lat, lon, radius, circle } while naming or changing a place
@@ -32,9 +33,16 @@ function meters(a, b) {
 const nearestSize = (r) => SIZES.reduce((best, s, i) => (Math.abs(s - r) < Math.abs(SIZES[best] - r) ? i : best), 0);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-/** Sets up naming on the map page. pins() gives the photo pins currently loaded (for the "N photos inside" count). */
-export function setupMapPlaces(theMap, theCluster, pins) {
+/** Whether a photo was taken inside a named place's circle. */
+export const insidePlace = (photo, place) => meters(photo, place) <= place.radius_m;
+
+/**
+ * Sets up naming on the map page. pins() gives the photo pins currently loaded (for the "N photos inside" count),
+ * onPlace(place) runs when a named place is tapped, onNaming() when naming or changing one starts.
+ */
+export function setupMapPlaces(theMap, theCluster, pins, handlers) {
   map = theMap; cluster = theCluster; getPins = pins;
+  ({ onPlace, onNaming } = handlers);
   placesLayer = L.layerGroup().addTo(map);
   $('mp-start').addEventListener('click', () => (draft ? stop() : start()));
   $('mp-cancel').addEventListener('click', stop);
@@ -43,7 +51,7 @@ export function setupMapPlaces(theMap, theCluster, pins) {
   $('mp-panel').addEventListener('submit', (e) => { e.preventDefault(); save(); });
   $('mp-remove').addEventListener('click', remove);
   map.on('click', (e) => { if (draft) moveTo(e.latlng.lat, e.latlng.lng, { fit: !draft.circle }); });
-  // While naming, tapping a bunch circles all its photos instead of zooming in.
+  // While naming, tapping a bunch circles all its photos instead of listing them.
   cluster.on('clusterclick', (e) => {
     if (!draft) return;
     const pts = e.layer.getAllChildMarkers().map((m) => m.getLatLng());
@@ -65,21 +73,24 @@ function drawPlaces() {
   for (const p of places) {
     if (draft?.id === p.id) continue; // being changed: the draft circle stands in for it
     const c = L.circle([p.lat, p.lon], { radius: p.radius_m, color: '#c2603a', weight: 2, dashArray: '6 6', fillOpacity: 0.08 });
-    c.on('click', (e) => { L.DomEvent.stopPropagation(e); if (!draft) start(p); });
+    c.on('click', (e) => { if (draft) return; L.DomEvent.stopPropagation(e); onPlace(p); });
     // The name sits on the circle's top edge, so it doesn't cover the photos inside.
     const label = L.tooltip({ permanent: true, direction: 'top', className: 'mp-label', interactive: true })
       .setLatLng([p.lat + p.radius_m / M_PER_DEG, p.lon]).setContent(p.name);
-    label.on('click', () => { if (!draft) start(p); });
+    label.on('click', (e) => { if (draft) return; L.DomEvent.stopPropagation(e); onPlace(p); });
     placesLayer.addLayer(c).addLayer(label);
   }
 }
 
+/** Opens a named place to rename, move, resize or remove it. */
+export const changePlace = (place) => start(place);
+
 /** Starts naming a new place, or changing one already named. */
 function start(existing = null) {
+  onNaming();
   draft = existing
     ? { id: existing.id, lat: existing.lat, lon: existing.lon, radius: existing.radius_m, circle: null }
     : { id: null, lat: null, lon: null, radius: 150, circle: null };
-  cluster.options.zoomToBoundsOnClick = false;
   $('mp-panel').hidden = false;
   $('mp-start').textContent = 'Stop naming';
   $('mp-name').value = existing ? existing.name : '';
@@ -96,7 +107,6 @@ function start(existing = null) {
 function stop() {
   if (draft?.circle) draft.circle.remove();
   draft = null;
-  cluster.options.zoomToBoundsOnClick = true;
   $('mp-panel').hidden = true;
   $('mp-start').textContent = '📍 Name a place';
   map.getContainer().classList.remove('mp-picking');
